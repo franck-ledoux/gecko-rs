@@ -431,6 +431,47 @@ function facing(
 }
 
 /**
+ * The edges, each as the points it is drawn through — flat, three numbers a
+ * point: its two ends when it is straight, and the points along its curve
+ * when the blocking is of a higher degree — pulled towards the middle of
+ * its chord by `shrink`.
+ *
+ * `curves` holds, by edge name, the points of every curved edge relative to
+ * the view's center, from the first of its two ends to the second, as the
+ * view lists them. An edge it has nothing for is straight.
+ */
+export function edgePolylines(
+  view: View,
+  shrink: number,
+  curves?: Map<number, Float32Array> | null,
+): number[][] {
+  const out: number[][] = [];
+  for (let e = 0; e < view.edges.length; e += 2) {
+    const a = view.edges[e] * 3;
+    const b = view.edges[e + 1] * 3;
+    const mid = [0, 1, 2].map(
+      (k) => (view.positions[a + k] + view.positions[b + k]) / 2,
+    );
+    const along = curves?.get(view.edgeNames[e / 2]);
+    const points = along ?? [
+      view.positions[a],
+      view.positions[a + 1],
+      view.positions[a + 2],
+      view.positions[b],
+      view.positions[b + 1],
+      view.positions[b + 2],
+    ];
+    const line = new Array<number>(points.length);
+    for (let i = 0; i < points.length; i++) {
+      const m = mid[i % 3];
+      line[i] = m + (points[i] - m) * shrink;
+    }
+    out.push(line);
+  }
+  return out;
+}
+
+/**
  * The edges, each pulled towards its own midpoint.
  *
  * Six numbers per segment. Shrinking these is what separates the wireframe

@@ -195,6 +195,7 @@ pub fn line(command: &Command) -> String {
             }
         ),
         Command::ClearGeometry => "gecko.clear_geometry()".to_string(),
+        Command::SetDegree { degree } => format!("gecko.set_degree({degree})"),
         Command::Reset => "gecko.reset()".to_string(),
         Command::Group {
             name,

@@ -59,6 +59,7 @@ impl Kernel for Local {
             "blocking" => session.blocking_json(),
             "polyline" => session.polyline_json(arg.trim().parse().unwrap_or(i32::MAX)),
             "closest" => session.closest_json(arg),
+            "edge_curves" => session.edge_curves_json(),
             "render" => session.render_json(arg),
             "sheet" => session.sheet_json(arg.trim().parse().unwrap_or(u32::MAX)),
             "sheet_cells" => session.sheet_cells_json(arg.trim().parse().unwrap_or(u32::MAX)),

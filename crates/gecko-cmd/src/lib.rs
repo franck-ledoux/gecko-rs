@@ -9,6 +9,7 @@
 //! and it is what makes the two modes testable against each other, by replaying
 //! one script through both and comparing the bytes that come out.
 
+pub mod curved;
 pub mod describe;
 pub mod fidelity;
 pub mod groups;
@@ -19,7 +20,7 @@ pub mod script;
 pub mod view;
 pub mod vtk;
 
-use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 use std::sync::Arc;
 
 use crate::groups::{GroupError, Groups};
@@ -583,6 +584,12 @@ pub enum Command {
     },
     /// Forget the geometry.
     ClearGeometry,
+    /// Build every block at this degree: 1, its edges straight, to
+    /// [`curved::MAX_DEGREE`], its edges NURBS following what they are
+    /// classified on. See [`curved`].
+    SetDegree {
+        degree: u32,
+    },
     /// Put blocks into a group, making the group if there is none of that
     /// name.
     ///
@@ -879,6 +886,10 @@ pub struct Session {
     /// A setting rather than state, so an undo does not put an old one
     /// back — like how many steps of history there are.
     tolerance: f64,
+    /// The degree every block is built at: 1, its edges straight, to
+    /// [`curved::MAX_DEGREE`]. State, unlike the tolerance: it changes what
+    /// the blocks **are**, and an undo of setting it puts the old one back.
+    degree: u32,
     /// Everything that was done, in order, as the commands that did it.
     ///
     /// This is the session's history, and it is kept here rather than in
@@ -906,6 +917,7 @@ struct State {
     /// together or a group would come back nameless.
     groups: Groups,
     origin: Option<[f64; 3]>,
+    degree: u32,
     /// How long the journal was. An undo cuts it back to here, so the
     /// script always describes the session as it now stands rather than
     /// everything anybody ever tried.
@@ -928,6 +940,7 @@ impl Session {
             mesh: None,
             mesh_generation: 0,
             tolerance: SNAP_SHARE,
+            degree: 1,
             journal: Vec::new(),
         })
     }
@@ -1026,6 +1039,7 @@ impl Session {
             composites: self.composites.clone(),
             groups: self.groups.clone(),
             origin: self.origin,
+            degree: self.degree,
             journal: self.journal.len(),
         })
     }
@@ -1049,6 +1063,7 @@ impl Session {
         self.composites = state.composites;
         self.groups = state.groups;
         self.origin = state.origin;
+        self.degree = state.degree;
         self.journal.truncate(state.journal);
         // Forwards even when the geometry goes backwards: the number says
         // "not the one you last drew", and a client that saw it fall would
@@ -1667,6 +1682,27 @@ impl Session {
                     view_changed: true,
                 })
             }
+            Command::SetDegree { degree } => {
+                if !(1..=curved::MAX_DEGREE).contains(&degree) {
+                    return Err(SessionError::BadCommand(format!(
+                        "a degree is a whole number from 1 to {}, not {degree}",
+                        curved::MAX_DEGREE
+                    )));
+                }
+                let was = self.degree;
+                self.degree = degree;
+                // What the blocks are has changed, and the mesh of them with it.
+                self.drop_mesh();
+                Ok(Outcome {
+                    script: None,
+                    message: match (was == degree, degree) {
+                        (true, _) => format!("the blocks are already of degree {degree}"),
+                        (false, 1) => "blocks of degree 1: straight edges".to_string(),
+                        (false, _) => format!("blocks of degree {degree}"),
+                    },
+                    view_changed: true,
+                })
+            }
             Command::LoadCad { gcad, name } => {
                 let (exact, info) = gecko_geom::gcad::read(&gcad)?;
                 let what = if name.is_empty() {
@@ -2108,9 +2144,21 @@ impl Session {
                         ..
                     } = self;
                     let model = geometry.as_deref().map(|g| Model::new(g, composites));
-                    blocking.mesh(segments, |on, at| {
-                        model.and_then(|m| m.project(on.dim, on.tag, at))
-                    })
+                    // Above degree 1 each edge's points are laid evenly
+                    // along its curve rather than its chord.
+                    let curves: BTreeMap<CellId, (gecko_geom::nurbs::Curve, curved::ArcLength)> =
+                        curved::edge_curves(blocking, model.as_ref(), self.degree as usize)
+                            .into_iter()
+                            .map(|(e, c)| {
+                                let arc = curved::ArcLength::of(&c, 256);
+                                (e, (c, arc))
+                            })
+                            .collect();
+                    blocking.mesh_along(
+                        segments,
+                        |on, at| model.and_then(|m| m.project(on.dim, on.tag, at)),
+                        |edge, t| curves.get(&edge).map(|(c, arc)| c.eval(arc.param(t))),
+                    )
                 };
                 let message = format!("meshed — {}; {}", vtk::count(&mesh), quality_line(&mesh));
                 self.mesh = Some(mesh);
@@ -3305,6 +3353,41 @@ impl Session {
         serde_json::Value::Array(all).to_string()
     }
 
+    /// The degree every block is built at.
+    pub fn degree(&self) -> u32 {
+        self.degree
+    }
+
+    /// Every edge's curve at the blocking's degree, for drawing it: `null`
+    /// at degree 1, where every edge is its chord. Per edge, its name,
+    /// `samples` points along it from its first end to its second, and its
+    /// NURBS — degree, knots, control points, weights.
+    pub fn edge_curves_json(&self) -> String {
+        if self.degree <= 1 {
+            return "null".to_string();
+        }
+        let model = self
+            .geometry
+            .as_deref()
+            .map(|g| Model::new(g, &self.composites));
+        let curves = curved::edge_curves(&self.blocking, model.as_ref(), self.degree as usize);
+        let samples = curved::SAMPLES;
+        let edges: Vec<serde_json::Value> = curves
+            .iter()
+            .map(|(name, c)| {
+                serde_json::json!({
+                    "edge": name.get(),
+                    "points": c.sample(samples),
+                    "degree": c.degree(),
+                    "knots": c.knots(),
+                    "control": c.points(),
+                    "weights": c.weights(),
+                })
+            })
+            .collect();
+        serde_json::json!({ "degree": self.degree, "samples": samples, "edges": edges }).to_string()
+    }
+
     pub fn stats_json(&self) -> String {
         // One census rather than eight counts: walking the map is what
         // this costs, and it is walked once per dimension here.
@@ -3317,6 +3400,7 @@ impl Session {
             "patches": seen.patches,
             "geometry": self.geometry_json(),
             "history": { "steps": self.steps, "back": self.past.len() },
+            "degree": self.degree,
             "mesh": self.mesh_json(),
             "classified": {
                 "nodes": seen.classified_nodes,

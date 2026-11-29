@@ -251,6 +251,10 @@ pub fn open(lua: &Lua, kernel: Rc<dyn Kernel>) -> mlua::Result<()> {
         }
         Ok(out)
     })?;
+    // `gecko.set_degree(3)`: every block of degree 3, its edges NURBS.
+    command(lua, &gecko, &kernel, "set_degree", |lua, a| {
+        Ok(json!({ "op": "set_degree", "degree": at(lua, &a, 0)? }))
+    })?;
     command(lua, &gecko, &kernel, "set_segments", |lua, a| {
         Ok(json!({
             "op": "set_segments",
@@ -388,7 +392,16 @@ pub fn open(lua: &Lua, kernel: Rc<dyn Kernel>) -> mlua::Result<()> {
 
     // --- the reads -------------------------------------------------------
     for kind in [
-        "nodes", "edges", "faces", "blocks", "groups", "stats", "entities", "script", "vtk",
+        "nodes",
+        "edges",
+        "faces",
+        "blocks",
+        "groups",
+        "stats",
+        "entities",
+        "script",
+        "vtk",
+        "edge_curves",
     ] {
         read(lua, &gecko, &kernel, kind, kind)?;
     }

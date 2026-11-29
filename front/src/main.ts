@@ -1178,6 +1178,19 @@ async function boot() {
     savePrefs(prefs);
   });
 
+  // The blocks' degree is the kernel's, not a preference: a command, sent
+  // once the slider is let go of rather than at every step on the way, and
+  // shown from the stats, so that an undo or a script moves it too.
+  const degree = $<HTMLInputElement>("degree");
+  degree.addEventListener("input", () => {
+    $("degree-n").textContent = degree.value;
+  });
+  degree.addEventListener("change", async () => {
+    const reply = await send({ op: "set_degree", degree: Number(degree.value) });
+    message = reply.message;
+    await refresh();
+  });
+
   // --- how big the blocking is drawn --------------------------------------
   //
   // Pixels, not model units: both of these are about how easy a thing is to
@@ -3066,7 +3079,10 @@ async function boot() {
     const recenterd =
       originDrawn === null || view.center.some((c, k) => c !== originDrawn![k]);
     originDrawn = view.center;
-    viewer.setView(view);
+    // Curved edges come with the view they belong to, never after it.
+    viewer.setView(view, stats.degree > 1 ? kernel.edgeCurves() : null);
+    $<HTMLInputElement>("degree").value = String(stats.degree);
+    $("degree-n").textContent = String(stats.degree);
     // Which components are open sheets of faces. Asked once a redraw
     // rather than once a pick: it is a short list, and both the verbs and
     // the status line want it.
@@ -3712,6 +3728,12 @@ async function boot() {
     faceScreen: (name: number) => viewer.faceScreen(name),
     blockScreen: (name: number) => viewer.blockScreen(name),
     edgeScreen: (name: number) => viewer.edgeScreen(name),
+    edgeLine: (name: number) => viewer.edgeLine(name),
+    /** Where a point of the model is on screen, in CSS pixels. */
+    screenOf: (p: [number, number, number]) => viewer.screenOf(p),
+    /** Ask the kernel a question as Lua does, for a test to read the
+     *  model by. */
+    query: (kind: string, arg = "") => JSON.parse(kernel.direct.query(kind, arg)),
     selection: () => viewer.selection,
     selectedBlocks: () => viewer.selectedBlocks,
     chooseBlock: (block: number) => chooseBlock(block),

@@ -82,12 +82,12 @@ import {
   type ViewPrefs,
 } from "./theme";
 import { ANCHOR, FAMILY, MATE, colorForId } from "./palette";
-import type { SheetEdge } from "./kernel";
+import type { EdgeCurves, SheetEdge } from "./kernel";
 import {
   buildMesh,
   buildSurfaces,
   buildSurfacesOf,
-  edgeSegments,
+  edgePolylines,
   groupColor,
   meshEdges,
   type Coloring,
@@ -668,6 +668,12 @@ export class Viewer {
   /** How many segments it holds, which is the edge count and what says
    *  whether the mesh can be reused rather than rebuilt. */
   private wireSegments = 0;
+  /** How many points each drawn edge has: a ribbon is kept, and only its
+   *  points rewritten, while this is what it was. */
+  private wireShape = "";
+  /** The points of every curved edge, by name, relative to the center:
+   *  none at degree 1, where every edge is its chord. */
+  private curves: Map<number, Float32Array> | null = null;
   /** The sheet the viewer has been asked to light up: the edge names, and
    *  where a cut would run from and to on each. */
   private lit: SheetEdge[] = [];
@@ -1868,12 +1874,18 @@ export class Viewer {
    *  is not among the ones on screen. */
   private haloEdge(name: number): number[][] {
     if (!this.view) return [];
-    const flat = edgeSegments(this.view, this.prefs.edges.shrink);
+    const lines = this.polylines();
     for (const e of this.edgesShown()) {
       if (this.view.edgeNames[e] !== name) continue;
-      return [[...flat.slice(e * 6, e * 6 + 6)]];
+      return [lines[e]];
     }
     return [];
+  }
+
+  /** Every edge as it is drawn, straight or curved, shrink and all: one
+   *  flat list of points per edge, in the view's order. */
+  private polylines(): number[][] {
+    return edgePolylines(this.view!, this.prefs.edges.shrink, this.curves);
   }
 
   /**
@@ -3178,14 +3190,8 @@ export class Viewer {
       this.wire = undefined;
       return;
     }
-    const lines = this.segments().map(([a, b]) => [
-      a.x,
-      a.y,
-      a.z,
-      b.x,
-      b.y,
-      b.z,
-    ]);
+    const lines = this.segments();
+    const shape = lines.map((l) => l.length).join(",");
     const colors = this.edgeColors().map(([c]) => new Color3(c.r, c.g, c.b));
     // Kept, so that a drag can rewrite the entries that moved rather than
     // building this list again from every edge in the model.
@@ -3194,7 +3200,7 @@ export class Viewer {
     // Reused while the shape of the thing has not changed: a drag rebuilds
     // this on every frame, and rewriting the points of a ribbon that is
     // already there costs a fraction of building one.
-    if (this.wire && this.wireSegments === lines.length) {
+    if (this.wire && this.wireShape === shape) {
       this.wire.setPoints(lines);
       this.dressEdges(colors);
       return;
@@ -3213,7 +3219,12 @@ export class Viewer {
         // rounding goes one way. So: the four vertices of edge k (two per
         // end) all read the middle of entry k. Kept by `setPoints`, which is right
         // while the number of edges is the same, the only time it is used.
-        colorPointers: lines.flatMap((_, k) => [k, k, k, k].map((i) => i + 0.5)),
+        //
+        // A curved edge is a line of many points, each of them two
+        // vertices, and every one of its vertices reads its entry.
+        colorPointers: lines.flatMap((l, k) =>
+          new Array<number>((l.length / 3) * 2).fill(k + 0.5),
+        ),
       },
       {
         colors: colors,
@@ -3231,6 +3242,7 @@ export class Viewer {
       this.scene,
     ) as GreasedLineMesh;
     this.wireSegments = lines.length;
+    this.wireShape = shape;
     // Pickable, because an edge is what a sheet is named by. The handles
     // still win: the scene's pointer predicates only ever see those, and
     // this is reached by `pickEdge` on a click that missed one.
@@ -3357,8 +3369,22 @@ export class Viewer {
     this.dropped.push(listener);
   }
 
-  setView(view: View) {
+  setView(view: View, curves: EdgeCurves | null = null) {
     this.center = view.center;
+    this.curves = curves
+      ? new Map(
+          curves.edges.map((e) => [
+            e.edge,
+            Float32Array.from(
+              e.points.flatMap((p) => [
+                p[0] - view.center[0],
+                p[1] - view.center[1],
+                p[2] - view.center[2],
+              ]),
+            ),
+          ]),
+        )
+      : null;
     // A ring around a cell of the blocking that has just been replaced is a
     // ring around nothing. The next pointer movement puts it back, over
     // whatever is there now.
@@ -3652,13 +3678,22 @@ export class Viewer {
   private redrawEdges(which: Set<number>) {
     if (!this.wire || !this.wirePoints || !this.wireEdges || !which.size)
       return;
-    const flat = edgeSegments(this.view!, this.prefs.edges.shrink);
+    // A curved edge whose node has moved is drawn straight until the next
+    // view brings its new curve: worked out per pointer move it would be
+    // the drag's whole cost.
+    let reshaped = false;
+    for (const e of which) {
+      if (this.curves?.delete(this.view!.edgeNames[e])) reshaped = true;
+    }
+    if (reshaped) {
+      this.rebuildEdges();
+      return;
+    }
+    const lines = this.polylines();
     let moved = false;
     this.wireEdges.forEach((e, i) => {
       if (!which.has(e)) return;
-      const s = e * 6;
-      const to = this.wirePoints![i];
-      for (let k = 0; k < 6; k++) to[k] = flat[s + k];
+      this.wirePoints![i] = lines[e];
       moved = true;
     });
     // The colors are untouched: a node that moves changes no edge's
@@ -3759,17 +3794,11 @@ export class Viewer {
     return out;
   }
 
-  private segments(): Vector3[][] {
-    const flat = edgeSegments(this.view!, this.prefs.edges.shrink);
-    const out: Vector3[][] = [];
-    for (const e of this.edgesShown()) {
-      const s = e * 6;
-      out.push([
-        new Vector3(flat[s], flat[s + 1], flat[s + 2]),
-        new Vector3(flat[s + 3], flat[s + 4], flat[s + 5]),
-      ]);
-    }
-    return out;
+  /** The edges shown, each as the flat list of points it is drawn
+   *  through. */
+  private segments(): number[][] {
+    const lines = this.polylines();
+    return this.edgesShown().map((e) => lines[e]);
   }
 
   /** Give every handle the color its node has earned, and show or hide
@@ -4025,28 +4054,31 @@ export class Viewer {
   /** The name of the edge whose drawn segment passes nearest a point. */
   private edgeNearest(point: Vector3): number | null {
     if (!this.view) return null;
-    const flat = edgeSegments(this.view, this.prefs.edges.shrink);
+    const lines = this.polylines();
     let best: number | null = null;
     let nearest = Infinity;
     for (const e of this.edgesShown()) {
-      const at = e * 6;
-      const from = new Vector3(flat[at], flat[at + 1], flat[at + 2]);
-      const to = new Vector3(flat[at + 3], flat[at + 4], flat[at + 5]);
-      const along = to.subtract(from);
-      const length = along.lengthSquared();
-      // A degenerate edge is a point, and the distance to it is the
-      // distance to that point.
-      const t =
-        length === 0
-          ? 0
-          : Math.min(
-              1,
-              Math.max(0, Vector3.Dot(point.subtract(from), along) / length),
-            );
-      const far = point.subtract(from.add(along.scale(t))).lengthSquared();
-      if (far < nearest) {
-        nearest = far;
-        best = this.view.edgeNames[e];
+      const line = lines[e];
+      // Every piece of it: one for a straight edge, many for a curved one.
+      for (let at = 0; at + 5 < line.length; at += 3) {
+        const from = new Vector3(line[at], line[at + 1], line[at + 2]);
+        const to = new Vector3(line[at + 3], line[at + 4], line[at + 5]);
+        const along = to.subtract(from);
+        const length = along.lengthSquared();
+        // A degenerate piece is a point, and the distance to it is the
+        // distance to that point.
+        const t =
+          length === 0
+            ? 0
+            : Math.min(
+                1,
+                Math.max(0, Vector3.Dot(point.subtract(from), along) / length),
+              );
+        const far = point.subtract(from.add(along.scale(t))).lengthSquared();
+        if (far < nearest) {
+          nearest = far;
+          best = this.view.edgeNames[e];
+        }
       }
     }
     return best;
@@ -4147,22 +4179,18 @@ export class Viewer {
     if (!this.view || !this.lit.length) return;
 
     const wanted = new Set(this.lit.map((e) => e.id));
-    const flat = edgeSegments(this.view, this.prefs.edges.shrink);
-    const lines: Vector3[][] = [];
+    const all = this.polylines();
+    const lines: number[][] = [];
     // Over the edges the wireframe draws, by the same reckoning: a sheet is
     // lit where the model it runs through is on screen, and nowhere else.
     for (const e of this.edgesShown()) {
       if (!wanted.has(this.view.edgeNames[e])) continue;
-      const at = e * 6;
-      lines.push([
-        new Vector3(flat[at], flat[at + 1], flat[at + 2]),
-        new Vector3(flat[at + 3], flat[at + 4], flat[at + 5]),
-      ]);
+      lines.push(all[e]);
     }
     if (!lines.length) return;
     this.litWire = CreateGreasedLine(
       "sheet",
-      { points: lines.map(([a, b]) => [a.x, a.y, a.z, b.x, b.y, b.z]) },
+      { points: lines },
       { color: Color3.FromHexString(ANCHOR), ...this.ribbon(1) },
       this.scene,
     );
@@ -4202,17 +4230,39 @@ export class Viewer {
     return material?.width ?? 0;
   }
 
+  /** An edge as it is drawn, unshrunk, in model coordinates: flat, three
+   *  numbers a point — two points straight, many curved. What lets a test
+   *  say an edge is curved, and where. */
+  edgeLine(name: number): number[] | null {
+    if (!this.view) return null;
+    const at = this.view.edgeNames.indexOf(name);
+    if (at < 0) return null;
+    const line = edgePolylines(this.view, 1, this.curves)[at];
+    return line.map((x, i) => x + this.center[i % 3]);
+  }
+
+  /** Where a point given in model coordinates is drawn, in CSS pixels. */
+  screenOf(p: [number, number, number]): [number, number] | null {
+    return this.toScreen(
+      new Vector3(p[0] - this.center[0], p[1] - this.center[1], p[2] - this.center[2]),
+    );
+  }
+
   /** The midpoint of an edge, in **CSS pixels** — the inverse of `pickEdge`,
    *  and what lets a test aim a real mouse at a real line. */
   edgeScreen(name: number): [number, number] | null {
     if (!this.view) return null;
     const at = this.view.edgeNames.indexOf(name);
     if (at < 0) return null;
-    const flat = edgeSegments(this.view, this.prefs.edges.shrink);
+    // The middle of the line as drawn: between its two points when it is
+    // straight, its middle point when it is curved.
+    const line = this.polylines()[at];
+    const n = line.length / 3;
+    const [i, j] = n % 2 === 1 ? [(n - 1) / 2, (n - 1) / 2] : [n / 2 - 1, n / 2];
     const mid = new Vector3(
-      (flat[at * 6] + flat[at * 6 + 3]) / 2,
-      (flat[at * 6 + 1] + flat[at * 6 + 4]) / 2,
-      (flat[at * 6 + 2] + flat[at * 6 + 5]) / 2,
+      (line[3 * i] + line[3 * j]) / 2,
+      (line[3 * i + 1] + line[3 * j + 1]) / 2,
+      (line[3 * i + 2] + line[3 * j + 2]) / 2,
     );
     return this.toScreen(mid);
   }

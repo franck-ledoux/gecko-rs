@@ -306,6 +306,21 @@ impl Blocking {
     /// edges that already lie on their curves and a block from faces that
     /// already lie on their surfaces.
     pub fn mesh(&self, default: u32, project: impl Fn(On, [f64; 3]) -> Option<[f64; 3]>) -> Mesh {
+        self.mesh_along(default, project, |_, _| None)
+    }
+
+    /// [`mesh`](Self::mesh), with the points along each edge placed by
+    /// `along` rather than on its chord: `along(edge, t)` is where the edge
+    /// is a share `t` of the way from the first of its two ends, as
+    /// [`edges_in_full`](Self::edges_in_full) lists them, to the second —
+    /// or nothing, for the chord. What a curved edge is meshed by; each
+    /// point is then projected onto what the edge is on, as on the chord.
+    pub fn mesh_along(
+        &self,
+        default: u32,
+        project: impl Fn(On, [f64; 3]) -> Option<[f64; 3]>,
+        along_edge: impl Fn(CellId, f64) -> Option<[f64; 3]>,
+    ) -> Mesh {
         let segments = self.segments_by_sheet(default.max(1));
         let cuts = |edge: CellId| *segments.get(&edge).unwrap_or(&default);
         // Every node's place, in one walk. Asked for one at a time it would
@@ -368,7 +383,8 @@ impl Blocking {
             let n = cuts(*edge);
             let (p, q) = (at[from], at[to]);
             for i in 1..n {
-                let mut point = lerp(p, q, f64::from(i) / f64::from(n));
+                let t = f64::from(i) / f64::from(n);
+                let mut point = along_edge(*edge, t).unwrap_or_else(|| lerp(p, q, t));
                 if let Some(on) = on {
                     if let Some(onto) = project(*on, point) {
                         point = onto;

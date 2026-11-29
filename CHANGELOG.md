@@ -3,6 +3,19 @@
 Versions are what a reader can download, and this is what they get. Dates are
 the day a tag was cut.
 
+## Unreleased
+
+- **Curved edges.** A degree for the whole blocking, 1 to 8, under
+  Operations in the settings panel and as `gecko.set_degree(p)`. Above 1,
+  every edge is a NURBS curve following what it is on — the exact piece of
+  a curve of a `.gcad` where the degree allows, a fit otherwise, the
+  section of a surface by a plane — with one knot vector per sheet. The
+  page draws the curves, and picks an edge where it is drawn.
+- **A mesh along the curved edges.** At a degree above 1 the mesh's nodes
+  along an edge are on its curve, evenly spaced by length. The faces and
+  insides are still interpolated from them.
+- nurbs-rs 0.2.0: volumes, Coons patches, transfinite interpolation, fits.
+
 ## 0.2.11
 
 - **The check against the geometry measures against the smooth geometry.**

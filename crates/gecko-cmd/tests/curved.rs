@@ -1,0 +1,323 @@
+//! Curved blocks, edges first: the blocking's degree, and every edge a NURBS
+//! curve that follows what it is classified on.
+
+use gecko_cmd::{Command, Session};
+use serde_json::{json, Value};
+
+fn fixture(path: &str) -> String {
+    let at = format!("{}/../{path}", env!("CARGO_MANIFEST_DIR"));
+    std::fs::read_to_string(&at).unwrap_or_else(|e| panic!("{at}: {e}"))
+}
+
+fn apply(s: &mut Session, command: Value) -> Value {
+    let reply: Value = serde_json::from_str(&s.apply_json(&command.to_string())).unwrap();
+    assert_eq!(reply["ok"], true, "{command}: {reply}");
+    reply
+}
+
+fn norm(p: [f64; 3]) -> f64 {
+    (p[0] * p[0] + p[1] * p[1] + p[2] * p[2]).sqrt()
+}
+
+fn point(v: &Value) -> [f64; 3] {
+    [0, 1, 2].map(|k| v[k].as_f64().unwrap())
+}
+
+/// The cylinder of radius 1 and height 2, boxed, and the box's four corners
+/// at each end put on that end's rim: the blocking of `exact.lua`.
+fn rimmed(gcad: bool) -> Session {
+    let mut s = Session::new().unwrap();
+    if gcad {
+        apply(
+            &mut s,
+            json!({ "op": "load_cad", "gcad": fixture("gecko-geom/tests/data/cylinder.gcad"), "name": "cylinder.gcad" }),
+        );
+    } else {
+        apply(
+            &mut s,
+            json!({ "op": "load_geometry", "msh": fixture("gecko-lua/tests/fixtures/cylinder.msh"), "name": "cylinder.msh" }),
+        );
+    }
+    apply(&mut s, json!({ "op": "box_geometry", "margin": 0.0 }));
+    for z in [0.0, 2.0] {
+        let closest: Value =
+            serde_json::from_str(&s.closest_json(&json!({ "point": [1.0, 0.0, z] }).to_string()))
+                .unwrap();
+        let rim = closest["curve"]["tag"].as_i64().unwrap();
+        let nodes: Vec<Value> = serde_json::from_str(&s.nodes_json()).unwrap();
+        let four: Vec<u64> = nodes
+            .iter()
+            .filter(|n| (n["pos"][2].as_f64().unwrap() - z).abs() < 0.5)
+            .map(|n| n["id"].as_u64().unwrap())
+            .collect();
+        apply(
+            &mut s,
+            json!({ "op": "classify_node", "nodes": four, "on": { "dim": 1, "tag": rim } }),
+        );
+    }
+    s
+}
+
+/// The edges' curves as the page is given them.
+fn curves(s: &Session) -> Vec<Value> {
+    let v: Value = serde_json::from_str(&s.edge_curves_json()).unwrap();
+    v["edges"].as_array().cloned().unwrap_or_default()
+}
+
+/// The edges on a curve, by name.
+fn on_curves(s: &Session) -> Vec<u64> {
+    let edges: Vec<Value> = serde_json::from_str(&s.edges_json()).unwrap();
+    edges
+        .iter()
+        .filter(|e| e["on"]["dim"] == 1)
+        .map(|e| e["id"].as_u64().unwrap())
+        .collect()
+}
+
+/// How far the farthest drawn point of the rim edges is from the unit circle.
+fn rim_error(s: &Session) -> f64 {
+    let rims = on_curves(s);
+    assert_eq!(rims.len(), 8, "four edges round each rim");
+    curves(s)
+        .iter()
+        .filter(|c| rims.contains(&c["edge"].as_u64().unwrap()))
+        .flat_map(|c| c["points"].as_array().unwrap().clone())
+        .map(|p| {
+            let p = point(&p);
+            ((p[0] * p[0] + p[1] * p[1]).sqrt() - 1.0).abs()
+        })
+        .fold(0.0, f64::max)
+}
+
+#[test]
+fn the_degree_is_one_to_eight_and_undone_like_anything_else() {
+    let mut s = Session::new().unwrap();
+    assert_eq!(s.degree(), 1);
+    assert_eq!(
+        s.edge_curves_json(),
+        "null",
+        "straight edges have no curves to draw"
+    );
+    for bad in [0, 9] {
+        let reply = s.apply_json(&json!({ "op": "set_degree", "degree": bad }).to_string());
+        assert!(reply.contains("1 to 8"), "{reply}");
+    }
+    apply(&mut s, json!({ "op": "set_degree", "degree": 3 }));
+    assert_eq!(s.degree(), 3);
+    let stats: Value = serde_json::from_str(&s.stats_json()).unwrap();
+    assert_eq!(stats["degree"], 3);
+    assert!(s.script().contains("gecko.set_degree(3)"), "{}", s.script());
+    s.apply(Command::Undo).unwrap();
+    assert_eq!(s.degree(), 1, "the undo put the old degree back");
+}
+
+#[test]
+fn an_edge_on_nothing_is_its_chord_at_any_degree() {
+    let mut s = Session::new().unwrap();
+    apply(
+        &mut s,
+        json!({ "op": "create_cube", "origin": [0.0, 0.0, 0.0], "size": 1.0 }),
+    );
+    apply(&mut s, json!({ "op": "set_degree", "degree": 4 }));
+    let nodes: Vec<Value> = serde_json::from_str(&s.nodes_json()).unwrap();
+    let at = |id: &Value| point(&nodes.iter().find(|n| n["id"] == *id).unwrap()["pos"]);
+    let edges: Vec<Value> = serde_json::from_str(&s.edges_json()).unwrap();
+    let ends: std::collections::BTreeMap<u64, ([f64; 3], [f64; 3])> = edges
+        .iter()
+        .map(|e| {
+            (
+                e["id"].as_u64().unwrap(),
+                (at(&e["nodes"][0]), at(&e["nodes"][1])),
+            )
+        })
+        .collect();
+    for c in curves(&s) {
+        let (a, b) = ends[&c["edge"].as_u64().unwrap()];
+        assert_eq!(c["degree"], 4);
+        for (i, p) in c["points"].as_array().unwrap().iter().enumerate() {
+            let t = i as f64 / (gecko_cmd::curved::SAMPLES - 1) as f64;
+            let want = [0, 1, 2].map(|k| a[k] + (b[k] - a[k]) * t);
+            let p = point(p);
+            assert!(norm([p[0] - want[0], p[1] - want[1], p[2] - want[2]]) < 1e-12);
+        }
+    }
+}
+
+#[test]
+fn an_edge_on_an_exact_circle_is_the_circle_itself() {
+    let mut s = rimmed(true);
+    for degree in [2, 3, 5, 8] {
+        apply(&mut s, json!({ "op": "set_degree", "degree": degree }));
+        let e = rim_error(&s);
+        assert!(
+            e < 1e-12,
+            "degree {degree}: a rim edge {e:e} off the circle"
+        );
+        // And the right piece of it: the short arc between the edge's
+        // ends, its middle where the chord's middle points — not the rest
+        // of the circle the other way round, which is on it too.
+        let rims = on_curves(&s);
+        for c in curves(&s)
+            .iter()
+            .filter(|c| rims.contains(&c["edge"].as_u64().unwrap()))
+        {
+            let pts = c["points"].as_array().unwrap();
+            let (a, b) = (point(&pts[0]), point(&pts[pts.len() - 1]));
+            let m = point(&pts[pts.len() / 2]);
+            let chord = [(a[0] + b[0]) / 2.0, (a[1] + b[1]) / 2.0];
+            let toward = chord[0] * m[0] + chord[1] * m[1];
+            assert!(
+                toward > 0.0,
+                "degree {degree}: edge {} the long way round",
+                c["edge"]
+            );
+        }
+    }
+}
+
+#[test]
+fn an_edge_on_a_faceted_circle_closes_in_on_it_as_the_degree_rises() {
+    let mut s = rimmed(false);
+    let mut errors = Vec::new();
+    for degree in 2..=5 {
+        apply(&mut s, json!({ "op": "set_degree", "degree": degree }));
+        errors.push(rim_error(&s));
+    }
+    // Fitted, not exact: but nearer the circle at 5 than at 2, and near.
+    assert!(errors[3] < errors[0], "{errors:?}");
+    assert!(errors[3] < 1e-3, "{errors:?}");
+}
+
+#[test]
+fn an_edge_on_a_sphere_follows_a_great_circle() {
+    let mut s = Session::new().unwrap();
+    apply(
+        &mut s,
+        json!({ "op": "load_cad", "gcad": fixture("gecko-geom/tests/data/sphere.gcad"), "name": "sphere.gcad" }),
+    );
+    apply(&mut s, json!({ "op": "box_geometry", "margin": 0.0 }));
+    // The box's eight corners onto the sphere: its twelve edges then run
+    // between two of its points, on it.
+    let nodes: Vec<Value> = serde_json::from_str(&s.nodes_json()).unwrap();
+    let all: Vec<u64> = nodes.iter().map(|n| n["id"].as_u64().unwrap()).collect();
+    apply(
+        &mut s,
+        json!({ "op": "classify_node", "nodes": all, "on": { "dim": 2, "tag": 1 } }),
+    );
+    let edges: Vec<Value> = serde_json::from_str(&s.edges_json()).unwrap();
+    let on_sphere: Vec<u64> = edges
+        .iter()
+        .filter(|e| e["on"]["dim"] == 2)
+        .map(|e| e["id"].as_u64().unwrap())
+        .collect();
+    assert!(!on_sphere.is_empty(), "some edges on the sphere");
+    let mut last = f64::INFINITY;
+    for degree in [2, 4, 6] {
+        apply(&mut s, json!({ "op": "set_degree", "degree": degree }));
+        let worst = curves(&s)
+            .iter()
+            .filter(|c| on_sphere.contains(&c["edge"].as_u64().unwrap()))
+            .flat_map(|c| c["points"].as_array().unwrap().clone())
+            .map(|p| (norm(point(&p)) - 1.5).abs())
+            .fold(0.0, f64::max);
+        assert!(worst < last, "degree {degree}: {worst:e} after {last:e}");
+        last = worst;
+    }
+    assert!(last < 1e-4, "degree 6 within {last:e} of the sphere");
+}
+
+#[test]
+fn every_edge_of_a_sheet_has_the_same_knots() {
+    let mut s = rimmed(true);
+    apply(&mut s, json!({ "op": "set_degree", "degree": 3 }));
+    let knots: std::collections::BTreeMap<u64, Vec<f64>> = curves(&s)
+        .iter()
+        .map(|c| {
+            let k = c["knots"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|x| x.as_f64().unwrap())
+                .collect();
+            (c["edge"].as_u64().unwrap(), k)
+        })
+        .collect();
+    let edges: Vec<Value> = serde_json::from_str(&s.edges_json()).unwrap();
+    for e in &edges {
+        let name = e["id"].as_u64().unwrap();
+        let sheet: Value = serde_json::from_str(&s.sheet_json(name as u32)).unwrap();
+        for other in sheet["edges"].as_array().unwrap() {
+            let o = other["id"].as_u64().unwrap();
+            assert_eq!(knots[&name], knots[&o], "edges {name} and {o} of one sheet");
+        }
+    }
+    // And a rim edge, an exact piece of a circle, does have knots inside.
+    let rim = on_curves(&s)[0];
+    assert!(knots[&rim].len() > 8, "{:?}", knots[&rim]);
+}
+
+#[test]
+fn a_curved_edge_spaces_its_mesh_points_evenly_along_its_length() {
+    // At degree 1 the points are the chord's, projected onto the rim: a
+    // quarter of the circle seen from inside, they bunch towards the
+    // middle. Curved, they go where the arc length says.
+    let spread = |degree: u32| {
+        let mut s = rimmed(true);
+        apply(&mut s, json!({ "op": "set_degree", "degree": degree }));
+        apply(&mut s, json!({ "op": "mesh", "segments": 8 }));
+        let vtk = s.mesh_vtk().unwrap();
+        let points: Vec<[f64; 3]> = vtk
+            .split("POINTS ")
+            .nth(1)
+            .unwrap()
+            .lines()
+            .skip(1)
+            .take_while(|l| !l.starts_with("CELLS"))
+            .flat_map(|l| {
+                let v: Vec<f64> = l.split_whitespace().map(|x| x.parse().unwrap()).collect();
+                v.chunks(3).map(|c| [c[0], c[1], c[2]]).collect::<Vec<_>>()
+            })
+            .collect();
+        // The points of the bottom rim, by angle round the axis.
+        let mut angles: Vec<f64> = points
+            .iter()
+            .filter(|p| {
+                p[2].abs() < 1e-9 && ((p[0] * p[0] + p[1] * p[1]).sqrt() - 1.0).abs() < 1e-9
+            })
+            .map(|p| p[1].atan2(p[0]))
+            .collect();
+        angles.sort_by(f64::total_cmp);
+        // Edge by edge, between the block's corners on the rim: each edge
+        // spans its own angle — the box was fitted to triangles, and its
+        // corners land a hair off 45° — and is even within itself.
+        let nodes: Vec<Value> = serde_json::from_str(&s.nodes_json()).unwrap();
+        let mut corners: Vec<f64> = nodes
+            .iter()
+            .map(|n| point(&n["pos"]))
+            .filter(|p| p[2].abs() < 1e-9)
+            .map(|p| p[1].atan2(p[0]))
+            .collect();
+        corners.sort_by(f64::total_cmp);
+        let mut worst = 1.0f64;
+        for w in corners.windows(2) {
+            let run: Vec<f64> = angles
+                .iter()
+                .copied()
+                .filter(|a| *a >= w[0] - 1e-12 && *a <= w[1] + 1e-12)
+                .collect();
+            let gaps: Vec<f64> = run.windows(2).map(|g| g[1] - g[0]).collect();
+            let (lo, hi) = gaps
+                .iter()
+                .fold((f64::INFINITY, 0.0f64), |(a, b), g| (a.min(*g), b.max(*g)));
+            worst = worst.max(hi / lo);
+        }
+        worst
+    };
+    let (straight, curved) = (spread(1), spread(3));
+    // Even to the arc-length table's resolution: 256 steps along each edge.
+    assert!(
+        curved < 1.0 + 1e-4,
+        "curved: the widest gap {curved} times the narrowest"
+    );
+    assert!(straight > 1.2, "straight: {straight}");
+}

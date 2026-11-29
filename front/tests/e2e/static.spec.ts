@@ -5952,6 +5952,91 @@ test("a .gcad opens as an exact geometry, and the two hosts agree on its mesh", 
   expect(errors).toEqual([]);
 });
 
+test("a degree above one curves the edges on screen, and the picking follows them", async ({
+  page,
+}) => {
+  // The cylinder boxed, the box's corners on the rims: at degree 1 a rim
+  // edge is drawn as its chord, two points; at 3 as the arc it is, every
+  // point on the circle — and a click on its middle, off the chord, still
+  // finds it.
+  const errors = await boot(page);
+  const gcad = await readFile(
+    new URL("../../../crates/gecko-geom/tests/data/cylinder.gcad", import.meta.url),
+  );
+  await page.locator("#msh").setInputFiles({
+    name: "cylinder.gcad",
+    mimeType: "application/json",
+    buffer: gcad,
+  });
+  await expect(page.locator("#status")).toContainText("cylinder.gcad loaded, exact");
+  await openConsole(page);
+  await lua(
+    page,
+    [
+      "gecko.box_geometry{ margin = 0 }",
+      "for _, z in ipairs({ 0, 2 }) do",
+      "  local rim = gecko.closest({ 1, 0, z }).curve",
+      "  local four = {}",
+      "  for _, n in ipairs(gecko.nodes()) do",
+      "    if math.abs(n.pos[3] - z) < 0.5 then four[#four + 1] = n.id end",
+      "  end",
+      "  gecko.classify_node(four, 1, rim.tag)",
+      "end",
+    ].join("\n"),
+  );
+  const rim = await page.waitForFunction(() => {
+    const edges = (window as any).__gecko.query("edges") as {
+      id: number;
+      on: { dim: number } | null;
+    }[];
+    // Wrapped: a name can be 0, and a bare 0 would read as "not yet".
+    const found = edges.find((e) => e.on?.dim === 1);
+    return found ? { id: found.id } : null;
+  });
+  const name = ((await rim.jsonValue()) as { id: number }).id;
+  const line = () => page.evaluate((n) => (window as any).__gecko.edgeLine(n), name);
+  expect(((await line()) as number[]).length).toBe(6);
+
+  await openParams(page);
+  await page.locator("[data-test=degree]").fill("3");
+  await expect(page.locator("#status")).toContainText("blocks of degree 3");
+  await expect(page.locator("[data-test=degree-value]")).toHaveText("3");
+  const curved = (await line()) as number[];
+  expect(curved.length).toBe(24 * 3);
+  for (let i = 0; i < curved.length; i += 3) {
+    expect(Math.abs(Math.hypot(curved[i], curved[i + 1]) - 1)).toBeLessThan(1e-6);
+  }
+
+  // A pick where an arc is drawn — its middle, off its chord — finds that
+  // edge. Of the eight rim edges, those the cylinder does not hide.
+  const picked = await page.evaluate(() => {
+    const g = (window as any).__gecko;
+    const edges = g.query("edges") as { id: number; on: { dim: number } | null }[];
+    let found = 0;
+    let offChord = 0;
+    for (const e of edges.filter((e) => e.on?.dim === 1)) {
+      const at = g.edgeScreen(e.id) as [number, number];
+      if (g.pickEdge(at[0], at[1]) !== e.id) continue;
+      found++;
+      // How far, on screen, the arc's middle is from its chord's.
+      const line = g.edgeLine(e.id) as number[];
+      const n = line.length;
+      const mid = [0, 1, 2].map((k) => (line[k] + line[n - 3 + k]) / 2);
+      const chord = g.screenOf(mid) as [number, number];
+      offChord = Math.max(offChord, Math.hypot(chord[0] - at[0], chord[1] - at[1]));
+    }
+    return { found, offChord };
+  });
+  expect(picked.found).toBeGreaterThan(0);
+  expect(picked.offChord).toBeGreaterThan(3);
+
+  // And taken back, straight again.
+  await lua(page, "gecko.undo()");
+  await expect(page.locator("[data-test=degree-value]")).toHaveText("1");
+  expect(((await line()) as number[]).length).toBe(6);
+  expect(errors).toEqual([]);
+});
+
 test("holding shift lights the chord, and ⇧Del takes it out", async ({
   page,
 }) => {

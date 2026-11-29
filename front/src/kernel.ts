@@ -57,6 +57,26 @@ export interface Stats {
    *  counts builds **and** the edits that threw one away, so a client
    *  holding the picture learns when it has gone. */
   mesh: { generation: number; nodes?: number; hexes?: number };
+  /** The degree every block is built at: 1, its edges straight, and up. */
+  degree: number;
+}
+
+/** Every edge's curve at the blocking's degree, for drawing it. */
+export interface EdgeCurves {
+  degree: number;
+  /** How many points each edge is drawn through, ends included. */
+  samples: number;
+  edges: {
+    /** The edge's name. */
+    edge: number;
+    /** `samples` points along it, from its first end to its second, in
+     *  model coordinates. */
+    points: [number, number, number][];
+    degree: number;
+    knots: number[];
+    control: [number, number, number][];
+    weights: number[];
+  }[];
 }
 
 /** One edge of a sheet, and the way round a cut parameter would run on it. */
@@ -257,6 +277,9 @@ export interface Kernel {
   /** The mesh as a VTK legacy file, or null if there is none. */
   vtk(): string | null;
   stats(): Stats;
+  /** Every edge's curve, or null at degree 1, where every edge is its
+   *  chord. Asked for with the view when the degree is above 1. */
+  edgeCurves(): EdgeCurves | null;
   /** The sheet of hexahedra through an edge. A question, not a change. */
   sheet(edge: number): Sheet;
 

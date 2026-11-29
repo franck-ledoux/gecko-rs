@@ -203,6 +203,13 @@ impl WasmSession {
         self.inner.script()
     }
 
+    /// Every edge's curve at the blocking's degree, for drawing it, or
+    /// `null` at degree 1.
+    #[wasm_bindgen(js_name = edgeCurvesJson)]
+    pub fn edge_curves_json(&self) -> String {
+        self.inner.edge_curves_json()
+    }
+
     #[wasm_bindgen(js_name = statsJson)]
     pub fn stats_json(&self) -> String {
         self.inner.stats_json()

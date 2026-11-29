@@ -197,6 +197,7 @@ describe("the static kernel", () => {
       patches: 0,
       geometry: { generation: 0 },
       history: { steps: 5, back: 0 },
+      degree: 1,
       mesh: { generation: 0 },
       classified: { nodes: 0, edges: 0, faces: 0, frozen: 0 },
     });
@@ -212,6 +213,7 @@ describe("the static kernel", () => {
       patches: 0,
       geometry: { generation: 0 },
       history: { steps: 5, back: 1 },
+      degree: 1,
       mesh: { generation: 0 },
       classified: { nodes: 0, edges: 0, faces: 0, frozen: 0 },
     });
@@ -228,6 +230,7 @@ describe("the static kernel", () => {
       patches: 0,
       geometry: { generation: 0 },
       history: { steps: 5, back: 1 },
+      degree: 1,
       mesh: { generation: 0 },
       classified: { nodes: 0, edges: 0, faces: 0, frozen: 0 },
     });

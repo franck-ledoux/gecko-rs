@@ -21,6 +21,7 @@ import type {
   Sheet,
   SheetCells,
   Stats,
+  EdgeCurves,
 } from "./kernel";
 
 let ready = false;
@@ -71,6 +72,8 @@ export class WasmKernel implements Kernel {
             return this.session.polylineJson(Number(arg));
           case "closest":
             return this.session.closestJson(arg);
+          case "edge_curves":
+            return this.session.edgeCurvesJson();
           case "sheet":
             return this.session.sheetJson(Number(arg));
           case "sheet_cells":
@@ -153,6 +156,10 @@ export class WasmKernel implements Kernel {
 
   vtk(): string | null {
     return this.session.meshVtk() ?? null;
+  }
+
+  edgeCurves(): EdgeCurves | null {
+    return JSON.parse(this.session.edgeCurvesJson()) as EdgeCurves | null;
   }
 
   stats(): Stats {
