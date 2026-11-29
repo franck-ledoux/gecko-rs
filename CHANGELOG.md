@@ -7,6 +7,11 @@ the day a tag was cut.
 
 - The control-net switches moved from the settings panel to the display
   drawer, in a **Control nets** section of their own.
+- A face is on a surface only where the surface is: one over a hole the
+  surface has, or in front of a wall, is on nothing, though its four edges
+  allow the surface. A face cut from one on a surface, or left between two
+  blocks by an extrusion, used to keep it, and its corners could then not
+  be pillowed in.
 
 ## 0.3.1
 

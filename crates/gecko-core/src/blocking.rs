@@ -2588,6 +2588,7 @@ impl Blocking {
                         at_least: 1,
                         already,
                         middle,
+                        normal: None,
                     }),
                     // One end left to go on. Nothing is handed out from a
                     // single end — the diagonal of a face has one end on a
@@ -2599,6 +2600,7 @@ impl Blocking {
                             at_least: 1,
                             already,
                             middle,
+                            normal: None,
                         });
                         already.filter(|on| kept == Some(*on))
                     }
@@ -2630,6 +2632,7 @@ impl Blocking {
                     .map(|n| self.nodes.get(*n).expect("live").at)
                     .collect();
                 let middle = self.middle(&places);
+                let normal = quad_normal([places[0], places[1], places[2], places[3]]);
                 let already = face.on;
                 let known: Vec<On> = sides.iter().flatten().copied().collect();
                 let on = if known.len() == sides.len() {
@@ -2639,6 +2642,7 @@ impl Blocking {
                         at_least: 2,
                         already,
                         middle,
+                        normal: Some(normal),
                     })
                 } else if known.is_empty() {
                     None
@@ -2649,6 +2653,7 @@ impl Blocking {
                         at_least: 2,
                         already,
                         middle,
+                        normal: Some(normal),
                     });
                     already.filter(|on| kept == Some(*on))
                 };

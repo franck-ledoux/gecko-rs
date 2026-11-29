@@ -128,6 +128,36 @@ fn offered(offer: &[PickedFace]) -> String {
     )
 }
 
+/// How far off a face's normal the way from its middle to a surface may
+/// turn, and the face still be over the surface.
+///
+/// For a face really on a surface the gap is a sag: the face is a flat
+/// quadrangle across a curved surface, and its middle is off it along the
+/// face's normal. Over a hole the nearest point is on the rim, sideways;
+/// in front of a wall it is straight ahead, sideways too. Sixty degrees
+/// keeps the sag of a face across a quarter of a cylinder, which is
+/// coarser than anyone blocks, well inside.
+pub const OVER_SURFACE_DEGREES: f64 = 60.0;
+
+/// Whether a face, by its middle and its normal, lies over a surface rather
+/// than beside it — see [`OVER_SURFACE_DEGREES`]. A gap of under a
+/// thousandth of the face is no direction at all, and passes.
+fn over_surface(model: &Model, tag: i32, middle: [f64; 3], normal: [f64; 3]) -> bool {
+    let Some(foot) = model.project(2, tag, middle) else {
+        return true;
+    };
+    let gap: [f64; 3] = [0, 1, 2].map(|k| foot[k] - middle[k]);
+    let norm = |v: [f64; 3]| (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt();
+    let (g, n) = (norm(gap), norm(normal));
+    // The shoelace normal is twice the area: the face's size is its root.
+    let size = (n / 2.0).sqrt();
+    if n < 1e-24 || g <= 1e-3 * size {
+        return true;
+    }
+    let cos = (0..3).map(|k| gap[k] * normal[k]).sum::<f64>().abs() / (g * n);
+    cos >= OVER_SURFACE_DEGREES.to_radians().cos()
+}
+
 /// Where a node a pillowing pulled in goes, and what it is then on — or
 /// why it cannot go anywhere. See [`Session::settle_pulled`].
 fn place_pulled(
@@ -3575,7 +3605,19 @@ impl Session {
             // and when nothing but the patch holds them both — a pillow
             // opening onto a face put on it leaves exactly that — the cell
             // between them is on it. The same rule as `destination`.
-            let allowed = model.shared(&pairs);
+            //
+            // And a face is on a surface only when it is **over** it: a
+            // face cut from one that was, or across a hole the surface
+            // has, keeps every boundary that allows the surface and lies
+            // where the surface is not (see [`over_surface`]).
+            let rough = model.faceted();
+            let over = |e: &(u8, i32)| {
+                e.0 != 2
+                    || cell
+                        .normal
+                        .is_none_or(|n| over_surface(&rough, e.1, cell.middle, n))
+            };
+            let allowed: Vec<(u8, i32)> = model.shared(&pairs).into_iter().filter(over).collect();
             let shared: Vec<(u8, i32)> = allowed
                 .iter()
                 .copied()
@@ -3605,7 +3647,6 @@ impl Session {
             if let [(dim, tag)] = candidates[..] {
                 return Some(On { dim, tag });
             }
-            let rough = model.faceted();
             candidates
                 .into_iter()
                 .map(|e| (rough.distance(e.0, e.1, cell.middle).unwrap_or(f64::MAX), e))

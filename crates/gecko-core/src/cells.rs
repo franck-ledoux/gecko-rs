@@ -250,6 +250,10 @@ pub struct Settling<'a> {
     /// The middle of the cell, for deciding between candidates that the
     /// boundary cannot tell apart.
     pub middle: [f64; 3],
+    /// A face's normal, as [`quad_normal`] gives it (not normalised); an
+    /// edge has none. What says whether a face is **over** a surface or
+    /// beside it: see where the session settles classifications.
+    pub normal: Option<[f64; 3]>,
 }
 
 /// One edge of a sheet, with the direction the cut parameter runs in.

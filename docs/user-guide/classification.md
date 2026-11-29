@@ -222,6 +222,31 @@ geometry is measured.
     model; false of one assembled from parts meshed separately, where it
     reports fewer containments and never wrong ones.
 
+## How a face is classified
+
+The same way, from its four edges, and with one thing an edge does not
+need: a face is on a surface only where the surface **is**. Its four edges
+can all be on a surface that has a hole in the middle, and the face across
+the hole has every boundary that allows the surface and none of it under
+it.
+
+So the face is measured. From its middle to the nearest point of the
+surface, the way has to run along the face's normal, give or take 60°:
+
+- a face **on** a curved surface is a flat quadrangle across it, and its
+  middle is off the surface by a sag, along the normal;
+- a face **over a hole** has its nearest point on the rim, sideways;
+- a face **in front of a wall** has its nearest point straight ahead,
+  sideways too.
+
+The last two are on nothing. A face cut from one that was on a surface —
+the half of it that lies over the hole — is let go the same way.
+
+That is what makes the chord up a chimney pillowable. The face between the
+slab and the chimney is crossed by the chord, and its corners take it with
+them as they go in: on the slab's top, they would have to stay on a surface
+that is only outside the rim, and the pillow would be refused.
+
 ## On several entities at once
 
 An edge of a shell often runs along **two curves** — across the corner
