@@ -210,6 +210,12 @@ impl WasmSession {
         self.inner.edge_curves_json()
     }
 
+    /// Every face's patch, for drawing it, or `null` at degree 1.
+    #[wasm_bindgen(js_name = facePatchesJson)]
+    pub fn face_patches_json(&self) -> String {
+        self.inner.face_patches_json()
+    }
+
     #[wasm_bindgen(js_name = statsJson)]
     pub fn stats_json(&self) -> String {
         self.inner.stats_json()

@@ -1,4 +1,5 @@
-//! Curved blocks: every edge a NURBS curve of the blocking's degree.
+//! Curved blocks: every edge a NURBS curve of the blocking's degree, and every
+//! face a NURBS surface.
 //!
 //! The degree is one figure for the whole blocking, 1 to [`MAX_DEGREE`]:
 //! at 1 an edge is its chord, as it always was, and above it the edge
@@ -39,7 +40,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use gecko_core::ids::CellId;
 use gecko_core::{Blocking, On};
 use gecko_geom::nurbs::shapes::line;
-use gecko_geom::nurbs::{merged_knots, Curve};
+use gecko_geom::nurbs::{merged_knots, Curve, Surface};
 use gecko_geom::{Model, CURVE, SURFACE};
 
 /// The highest degree the blocking takes. Not a limit of the construction:
@@ -49,6 +50,9 @@ pub const MAX_DEGREE: u32 = 8;
 
 /// How many points along each edge a curved edge is drawn with.
 pub const SAMPLES: usize = 24;
+
+/// How many points each way a curved face is drawn with.
+pub const FACE_SAMPLES: usize = 9;
 
 /// Two knots nearer each other than this, on [0, 1], are one knot.
 const KNOT_TOLERANCE: f64 = 1e-10;
@@ -409,6 +413,85 @@ impl ArcLength {
         };
         self.params[i - 1] + (self.params[i] - self.params[i - 1]) * s
     }
+}
+
+// --- faces -----------------------------------------------------------------
+
+/// A face's patch, and the four corners it is parametrized against: its
+/// own cycle's, at `(0, 0)`, `(1, 0)`, `(1, 1)` and `(0, 1)`.
+#[derive(Clone, Debug)]
+pub struct Patch {
+    pub corners: [CellId; 4],
+    pub surface: Surface,
+}
+
+/// Every face's patch at the blocking's degree: the Coons patch of its
+/// four edges' curves — exact, in homogeneous coordinates — and, for a face
+/// on a surface, its interior then fitted onto the surface, the boundary
+/// kept, so that it stays welded to its edges and to the faces across them.
+/// Nothing at degree 1.
+pub fn face_patches(
+    blocking: &Blocking,
+    model: Option<&Model>,
+    degree: usize,
+    edges: &BTreeMap<CellId, Curve>,
+) -> BTreeMap<CellId, Patch> {
+    let mut out = BTreeMap::new();
+    if degree <= 1 {
+        return out;
+    }
+    for face in blocking.face_names() {
+        let Some((corners, sides)) = blocking.face_cells(face) else {
+            continue;
+        };
+        // Side `k` joins corner `k` to corner `k + 1`; each taken from the
+        // corner it is wanted from.
+        let side = |k: usize, from: CellId| -> Option<Curve> {
+            let c = edges.get(&sides[k])?;
+            let (start, _) = blocking.edge_ends(sides[k])?;
+            Some(if start == from {
+                c.clone()
+            } else {
+                c.reversed()
+            })
+        };
+        let (Some(c0), Some(d1), Some(c1), Some(d0)) = (
+            side(0, corners[0]),
+            side(1, corners[1]),
+            side(2, corners[3]),
+            side(3, corners[0]),
+        ) else {
+            continue;
+        };
+        let Ok(mut surface) = Surface::coons(&c0, &c1, &d0, &d1) else {
+            continue;
+        };
+        if let (Some(model), Some(on)) = (model, blocking.face_class(face)) {
+            if on.dim == SURFACE {
+                surface = onto_surface(model, on, &surface, degree).unwrap_or(surface);
+            }
+        }
+        out.insert(face, Patch { corners, surface });
+    }
+    out
+}
+
+/// A patch's interior fitted onto the surface it is on, from points of it
+/// pulled onto the surface: none on the boundary, which the fit leaves
+/// where it is and so must not be pulled against.
+fn onto_surface(model: &Model, on: On, patch: &Surface, degree: usize) -> Option<Surface> {
+    let n = 4 * degree;
+    let mut params = Vec::with_capacity((n - 1) * (n - 1));
+    let mut points = Vec::with_capacity((n - 1) * (n - 1));
+    for i in 1..n {
+        for j in 1..n {
+            let (u, v) = (i as f64 / n as f64, j as f64 / n as f64);
+            let p = patch.eval(u, v);
+            params.push([u, v]);
+            points.push(model.project(on.dim, on.tag, p)?);
+        }
+    }
+    patch.refit_interior(&params, &points).ok()
 }
 
 #[cfg(test)]

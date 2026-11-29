@@ -82,12 +82,13 @@ import {
   type ViewPrefs,
 } from "./theme";
 import { ANCHOR, FAMILY, MATE, colorForId } from "./palette";
-import type { EdgeCurves, SheetEdge } from "./kernel";
+import type { EdgeCurves, FacePatches, SheetEdge } from "./kernel";
 import {
   buildMesh,
   buildSurfaces,
   buildSurfacesOf,
   edgePolylines,
+  type FacePatch,
   groupColor,
   meshEdges,
   type Coloring,
@@ -586,6 +587,40 @@ export function worldSizeForPixels(
   return (pixels * 2 * Math.tan(fieldOfView / 2) * distance) / renderHeight;
 }
 
+/** A side as six numbers, either way round, as a key. */
+function sideKey(side: number[]): string {
+  return [side.slice(0, 3), side.slice(3)]
+    .map((p) => p.map((x) => x.toFixed(6)).join(","))
+    .sort()
+    .join("|");
+}
+
+/**
+ * The outline of some drawn quadrangles of one face: every side of theirs
+ * that no other of them has — the four sides of a flat face, drawn as one
+ * quadrangle, and the boundary of a curved one, drawn as a grid of them.
+ */
+function outline(data: SurfaceData, drawn: number[]): number[][] {
+  const count = new Map<string, number[]>();
+  const twice = new Set<string>();
+  for (const q of drawn) {
+    const corner = (k: number) => {
+      const v = q * 12 + k * 3;
+      return [data.positions[v], data.positions[v + 1], data.positions[v + 2]];
+    };
+    // Round the perimeter: the four vertices are the quadrangle's corners
+    // in the kernel's winding, so consecutive ones are a side and the
+    // fourth closes it.
+    for (let k = 0; k < 4; k++) {
+      const side = [...corner(k), ...corner((k + 1) % 4)];
+      const key = sideKey(side);
+      if (count.has(key)) twice.add(key);
+      else count.set(key, side);
+    }
+  }
+  return [...count].filter(([key]) => !twice.has(key)).map(([, side]) => side);
+}
+
 /**
  * Animate one property from where it is to where it should be.
  *
@@ -674,6 +709,9 @@ export class Viewer {
   /** The points of every curved edge, by name, relative to the center:
    *  none at degree 1, where every edge is its chord. */
   private curves: Map<number, Float32Array> | null = null;
+  /** The patch of every curved face, by name, relative to the center:
+   *  none at degree 1, where every face is flat. */
+  private patches: Map<number, FacePatch> | null = null;
   /** The sheet the viewer has been asked to light up: the edge names, and
    *  where a cut would run from and to on each. */
   private lit: SheetEdge[] = [];
@@ -1418,6 +1456,7 @@ export class Viewer {
         group === "blocks" ? new Set(this.pickedBlocks) : undefined,
       classified: this.classifiedFaces(),
       only: this.quadsShown(),
+      patches: this.patches ?? undefined,
     };
   }
 
@@ -1903,25 +1942,13 @@ export class Viewer {
   private haloFace(pick: { face: number; block: number }): number[][] {
     for (const group of GROUPS) {
       for (const slot of this.surfaces[group]) {
+        const drawn: number[] = [];
         for (let q = 0; q < slot.data.faces.length; q++) {
           if (slot.data.faces[q] !== pick.face) continue;
           if (slot.data.blocks[q] !== pick.block) continue;
-          const corner = (k: number) => {
-            const v = q * 12 + k * 3;
-            return [
-              slot.data.positions[v],
-              slot.data.positions[v + 1],
-              slot.data.positions[v + 2],
-            ];
-          };
-          // Round the perimeter: the four vertices are the quadrangle's
-          // corners in the kernel's winding, so consecutive ones are a side
-          // and the fourth closes it.
-          return [0, 1, 2, 3].map((k) => [
-            ...corner(k),
-            ...corner((k + 1) % 4),
-          ]);
+          drawn.push(q);
         }
+        if (drawn.length) return outline(slot.data, drawn);
       }
     }
     return [];
@@ -1933,25 +1960,23 @@ export class Viewer {
     const out: number[][] = [];
     const seen = new Set<string>();
     for (const slot of this.surfaces.blocks) {
+      const byFace = new Map<number, number[]>();
       for (let q = 0; q < slot.data.faces.length; q++) {
         if (slot.data.blocks[q] !== block) continue;
-        const corner = (k: number) => {
-          const v = q * 12 + k * 3;
-          return [
-            slot.data.positions[v],
-            slot.data.positions[v + 1],
-            slot.data.positions[v + 2],
-          ];
-        };
-        for (let k = 0; k < 4; k++) {
-          const [a, b] = [corner(k), corner((k + 1) % 4)];
-          const key = [a, b]
-            .map((p) => p.map((x) => x.toFixed(6)).join(","))
-            .sort()
-            .join("|");
+        const face = slot.data.faces[q];
+        const already = byFace.get(face);
+        if (already) already.push(q);
+        else byFace.set(face, [q]);
+      }
+      // Each face's own outline — a curved one is a grid of quadrangles
+      // whose inner sides are no edge of the block — and then a side two
+      // faces share, once.
+      for (const drawn of byFace.values()) {
+        for (const side of outline(slot.data, drawn)) {
+          const key = sideKey(side);
           if (seen.has(key)) continue;
           seen.add(key);
-          out.push([...a, ...b]);
+          out.push(side);
         }
       }
     }
@@ -1961,7 +1986,11 @@ export class Viewer {
   /** The ball, made the first time one is wanted and kept thereafter. */
   private ball(): Mesh {
     if (this.haloBall) return this.haloBall;
-    const ball = CreateSphere("halo", { diameter: 1, segments: 12 }, this.scene);
+    const ball = CreateSphere(
+      "halo",
+      { diameter: 1, segments: 12 },
+      this.scene,
+    );
     const material = new StandardMaterial("haloMat", this.scene);
     material.emissiveColor = Color3.FromHexString(this.prefs.theme.halo);
     material.disableLighting = true;
@@ -2068,7 +2097,6 @@ export class Viewer {
       glow.referenceMeshToUseItsOwnMaterial(mesh as GreasedLineMesh);
     }
   }
-
 
   /**
    * Bring one of the two surfaces up to date with the view and the settings.
@@ -3369,8 +3397,30 @@ export class Viewer {
     this.dropped.push(listener);
   }
 
-  setView(view: View, curves: EdgeCurves | null = null) {
+  setView(
+    view: View,
+    curves: EdgeCurves | null = null,
+    patches: FacePatches | null = null,
+  ) {
     this.center = view.center;
+    this.patches = patches
+      ? new Map(
+          patches.faces.map((f) => [
+            f.face,
+            {
+              corners: f.corners,
+              samples: patches.samples,
+              points: Float32Array.from(
+                f.points.flatMap((p) => [
+                  p[0] - view.center[0],
+                  p[1] - view.center[1],
+                  p[2] - view.center[2],
+                ]),
+              ),
+            },
+          ]),
+        )
+      : null;
     this.curves = curves
       ? new Map(
           curves.edges.map((e) => [
@@ -3640,6 +3690,14 @@ export class Viewer {
       for (const e of index.edges.get(node) ?? []) edges.add(e);
       for (const b of index.blocks.get(node) ?? []) blocks.add(b);
     }
+    // A curved face with a corner that has moved is drawn flat until the
+    // next view brings its new patch, as its edges are drawn straight.
+    if (this.patches?.size) {
+      const moved = new Set(nodes.map((n) => this.view!.names[n]));
+      for (const [face, patch] of this.patches) {
+        if (patch.corners.some((c) => moved.has(c))) this.patches.delete(face);
+      }
+    }
     this.redrawEdges(edges);
     this.redrawBlocks("faces", blocks);
     this.redrawBlocks("blocks", blocks);
@@ -3707,13 +3765,19 @@ export class Viewer {
     const slots = this.surfaces[group];
     if (!this.view || !layer.visible || !slots.length || !which.size) return;
     const built = buildSurfacesOf(this.view, this.surfaceOptions(group), which);
+    // A face that was curved and is now drawn flat has fewer vertices:
+    // that block's buffers are another shape, so the layer is built anew —
+    // once, on the first move of a drag, after which the shape holds.
+    for (const slot of slots) {
+      const data = built.get(slot.block);
+      if (data && data.positions.length !== slot.data.positions.length) {
+        this.rebuildSurface(group);
+        return;
+      }
+    }
     for (const slot of slots) {
       const data = built.get(slot.block);
       if (!data) continue;
-      // Only if the shape is the same, which it is: a move changes where
-      // the corners are and not how many there are. Anything else is a
-      // topological change, and those come back through the view.
-      if (data.positions.length !== slot.data.positions.length) continue;
       slot.data = data;
       slot.mesh.updateVerticesData(VertexBuffer.PositionKind, data.positions);
       slot.mesh.updateVerticesData(VertexBuffer.NormalKind, data.normals);
@@ -4241,10 +4305,44 @@ export class Viewer {
     return line.map((x, i) => x + this.center[i % 3]);
   }
 
+  /** How a face is drawn on the faces layer, every copy of it: how many
+   *  quadrangles, and their corners in model coordinates, unshrunk only
+   *  when the layer is. Nothing when it is not drawn there. */
+  faceDrawn(name: number): { quads: number; points: number[] } | null {
+    const points: number[] = [];
+    let quads = 0;
+    for (const { data } of this.surfaces.faces) {
+      for (let q = 0; q < data.faces.length; q++) {
+        if (data.faces[q] !== name) continue;
+        quads++;
+        for (let v = q * 12; v < q * 12 + 12; v++) {
+          points.push(data.positions[v] + this.center[v % 3]);
+        }
+      }
+    }
+    return quads ? { quads, points } : null;
+  }
+
+  /** How many sides the halo of a face has, as the faces layer draws it:
+   *  four for a flat face, and the grid's sides round the boundary of a
+   *  curved one. */
+  faceOutline(name: number): number {
+    for (const { data } of this.surfaces.faces) {
+      const q = data.faces.indexOf(name);
+      if (q >= 0)
+        return this.haloFace({ face: name, block: data.blocks[q] }).length;
+    }
+    return 0;
+  }
+
   /** Where a point given in model coordinates is drawn, in CSS pixels. */
   screenOf(p: [number, number, number]): [number, number] | null {
     return this.toScreen(
-      new Vector3(p[0] - this.center[0], p[1] - this.center[1], p[2] - this.center[2]),
+      new Vector3(
+        p[0] - this.center[0],
+        p[1] - this.center[1],
+        p[2] - this.center[2],
+      ),
     );
   }
 
@@ -4258,7 +4356,8 @@ export class Viewer {
     // straight, its middle point when it is curved.
     const line = this.polylines()[at];
     const n = line.length / 3;
-    const [i, j] = n % 2 === 1 ? [(n - 1) / 2, (n - 1) / 2] : [n / 2 - 1, n / 2];
+    const [i, j] =
+      n % 2 === 1 ? [(n - 1) / 2, (n - 1) / 2] : [n / 2 - 1, n / 2];
     const mid = new Vector3(
       (line[3 * i] + line[3 * j]) / 2,
       (line[3 * i + 1] + line[3 * j + 1]) / 2,

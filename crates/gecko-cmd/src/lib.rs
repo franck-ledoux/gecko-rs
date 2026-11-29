@@ -949,6 +949,12 @@ impl Session {
         &self.blocking
     }
 
+    /// The composites named over the geometry: what a [`Model`] over it
+    /// is made with.
+    pub fn composites(&self) -> &Composites {
+        &self.composites
+    }
+
     pub fn geometry(&self) -> Option<&Geometry> {
         self.geometry.as_deref()
     }
@@ -3386,6 +3392,47 @@ impl Session {
             })
             .collect();
         serde_json::json!({ "degree": self.degree, "samples": samples, "edges": edges }).to_string()
+    }
+
+    /// The curved blocking at its degree: every edge's curve, and every face's
+    /// patch. Empty at degree 1.
+    fn curved(
+        &self,
+    ) -> (
+        BTreeMap<CellId, gecko_geom::nurbs::Curve>,
+        BTreeMap<CellId, curved::Patch>,
+    ) {
+        let model = self
+            .geometry
+            .as_deref()
+            .map(|g| Model::new(g, &self.composites));
+        let degree = self.degree as usize;
+        let edges = curved::edge_curves(&self.blocking, model.as_ref(), degree);
+        let patches = curved::face_patches(&self.blocking, model.as_ref(), degree, &edges);
+        (edges, patches)
+    }
+
+    /// Every face's patch, for drawing it: `null` at degree 1. Per face,
+    /// its name, its four corners in the order the patch runs from, and
+    /// `samples` × `samples` points of it, row by row along its first
+    /// direction.
+    pub fn face_patches_json(&self) -> String {
+        if self.degree <= 1 {
+            return "null".to_string();
+        }
+        let (_, patches) = self.curved();
+        let n = curved::FACE_SAMPLES;
+        let faces: Vec<serde_json::Value> = patches
+            .iter()
+            .map(|(name, p)| {
+                serde_json::json!({
+                    "face": name.get(),
+                    "corners": p.corners.map(|c| c.get()),
+                    "points": p.surface.sample([n, n]).into_iter().flatten().collect::<Vec<_>>(),
+                })
+            })
+            .collect();
+        serde_json::json!({ "degree": self.degree, "samples": n, "faces": faces }).to_string()
     }
 
     pub fn stats_json(&self) -> String {

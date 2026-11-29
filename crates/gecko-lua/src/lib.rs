@@ -402,6 +402,7 @@ pub fn open(lua: &Lua, kernel: Rc<dyn Kernel>) -> mlua::Result<()> {
         "script",
         "vtk",
         "edge_curves",
+        "face_patches",
     ] {
         read(lua, &gecko, &kernel, kind, kind)?;
     }

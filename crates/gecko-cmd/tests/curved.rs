@@ -321,3 +321,108 @@ fn a_curved_edge_spaces_its_mesh_points_evenly_along_its_length() {
     );
     assert!(straight > 1.2, "straight: {straight}");
 }
+
+// --- faces --------------------------------------------------------------------
+
+fn patches(s: &Session) -> Vec<Value> {
+    let v: Value = serde_json::from_str(&s.face_patches_json()).unwrap();
+    v["faces"].as_array().cloned().unwrap_or_default()
+}
+
+fn points(v: &Value) -> Vec<[f64; 3]> {
+    v.as_array().unwrap().iter().map(point).collect()
+}
+
+#[test]
+fn a_face_is_the_coons_patch_of_its_edges_and_passes_through_them() {
+    let mut s = rimmed(true);
+    assert_eq!(s.face_patches_json(), "null", "at degree 1, no patches");
+    apply(&mut s, json!({ "op": "set_degree", "degree": 3 }));
+    let edges = curves(&s);
+    let faces = patches(&s);
+    assert_eq!(faces.len(), 6, "a patch for every face of the box");
+    // Each patch's boundary, sampled, lies on the curves of its four edges.
+    let n = gecko_cmd::curved::FACE_SAMPLES;
+    for f in &faces {
+        let grid = points(&f["points"]);
+        let boundary: Vec<[f64; 3]> = (0..n)
+            .flat_map(|i| {
+                [
+                    grid[i * n],
+                    grid[i * n + n - 1],
+                    grid[i],
+                    grid[(n - 1) * n + i],
+                ]
+            })
+            .collect();
+        for p in boundary {
+            let near = edges
+                .iter()
+                .flat_map(|c| points(&c["points"]))
+                .map(|q| norm([p[0] - q[0], p[1] - q[1], p[2] - q[2]]))
+                .fold(f64::INFINITY, f64::min);
+            // Within the spacing of the edges' samples: on their curves.
+            assert!(
+                near < 0.15,
+                "face {}: a boundary point {near} from every edge",
+                f["face"]
+            );
+        }
+    }
+}
+
+#[test]
+fn a_face_on_the_cylinder_is_on_the_cylinder() {
+    // Two arcs and two straight sides: their Coons patch is the cylinder
+    // between them, exactly, before any fitting.
+    let mut s = rimmed(true);
+    apply(&mut s, json!({ "op": "set_degree", "degree": 3 }));
+    let faces: Vec<Value> = serde_json::from_str(&s.faces_json()).unwrap();
+    let side: Vec<u64> = faces
+        .iter()
+        .filter(|f| f["on"]["dim"] == 2 && (f["center"][2].as_f64().unwrap() - 1.0).abs() < 0.5)
+        .map(|f| f["id"].as_u64().unwrap())
+        .collect();
+    assert_eq!(side.len(), 4, "four faces round the side");
+    for f in patches(&s)
+        .iter()
+        .filter(|f| side.contains(&f["face"].as_u64().unwrap()))
+    {
+        for p in points(&f["points"]) {
+            let r = (p[0] * p[0] + p[1] * p[1]).sqrt();
+            assert!(
+                (r - 1.0).abs() < 1e-9,
+                "face {}: {p:?} at radius {r}",
+                f["face"]
+            );
+        }
+    }
+}
+
+#[test]
+fn a_face_on_a_sphere_closes_in_on_it_as_the_degree_rises() {
+    let mut s = Session::new().unwrap();
+    apply(
+        &mut s,
+        json!({ "op": "load_cad", "gcad": fixture("gecko-geom/tests/data/sphere.gcad"), "name": "sphere.gcad" }),
+    );
+    apply(&mut s, json!({ "op": "box_geometry", "margin": 0.0 }));
+    let nodes: Vec<Value> = serde_json::from_str(&s.nodes_json()).unwrap();
+    let all: Vec<u64> = nodes.iter().map(|n| n["id"].as_u64().unwrap()).collect();
+    apply(
+        &mut s,
+        json!({ "op": "classify_node", "nodes": all, "on": { "dim": 2, "tag": 1 } }),
+    );
+    let mut errors = Vec::new();
+    for degree in [2, 4, 6] {
+        apply(&mut s, json!({ "op": "set_degree", "degree": degree }));
+        let worst = patches(&s)
+            .iter()
+            .flat_map(|f| points(&f["points"]))
+            .map(|p| (norm(p) - 1.5).abs())
+            .fold(0.0, f64::max);
+        errors.push(worst);
+    }
+    assert!(errors[2] < errors[0] / 10.0, "{errors:?}");
+    assert!(errors[2] < 1e-3, "{errors:?}");
+}

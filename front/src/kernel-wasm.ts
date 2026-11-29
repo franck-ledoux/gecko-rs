@@ -22,6 +22,7 @@ import type {
   SheetCells,
   Stats,
   EdgeCurves,
+  FacePatches,
 } from "./kernel";
 
 let ready = false;
@@ -74,6 +75,8 @@ export class WasmKernel implements Kernel {
             return this.session.closestJson(arg);
           case "edge_curves":
             return this.session.edgeCurvesJson();
+          case "face_patches":
+            return this.session.facePatchesJson();
           case "sheet":
             return this.session.sheetJson(Number(arg));
           case "sheet_cells":
@@ -160,6 +163,10 @@ export class WasmKernel implements Kernel {
 
   edgeCurves(): EdgeCurves | null {
     return JSON.parse(this.session.edgeCurvesJson()) as EdgeCurves | null;
+  }
+
+  facePatches(): FacePatches | null {
+    return JSON.parse(this.session.facePatchesJson()) as FacePatches | null;
   }
 
   stats(): Stats {

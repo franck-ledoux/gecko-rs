@@ -642,7 +642,9 @@ async function boot() {
    * the set outlives the groups it was written about.
    */
   function sayFiltered() {
-    const groups = kernel.groups().filter((g) => hiddenGroups.has(g.name)).length;
+    const groups = kernel
+      .groups()
+      .filter((g) => hiddenGroups.has(g.name)).length;
     const loose = hiddenGroups.has(UNGROUPED);
     const { shown, all } = viewer.filtered;
     if ((groups === 0 && !loose) || all === 0) {
@@ -1186,7 +1188,10 @@ async function boot() {
     $("degree-n").textContent = degree.value;
   });
   degree.addEventListener("change", async () => {
-    const reply = await send({ op: "set_degree", degree: Number(degree.value) });
+    const reply = await send({
+      op: "set_degree",
+      degree: Number(degree.value),
+    });
     message = reply.message;
     await refresh();
   });
@@ -2065,7 +2070,8 @@ async function boot() {
   function sayAim() {
     const mode = viewer.aimedAtGeometry ? "picking geometry" : "picking blocks";
     const target = viewer.targeted;
-    $("aim").textContent = target === null ? mode : `${mode} — ${nameOf(target)}`;
+    $("aim").textContent =
+      target === null ? mode : `${mode} — ${nameOf(target)}`;
   }
 
   /** How a target reads. A face carries both names because that is what it
@@ -2772,7 +2778,9 @@ async function boot() {
     // layer, and taking one away because one of its faces was picked would
     // take what nobody pointed at.
     if (edge === null && !blocks.length && first && !isPatch(first)) {
-      say("a face of a block stays with it — show the blocks and pick the block to take it");
+      say(
+        "a face of a block stays with it — show the blocks and pick the block to take it",
+      );
       return;
     }
     const command =
@@ -3080,7 +3088,12 @@ async function boot() {
       originDrawn === null || view.center.some((c, k) => c !== originDrawn![k]);
     originDrawn = view.center;
     // Curved edges come with the view they belong to, never after it.
-    viewer.setView(view, stats.degree > 1 ? kernel.edgeCurves() : null);
+    const curved = stats.degree > 1;
+    viewer.setView(
+      view,
+      curved ? kernel.edgeCurves() : null,
+      curved ? kernel.facePatches() : null,
+    );
     $<HTMLInputElement>("degree").value = String(stats.degree);
     $("degree-n").textContent = String(stats.degree);
     // Which components are open sheets of faces. Asked once a redraw
@@ -3729,11 +3742,14 @@ async function boot() {
     blockScreen: (name: number) => viewer.blockScreen(name),
     edgeScreen: (name: number) => viewer.edgeScreen(name),
     edgeLine: (name: number) => viewer.edgeLine(name),
+    faceDrawn: (name: number) => viewer.faceDrawn(name),
+    faceOutline: (name: number) => viewer.faceOutline(name),
     /** Where a point of the model is on screen, in CSS pixels. */
     screenOf: (p: [number, number, number]) => viewer.screenOf(p),
     /** Ask the kernel a question as Lua does, for a test to read the
      *  model by. */
-    query: (kind: string, arg = "") => JSON.parse(kernel.direct.query(kind, arg)),
+    query: (kind: string, arg = "") =>
+      JSON.parse(kernel.direct.query(kind, arg)),
     selection: () => viewer.selection,
     selectedBlocks: () => viewer.selectedBlocks,
     chooseBlock: (block: number) => chooseBlock(block),

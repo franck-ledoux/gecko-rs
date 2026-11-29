@@ -60,6 +60,7 @@ impl Kernel for Local {
             "polyline" => session.polyline_json(arg.trim().parse().unwrap_or(i32::MAX)),
             "closest" => session.closest_json(arg),
             "edge_curves" => session.edge_curves_json(),
+            "face_patches" => session.face_patches_json(),
             "render" => session.render_json(arg),
             "sheet" => session.sheet_json(arg.trim().parse().unwrap_or(u32::MAX)),
             "sheet_cells" => session.sheet_cells_json(arg.trim().parse().unwrap_or(u32::MAX)),

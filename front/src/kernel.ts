@@ -79,6 +79,23 @@ export interface EdgeCurves {
   }[];
 }
 
+/** Every face's patch at the blocking's degree, sampled, for drawing it. */
+export interface FacePatches {
+  degree: number;
+  /** How many points along each of a patch's two directions. */
+  samples: number;
+  faces: {
+    /** The face's name. */
+    face: number;
+    /** The nodes at the patch's corners `(0, 0)`, `(1, 0)`, `(1, 1)` and
+     *  `(0, 1)`. */
+    corners: [number, number, number, number];
+    /** `samples` squared points, `u` the outer direction, in model
+     *  coordinates. */
+    points: [number, number, number][];
+  }[];
+}
+
 /** One edge of a sheet, and the way round a cut parameter would run on it. */
 export interface SheetEdge {
   id: number;
@@ -280,6 +297,10 @@ export interface Kernel {
   /** Every edge's curve, or null at degree 1, where every edge is its
    *  chord. Asked for with the view when the degree is above 1. */
   edgeCurves(): EdgeCurves | null;
+  /** Every face's patch, or null at degree 1, where every face is the
+   *  bilinear one of its corners. Asked for with the view, as the curves
+   *  are. */
+  facePatches(): FacePatches | null;
   /** The sheet of hexahedra through an edge. A question, not a change. */
   sheet(edge: number): Sheet;
 

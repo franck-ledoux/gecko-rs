@@ -969,7 +969,9 @@ test("a block is picked and removed", async ({ page }) => {
   expect(
     await page.evaluate(() => (window as any).__gecko.selection()),
   ).toEqual([]);
-  await expect(page.locator("#status")).toContainText(`block ${block} selected`);
+  await expect(page.locator("#status")).toContainText(
+    `block ${block} selected`,
+  );
   await expect(page.locator("#remove")).toBeEnabled();
 
   // Drawn in the color of a pick, every face of it and nothing else.
@@ -977,10 +979,16 @@ test("a block is picked and removed", async ({ page }) => {
     const s = (window as any).__gecko.surface("blocks");
     const out: [number, boolean][] = [];
     for (let q = 0; q < s.quads; q++) {
-      const [r, g, bl] = [s.tints[q * 3], s.tints[q * 3 + 1], s.tints[q * 3 + 2]];
+      const [r, g, bl] = [
+        s.tints[q * 3],
+        s.tints[q * 3 + 1],
+        s.tints[q * 3 + 2],
+      ];
       out.push([
         s.blocks[q],
-        Math.abs(r - 1) < 0.01 && Math.abs(g - 0.8) < 0.01 && Math.abs(bl - 0.2) < 0.01,
+        Math.abs(r - 1) < 0.01 &&
+          Math.abs(g - 0.8) < 0.01 &&
+          Math.abs(bl - 0.2) < 0.01,
       ]);
     }
     return out;
@@ -1038,7 +1046,8 @@ test("blocks picked are pillowed round, with or without their outer faces", asyn
   );
   const edge = (await page.evaluate(() => edgeNear([0.5, 0, 0]))) as number;
   await page.evaluate(
-    (e) => (window as any).__gecko.apply({ op: "split_sheet", edge: e, at: 0.5 }),
+    (e) =>
+      (window as any).__gecko.apply({ op: "split_sheet", edge: e, at: 0.5 }),
     edge,
   );
   await page.evaluate(() => (window as any).__gecko.refresh());
@@ -5961,14 +5970,19 @@ test("a degree above one curves the edges on screen, and the picking follows the
   // finds it.
   const errors = await boot(page);
   const gcad = await readFile(
-    new URL("../../../crates/gecko-geom/tests/data/cylinder.gcad", import.meta.url),
+    new URL(
+      "../../../crates/gecko-geom/tests/data/cylinder.gcad",
+      import.meta.url,
+    ),
   );
   await page.locator("#msh").setInputFiles({
     name: "cylinder.gcad",
     mimeType: "application/json",
     buffer: gcad,
   });
-  await expect(page.locator("#status")).toContainText("cylinder.gcad loaded, exact");
+  await expect(page.locator("#status")).toContainText(
+    "cylinder.gcad loaded, exact",
+  );
   await openConsole(page);
   await lua(
     page,
@@ -5994,7 +6008,8 @@ test("a degree above one curves the edges on screen, and the picking follows the
     return found ? { id: found.id } : null;
   });
   const name = ((await rim.jsonValue()) as { id: number }).id;
-  const line = () => page.evaluate((n) => (window as any).__gecko.edgeLine(n), name);
+  const line = () =>
+    page.evaluate((n) => (window as any).__gecko.edgeLine(n), name);
   expect(((await line()) as number[]).length).toBe(6);
 
   await openParams(page);
@@ -6004,14 +6019,19 @@ test("a degree above one curves the edges on screen, and the picking follows the
   const curved = (await line()) as number[];
   expect(curved.length).toBe(24 * 3);
   for (let i = 0; i < curved.length; i += 3) {
-    expect(Math.abs(Math.hypot(curved[i], curved[i + 1]) - 1)).toBeLessThan(1e-6);
+    expect(Math.abs(Math.hypot(curved[i], curved[i + 1]) - 1)).toBeLessThan(
+      1e-6,
+    );
   }
 
   // A pick where an arc is drawn — its middle, off its chord — finds that
   // edge. Of the eight rim edges, those the cylinder does not hide.
   const picked = await page.evaluate(() => {
     const g = (window as any).__gecko;
-    const edges = g.query("edges") as { id: number; on: { dim: number } | null }[];
+    const edges = g.query("edges") as {
+      id: number;
+      on: { dim: number } | null;
+    }[];
     let found = 0;
     let offChord = 0;
     for (const e of edges.filter((e) => e.on?.dim === 1)) {
@@ -6023,7 +6043,10 @@ test("a degree above one curves the edges on screen, and the picking follows the
       const n = line.length;
       const mid = [0, 1, 2].map((k) => (line[k] + line[n - 3 + k]) / 2);
       const chord = g.screenOf(mid) as [number, number];
-      offChord = Math.max(offChord, Math.hypot(chord[0] - at[0], chord[1] - at[1]));
+      offChord = Math.max(
+        offChord,
+        Math.hypot(chord[0] - at[0], chord[1] - at[1]),
+      );
     }
     return { found, offChord };
   });
@@ -6034,6 +6057,115 @@ test("a degree above one curves the edges on screen, and the picking follows the
   await lua(page, "gecko.undo()");
   await expect(page.locator("[data-test=degree-value]")).toHaveText("1");
   expect(((await line()) as number[]).length).toBe(6);
+  expect(errors).toEqual([]);
+});
+
+test("a degree above one draws a face as its patch, and its halo goes round its edge", async ({
+  page,
+}) => {
+  // The cylinder boxed, the box's corners on the rims: at degree 3 a side
+  // of the box is the Coons patch of two arcs and two straight sides —
+  // drawn as a grid of its points, off the plane of its corners, where at
+  // degree 1 it is one flat quadrangle.
+  const errors = await boot(page);
+  const gcad = await readFile(
+    new URL(
+      "../../../crates/gecko-geom/tests/data/cylinder.gcad",
+      import.meta.url,
+    ),
+  );
+  await page.locator("#msh").setInputFiles({
+    name: "cylinder.gcad",
+    mimeType: "application/json",
+    buffer: gcad,
+  });
+  await expect(page.locator("#status")).toContainText(
+    "cylinder.gcad loaded, exact",
+  );
+  await openConsole(page);
+  await lua(
+    page,
+    [
+      "gecko.box_geometry{ margin = 0 }",
+      "for _, z in ipairs({ 0, 2 }) do",
+      "  local rim = gecko.closest({ 1, 0, z }).curve",
+      "  local four = {}",
+      "  for _, n in ipairs(gecko.nodes()) do",
+      "    if math.abs(n.pos[3] - z) < 0.5 then four[#four + 1] = n.id end",
+      "  end",
+      "  gecko.classify_node(four, 1, rim.tag)",
+      "end",
+    ].join("\n"),
+  );
+  await openParams(page);
+  await page.locator("[data-test=degree]").fill("3");
+  await expect(page.locator("#status")).toContainText("blocks of degree 3");
+
+  const side = await page.evaluate(() => {
+    const g = (window as any).__gecko;
+    const patches = g.query("face_patches") as {
+      samples: number;
+      faces: { face: number; points: [number, number, number][] }[];
+    };
+    // A side: its corners at both ends of the axis.
+    const face = patches.faces.find((f) => {
+      const z = f.points.map((p) => p[2]);
+      return Math.max(...z) - Math.min(...z) > 1;
+    })!;
+    const drawn = g.faceDrawn(face.face) as { quads: number; points: number[] };
+    // How far the drawn points are from the plane of the face's corners —
+    // by the arc's sagitta, for a side.
+    const p = drawn.points;
+    const n = p.length / 3;
+    const s = patches.samples;
+    const ends = face.points.filter((_, i) => {
+      const [u, v] = [Math.floor(i / s), i % s];
+      return (u === 0 || u === s - 1) && (v === 0 || v === s - 1);
+    });
+    const [c0, c1, c2] = ends;
+    let off = 0;
+    const e1 = [0, 1, 2].map((k) => c1[k] - c0[k]);
+    const e2 = [0, 1, 2].map((k) => c2[k] - c0[k]);
+    const nrm = [
+      e1[1] * e2[2] - e1[2] * e2[1],
+      e1[2] * e2[0] - e1[0] * e2[2],
+      e1[0] * e2[1] - e1[1] * e2[0],
+    ];
+    const len = Math.hypot(...nrm);
+    for (let i = 0; i < n; i++) {
+      const d = [0, 1, 2].map((k) => p[i * 3 + k] - c0[k]);
+      off = Math.max(
+        off,
+        Math.abs(d[0] * nrm[0] + d[1] * nrm[1] + d[2] * nrm[2]) / len,
+      );
+    }
+    return {
+      face: face.face,
+      quads: drawn.quads,
+      samples: patches.samples,
+      off,
+    };
+  });
+  expect(side.quads).toBe((side.samples - 1) ** 2);
+  expect(side.off).toBeGreaterThan(0.1);
+
+  // The halo of a curved face is round its four curved sides, not round
+  // one quadrangle of its grid.
+  const sides = await page.evaluate(
+    (face) => (window as any).__gecko.faceOutline(face),
+    side.face,
+  );
+  expect(sides).toBe(4 * (side.samples - 1));
+
+  // And taken back: one flat quadrangle again.
+  await lua(page, "gecko.undo()");
+  await expect(page.locator("[data-test=degree-value]")).toHaveText("1");
+  expect(
+    await page.evaluate(
+      (f) => (window as any).__gecko.faceDrawn(f).quads,
+      side.face,
+    ),
+  ).toBe(1);
   expect(errors).toEqual([]);
 });
 
@@ -7089,11 +7221,12 @@ test("a group filter says so on the screen, and dies with the session", async ({
   // session: it names the groups of one model, and the page always opens
   // without a model.
   const errors = await boot(page);
-  const drawn = () =>
-    page.evaluate(() => (window as any).__gecko.nodesDrawn());
+  const drawn = () => page.evaluate(() => (window as any).__gecko.nodesDrawn());
 
   await page.locator("#cube").click();
-  await page.waitForFunction(() => (window as any).__gecko.counts().nodes === 8);
+  await page.waitForFunction(
+    () => (window as any).__gecko.counts().nodes === 8,
+  );
   expect(await drawn()).toBe(8);
   // Nothing held back, nothing said.
   await expect(page.locator("[data-test=filtered]")).toHaveText("");
@@ -7116,7 +7249,9 @@ test("a group filter says so on the screen, and dies with the session", async ({
   await page.reload();
   await page.waitForSelector("body[data-ready='1']", { timeout: 30_000 });
   await page.locator("#cube").click();
-  await page.waitForFunction(() => (window as any).__gecko.counts().nodes === 8);
+  await page.waitForFunction(
+    () => (window as any).__gecko.counts().nodes === 8,
+  );
   await expect.poll(drawn).toBe(8);
   await expect(page.locator("[data-test=filtered]")).toHaveText("");
 
@@ -7137,8 +7272,7 @@ test("a hidden group's name does not follow the browser to the next model", asyn
   // origin, a `fluid` hidden in one model used to hide a different model's
   // `fluid` on sight, in a session nobody had touched the filter in.
   const errors = await boot(page);
-  const drawn = () =>
-    page.evaluate(() => (window as any).__gecko.nodesDrawn());
+  const drawn = () => page.evaluate(() => (window as any).__gecko.nodesDrawn());
 
   const twoCubesInAGroup = async () => {
     await page.locator("#cube").click();
@@ -7222,10 +7356,9 @@ test("a solid model hides what is behind it from the pointer", async ({
     solid.length,
     "an opaque shell takes edges away from the pointer",
   ).toBeLessThan(clear.length);
-  expect(
-    clear,
-    "and takes none that were not reachable before",
-  ).toEqual(expect.arrayContaining(solid));
+  expect(clear, "and takes none that were not reachable before").toEqual(
+    expect.arrayContaining(solid),
+  );
 
   // Now squarely down one axis, where the near face of the cube sits
   // between the camera and all four of the far corners, and each of those
@@ -7468,8 +7601,10 @@ test("what the halo rings is what the click takes", async ({ page }) => {
     await page.mouse.move(box.x + at[0], box.y + at[1]);
     await settle();
     const { hovered } = await ringed(page);
-    expect(hovered, `something is ringed at the ${dim}-dimensional probe`)
-      .not.toBeNull();
+    expect(
+      hovered,
+      `something is ringed at the ${dim}-dimensional probe`,
+    ).not.toBeNull();
     await page.mouse.click(box.x + at[0], box.y + at[1]);
     await settle();
     expect(
@@ -7542,10 +7677,9 @@ test("no halo on what the pointer cannot reach, or when it is turned off", async
   await settle();
   const solid = await ringable();
   expect(solid.far, "nothing behind a solid model is ringed").toEqual([]);
-  expect(
-    solid.near,
-    "and the corners on the near side still are",
-  ).toHaveLength(4);
+  expect(solid.near, "and the corners on the near side still are").toHaveLength(
+    4,
+  );
 
   // Turned off: no ring anywhere, and the readout back to the mode alone.
   // Taken away at once rather than at the next movement.
@@ -7630,19 +7764,22 @@ test("laying a quadrangle rings the corner the next click would take", async ({
   // click would take there. Found rather than guessed: where the square
   // falls on the screen is the camera's business, and a coordinate written
   // down here would be a test that passes until the framing changes.
-  const empty = (await page.evaluate(([w, h]) => {
-    const g = (window as any).__gecko;
-    for (let u = 0.2; u <= 0.8; u += 0.05) {
-      for (let v = 0.2; v <= 0.8; v += 0.05) {
-        const x = w * u;
-        const y = h * v;
-        if (g.pickHandle(x, y) !== null) continue;
-        if (g.pickGeometry(x, y) === null) continue;
-        return [x, y];
+  const empty = (await page.evaluate(
+    ([w, h]) => {
+      const g = (window as any).__gecko;
+      for (let u = 0.2; u <= 0.8; u += 0.05) {
+        for (let v = 0.2; v <= 0.8; v += 0.05) {
+          const x = w * u;
+          const y = h * v;
+          if (g.pickHandle(x, y) !== null) continue;
+          if (g.pickGeometry(x, y) === null) continue;
+          return [x, y];
+        }
       }
-    }
-    return null;
-  }, [box.width, box.height])) as [number, number] | null;
+      return null;
+    },
+    [box.width, box.height],
+  )) as [number, number] | null;
   expect(empty, "the square has a spot with no handle on it").not.toBeNull();
   await page.mouse.move(box.x + empty![0], box.y + empty![1]);
   await settle();
@@ -7796,12 +7933,14 @@ test("a curve is as easy to point at on a big model as on a small one", async ({
 
   const small = await count(SQUARE_MSH);
   const big = await count(BIG_SQUARE_MSH);
-  expect(small, "the curves of a small model can be pointed at").toBeGreaterThan(
-    100,
-  );
-  expect(big, "and so can the curves of a model a hundred times across").toBeGreaterThan(
-    100,
-  );
+  expect(
+    small,
+    "the curves of a small model can be pointed at",
+  ).toBeGreaterThan(100);
+  expect(
+    big,
+    "and so can the curves of a model a hundred times across",
+  ).toBeGreaterThan(100);
   // Framed the same way, the two pictures are the same picture, so the same
   // pixels reach a curve in both. Loose, because the framing of a square is
   // not identical to the pixel — the claim is that the model's size does

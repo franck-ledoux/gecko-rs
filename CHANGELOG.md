@@ -11,6 +11,10 @@ the day a tag was cut.
   a curve of a `.gcad` where the degree allows, a fit otherwise, the
   section of a surface by a plane — with one knot vector per sheet. The
   page draws the curves, and picks an edge where it is drawn.
+- **Curved faces.** At a degree above 1 every face is the Coons patch of
+  its edges' curves, exact for rational ones, its inside refitted onto its
+  surface if it is on one. The page draws it as a grid of its points and
+  picks it there; its halo goes round its curved sides.
 - **A mesh along the curved edges.** At a degree above 1 the mesh's nodes
   along an edge are on its curve, evenly spaced by length. The faces and
   insides are still interpolated from them.

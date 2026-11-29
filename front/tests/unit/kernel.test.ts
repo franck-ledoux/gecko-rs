@@ -880,6 +880,61 @@ describe("building a surface", () => {
     ...over,
   });
 
+  it("draws a curved face as its patch, whichever way round the patch runs", async () => {
+    // One face, a patch of 3 × 3 points whose every point says where it is
+    // — (u, v) as (10 u, 100 v, 0) — and its corners given in each of the
+    // eight orders a square has: turned and mirrored. Whichever, the grid
+    // starts at the quadrangle's own first corner and ends at its third.
+    const view = await cube();
+    const q = 0;
+    const face = view.quadFaces[q];
+    const nodes = [0, 1, 2, 3].map((k) => view.names[view.quads[q * 4 + k]]);
+    const at: [number, number][] = [
+      [0, 0],
+      [1, 0],
+      [1, 1],
+      [0, 1],
+    ];
+    for (const mirror of [false, true]) {
+      for (let turn = 0; turn < 4; turn++) {
+        const order = [0, 1, 2, 3].map((k) =>
+          mirror ? (4 - k + turn) % 4 : (k + turn) % 4,
+        );
+        const corners = order.map((k) => nodes[k]);
+        const points: number[] = [];
+        for (let i = 0; i < 3; i++)
+          for (let j = 0; j < 3; j++) points.push(5 * i, 50 * j, 0);
+        const data = buildSurface(
+          view,
+          options({
+            patches: new Map([
+              [
+                face,
+                { corners, samples: 3, points: Float32Array.from(points) },
+              ],
+            ]),
+          }),
+        );
+        const mine: number[] = [];
+        for (let d = 0; d < data.faces.length; d++)
+          if (data.faces[d] === face) mine.push(d);
+        expect(mine.length).toBe(4);
+        // Where the patch puts quadrangle corner k.
+        const want = (k: number) => {
+          const [u, v] = at[corners.indexOf(nodes[k])];
+          return [10 * u, 100 * v, 0];
+        };
+        const vertex = (d: number, k: number) =>
+          Array.from(data.positions.slice(d * 12 + k * 3, d * 12 + k * 3 + 3));
+        expect(vertex(mine[0], 0)).toEqual(want(0));
+        expect(vertex(mine[3], 2)).toEqual(want(2));
+        // The first row runs from corner 0 towards corner 1.
+        const first = vertex(mine[0], 1);
+        expect(first).toEqual(want(0).map((x, a) => (x + want(1)[a]) / 2));
+      }
+    }
+  });
+
   it("splits a vertex per quadrangle", async () => {
     // Corners cannot be shared: each one carries its quadrangle's color and
     // is pulled towards its quadrangle's center.
@@ -2534,7 +2589,9 @@ describe("the outline a halo is drawn along", () => {
     const sides = patchOutline(positions, [0, 1, 2, 0, 2, 3]);
     expect(sides).toHaveLength(4);
     const ends = sides
-      .map((s) => [s.slice(0, 3).join(","), s.slice(3).join(",")].sort().join(" "))
+      .map((s) =>
+        [s.slice(0, 3).join(","), s.slice(3).join(",")].sort().join(" "),
+      )
       .sort();
     expect(ends).toEqual(
       [

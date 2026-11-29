@@ -92,6 +92,59 @@ export interface SurfaceOptions {
    *  out, every one of them is drawn; given, it is how a filter on the
    *  groups keeps the rest of the model off the screen. */
   only?: ReadonlySet<number>;
+  /** The curved faces of a blocking of a higher degree, by face name: each
+   *  drawn as a grid of the points of its patch rather than as the flat
+   *  quadrangle of its corners. A face with no patch here is drawn flat. */
+  patches?: ReadonlyMap<number, FacePatch>;
+}
+
+/**
+ * The points of a face's patch, `samples` along each of its two directions
+ * — `u` the outer one — relative to the view's center, three numbers a
+ * point; and which of the face's nodes are at the patch's corners, in the
+ * order `(0, 0)`, `(1, 0)`, `(1, 1)`, `(0, 1)`.
+ */
+export interface FacePatch {
+  corners: readonly number[];
+  samples: number;
+  points: Float32Array;
+}
+
+/** Where each corner of a patch is in its parameters, in corner order. */
+const PATCH_CORNER: readonly [number, number][] = [
+  [0, 0],
+  [1, 0],
+  [1, 1],
+  [0, 1],
+];
+
+/**
+ * How one drawn quadrangle reads its face's patch: the parameters of its
+ * first corner, and how they change towards its second and its fourth —
+ * a quarter turn or a mirror of the patch's own, so that every point of
+ * the grid is one of the patch's samples. Nothing when the quadrangle's
+ * corners are not the patch's: a patch from another view than this one.
+ */
+function patchFrame(
+  view: View,
+  q: number,
+  patch: FacePatch,
+): {
+  origin: [number, number];
+  s: [number, number];
+  t: [number, number];
+} | null {
+  const at: [number, number][] = [];
+  for (let k = 0; k < 4; k++) {
+    const corner = patch.corners.indexOf(view.names[view.quads[q * 4 + k]]);
+    if (corner < 0) return null;
+    at.push(PATCH_CORNER[corner]);
+  }
+  const towards = (k: number): [number, number] => [
+    at[k][0] - at[0][0],
+    at[k][1] - at[0][1],
+  ];
+  return { origin: at[0], s: towards(1), t: towards(3) };
 }
 
 export interface SurfaceData {
@@ -325,17 +378,29 @@ function buildFrom(
   const dimension = options.by === "face" ? FAMILY.faces : FAMILY.blocks;
   const uniform = hexToRgb(options.uniform);
 
-  const positions = new Float32Array(kept.length * 12);
-  const colors = new Float32Array(kept.length * 16);
-  const indices = new Uint32Array(kept.length * 6);
-  const faces = new Uint32Array(kept.length);
-  const blocks = new Uint32Array(kept.length);
-  const normals = new Float32Array(kept.length * 12);
+  // Each kept quadrangle is one drawn quadrangle when it is flat, and a
+  // grid of them when its face is curved: worked out first, so that the
+  // buffers are allocated once.
+  const plans = kept.map((q) => {
+    const patch = options.patches?.get(view.quadFaces[q]);
+    const frame = patch && patchFrame(view, q, patch);
+    return patch && frame ? { patch, frame } : null;
+  });
+  const drawn = plans.reduce(
+    (n, plan) => n + (plan ? (plan.patch.samples - 1) ** 2 : 1),
+    0,
+  );
 
-  kept.forEach((q, i) => {
+  const positions = new Float32Array(drawn * 12);
+  const colors = new Float32Array(drawn * 16);
+  const indices = new Uint32Array(drawn * 6);
+  const faces = new Uint32Array(drawn);
+  const blocks = new Uint32Array(drawn);
+  const normals = new Float32Array(drawn * 12);
+
+  let i = 0;
+  kept.forEach((q, n) => {
     const name = names[q];
-    faces[i] = view.quadFaces[q];
-    blocks[i] = view.quadBlocks[q];
     const c = middle.get(name) ?? [0, 0, 0];
     const picked =
       options.highlight?.get(view.quadFaces[q]) ??
@@ -358,36 +423,73 @@ function buildFrom(
             ? hexToRgb(colorForId(name, dimension))
             : uniform;
 
-    for (let k = 0; k < 4; k++) {
-      const p = view.quads[q * 4 + k] * 3;
-      const v = (i * 4 + k) * 3;
-      for (let axis = 0; axis < 3; axis++) {
-        positions[v + axis] =
-          c[axis] + (view.positions[p + axis] - c[axis]) * options.shrink;
+    // One drawn quadrangle with these four corners, in the kernel's
+    // winding: its vertices, colors, two triangles and normal.
+    const emit = (corner: (k: number, axis: number) => number) => {
+      faces[i] = view.quadFaces[q];
+      blocks[i] = view.quadBlocks[q];
+      for (let k = 0; k < 4; k++) {
+        const v = (i * 4 + k) * 3;
+        for (let axis = 0; axis < 3; axis++) {
+          positions[v + axis] =
+            c[axis] + (corner(k, axis) - c[axis]) * options.shrink;
+        }
+        const col = (i * 4 + k) * 4;
+        colors[col] = rgb[0];
+        colors[col + 1] = rgb[1];
+        colors[col + 2] = rgb[2];
+        colors[col + 3] = 1;
       }
-      const col = (i * 4 + k) * 4;
-      colors[col] = rgb[0];
-      colors[col + 1] = rgb[1];
-      colors[col + 2] = rgb[2];
-      colors[col + 3] = 1;
+
+      // Two triangles, keeping the quadrangle's outward winding.
+      const base = i * 4;
+      indices.set([base, base + 1, base + 2, base, base + 2, base + 3], i * 6);
+
+      // And the normal, turned to face out of the block.
+      //
+      // One per quadrangle rather than one per corner averaged over the
+      // faces that meet there: a block is a box with creases, and a corner
+      // shared by three faces has three normals, not one. The vertices are
+      // not shared here, which is what makes that possible.
+      const at = i * 12;
+      const normal = facing(positions, at, solid.get(view.quadBlocks[q]));
+      for (let k = 0; k < 4; k++) {
+        normals[at + k * 3] = normal[0];
+        normals[at + k * 3 + 1] = normal[1];
+        normals[at + k * 3 + 2] = normal[2];
+      }
+      i++;
+    };
+
+    const plan = plans[n];
+    if (!plan) {
+      emit((k, axis) => view.positions[view.quads[q * 4 + k] * 3 + axis]);
+      return;
     }
-
-    // Two triangles, keeping the quadrangle's outward winding.
-    const base = i * 4;
-    indices.set([base, base + 1, base + 2, base, base + 2, base + 3], i * 6);
-
-    // And the normal, turned to face out of the block.
-    //
-    // One per quadrangle rather than one per corner averaged over the
-    // faces that meet there: a block is a box with creases, and a corner
-    // shared by three faces has three normals, not one. The vertices are
-    // not shared here, which is what makes that possible.
-    const at = i * 12;
-    const n = facing(positions, at, solid.get(view.quadBlocks[q]));
-    for (let k = 0; k < 4; k++) {
-      normals[at + k * 3] = n[0];
-      normals[at + k * 3 + 1] = n[1];
-      normals[at + k * 3 + 2] = n[2];
+    // The grid of a curved face, in the quadrangle's own directions —
+    // first corner to second, first to fourth — read off the patch's
+    // samples through the turn between the two.
+    const { patch, frame } = plan;
+    const m = patch.samples - 1;
+    const sample = (a: number, b: number) => {
+      const u = Math.round(
+        frame.origin[0] * m + frame.s[0] * a + frame.t[0] * b,
+      );
+      const v = Math.round(
+        frame.origin[1] * m + frame.s[1] * a + frame.t[1] * b,
+      );
+      return (u * patch.samples + v) * 3;
+    };
+    for (let a = 0; a < m; a++) {
+      for (let b = 0; b < m; b++) {
+        const ends = [
+          sample(a, b),
+          sample(a + 1, b),
+          sample(a + 1, b + 1),
+          sample(a, b + 1),
+        ];
+        emit((k, axis) => patch.points[ends[k] + axis]);
+      }
     }
   });
 
