@@ -13,10 +13,12 @@ pub mod curved;
 pub mod describe;
 pub mod fidelity;
 pub mod groups;
+pub mod inherit;
 pub mod inspect;
 pub mod png;
 pub mod render;
 pub mod script;
+pub mod shaped;
 pub mod view;
 pub mod vtk;
 
@@ -34,6 +36,25 @@ use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
 pub use view::{GeometryBuffer, MeshBuffer, NodeBuffer, ViewBuffer};
+
+/// Which kind of cell a command is about, where it could be any.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum CellKind {
+    Edge,
+    Face,
+    Block,
+}
+
+impl CellKind {
+    pub fn word(self) -> &'static str {
+        match self {
+            CellKind::Edge => "edge",
+            CellKind::Face => "face",
+            CellKind::Block => "block",
+        }
+    }
+}
 
 #[derive(Debug, Error)]
 pub enum SessionError {
@@ -590,6 +611,18 @@ pub enum Command {
     SetDegree {
         degree: u32,
     },
+    /// Move one control point of a curved cell on nothing — an edge, a
+    /// face or a block — to `to`, its weight kept. Only one **inside** the
+    /// cell: a control point on its boundary is the cells' around it. At a
+    /// degree above 1; see [`shaped`].
+    MoveControl {
+        cell: CellKind,
+        id: u32,
+        /// Its place in the cell's control net, one number a direction of
+        /// the cell, counted from nought.
+        index: Vec<usize>,
+        to: [f64; 3],
+    },
     /// Put blocks into a group, making the group if there is none of that
     /// name.
     ///
@@ -847,6 +880,10 @@ pub struct Session {
     /// Kept between views so the scene does not slide every time something
     /// moves. See [`view::stable_center`].
     origin: Option<[f64; 3]>,
+    /// What the free cells of the curved blocking have been made beyond
+    /// their default shapes: see [`shaped`]. Part of the state, so that an
+    /// undo takes a reshaping back with the rest.
+    shapes: shaped::Shapes,
     /// What the session looked like before each of the last few commands,
     /// oldest at the front.
     ///
@@ -918,6 +955,7 @@ struct State {
     groups: Groups,
     origin: Option<[f64; 3]>,
     degree: u32,
+    shapes: shaped::Shapes,
     /// How long the journal was. An undo cuts it back to here, so the
     /// script always describes the session as it now stands rather than
     /// everything anybody ever tried.
@@ -941,6 +979,7 @@ impl Session {
             mesh_generation: 0,
             tolerance: SNAP_SHARE,
             degree: 1,
+            shapes: shaped::Shapes::default(),
             journal: Vec::new(),
         })
     }
@@ -953,6 +992,12 @@ impl Session {
     /// is made with.
     pub fn composites(&self) -> &Composites {
         &self.composites
+    }
+
+    /// What the free cells of the curved blocking have been made: see
+    /// [`shaped`].
+    pub fn shapes(&self) -> &shaped::Shapes {
+        &self.shapes
     }
 
     pub fn geometry(&self) -> Option<&Geometry> {
@@ -1023,12 +1068,290 @@ impl Session {
             // edges nobody has ever classified. Two table lookups apiece,
             // no geometry measured.
             self.settle_classification();
+            // A cell gone, or put on the geometry, has no shape of its own.
+            self.shapes.retain_live(&self.blocking);
             // A mesh of a blocking that has since changed is a lie, and a
             // lie that looks right. The number goes up so that a client
             // holding the picture learns it has gone.
             self.drop_mesh();
         }
         Ok(outcome)
+    }
+
+    /// The curved cells as they are, for an operation to hand on to the
+    /// cells it makes: nothing at degree 1. See [`inherit`].
+    fn before(&self) -> inherit::Before {
+        if self.degree <= 1 {
+            return inherit::Before::default();
+        }
+        let (edges, patches, volumes) = self.curved();
+        let ends: BTreeMap<CellId, [CellId; 2]> = self
+            .blocking
+            .edges_in_full()
+            .map(|(e, ends, _, _)| (e, ends))
+            .collect();
+        let edges = edges
+            .into_iter()
+            .filter_map(|(e, c)| ends.get(&e).map(|x| (e, (c, *x))))
+            .collect();
+        let faces = patches
+            .into_iter()
+            .map(|(f, p)| (f, (p.surface, p.corners)))
+            .collect();
+        let corners: BTreeMap<CellId, [CellId; 8]> = self
+            .blocking
+            .hexes()
+            .into_iter()
+            .map(|h| (h.block, h.corners))
+            .collect();
+        let blocks = volumes
+            .into_iter()
+            .filter_map(|(b, v)| corners.get(&b).map(|c| (b, (v, *c))))
+            .collect();
+        inherit::Before::new(&edges, &faces, &blocks)
+    }
+
+    /// Every new free cell made what it is the part of: edges first, then
+    /// faces over them, then blocks — each one's difference taken from the
+    /// default it has once the cells under it are what they inherited.
+    fn inherit_shapes(&mut self, before: &inherit::Before, places: &inherit::Places) {
+        if before.is_empty() {
+            return;
+        }
+        let mut wanted: Vec<(CellId, inherit::Made)> = Vec::new();
+        for (edge, ends, _, on) in self.blocking.edges_in_full() {
+            // On a curve, the curve; on a surface or on nothing, what it is
+            // the part of — when it is new, or a corner of it has moved.
+            if on.is_some_and(|on| on.dim != gecko_geom::SURFACE)
+                || (before.had(1, edge) && !places.touched(&ends))
+            {
+                continue;
+            }
+            if let Some(t) = inherit::target(before, places, &ends) {
+                wanted.push((edge, t));
+            }
+        }
+        // Each cell to be worked out again is first what it is by default:
+        // a difference it had was from where it used to be.
+        if !wanted.is_empty() {
+            for (edge, _) in &wanted {
+                self.shapes.edges.remove(edge);
+                self.shapes.edges_on.remove(edge);
+            }
+            let (edges, _, _) = self.curved();
+            for (edge, t) in wanted.drain(..) {
+                if let Some(d) = edges.get(&edge) {
+                    self.keep_difference(CellKind::Edge, edge, &t, &d.homogeneous());
+                }
+            }
+        }
+        for face in self.blocking.face_names() {
+            if self.blocking.face_class(face).is_some() {
+                continue;
+            }
+            let Some((corners, _)) = self.blocking.face_cells(face) else {
+                continue;
+            };
+            if before.had(2, face) && !places.touched(&corners) {
+                continue;
+            }
+            if let Some(t) = inherit::target(before, places, &corners) {
+                wanted.push((face, t));
+            }
+        }
+        if !wanted.is_empty() {
+            for (face, _) in &wanted {
+                self.shapes.faces.remove(face);
+            }
+            let (_, patches, _) = self.curved();
+            for (face, t) in wanted.drain(..) {
+                if let Some(p) = patches.get(&face) {
+                    self.keep_difference(CellKind::Face, face, &t, &p.surface.homogeneous());
+                }
+            }
+        }
+        for hex in self.blocking.hexes() {
+            if before.had(3, hex.block) && !places.touched(&hex.corners) {
+                continue;
+            }
+            if let Some(t) = inherit::target(before, places, &hex.corners) {
+                wanted.push((hex.block, t));
+            }
+        }
+        if !wanted.is_empty() {
+            for (block, _) in &wanted {
+                self.shapes.blocks.remove(block);
+            }
+            let (_, _, volumes) = self.curved();
+            for (block, t) in wanted.drain(..) {
+                if let Some(v) = volumes.get(&block) {
+                    self.keep_difference(CellKind::Block, block, &t, &v.homogeneous());
+                }
+            }
+        }
+    }
+
+    /// Keep what a cell is to be as its difference from what it is by
+    /// default: none at all when there is none to speak of.
+    fn keep_difference(
+        &mut self,
+        cell: CellKind,
+        name: CellId,
+        made: &inherit::Made,
+        default: &gecko_geom::nurbs::Spline,
+    ) {
+        let fitted;
+        let target = match made {
+            // An edge's ends at weight one, as every default's are: the same
+            // curve, so that a difference nought at its ends is exactly it.
+            // A piece of a rational block is rational, and its ends need
+            // not be.
+            inherit::Made::Exact(t) if cell == CellKind::Edge => {
+                let Some(c) = t
+                    .to_curve()
+                    .ok()
+                    .and_then(|c| c.with_unit_end_weights().ok())
+                else {
+                    return;
+                };
+                fitted = c.homogeneous();
+                &fitted
+            }
+            inherit::Made::Exact(t) => t,
+            inherit::Made::Fit(old, corners) => {
+                // The default's inside fitted, by least squares, to the old
+                // shape over the span of the corners; its boundary kept.
+                let d = default.normalized();
+                let params: Vec<Vec<f64>> = d
+                    .counts()
+                    .iter()
+                    .map(|n| {
+                        let m = (4 * n).max(12);
+                        (0..=m).map(|i| i as f64 / m as f64).collect()
+                    })
+                    .collect();
+                let dims = params.len();
+                let total: usize = params.iter().map(Vec::len).product();
+                let mut values = Vec::with_capacity(total);
+                let mut t = vec![0.0; dims];
+                for n in 0..total {
+                    let mut rest = n;
+                    for k in (0..dims).rev() {
+                        t[k] = params[k][rest % params[k].len()];
+                        rest /= params[k].len();
+                    }
+                    let at = inherit::span(corners, &t);
+                    values.push(old.eval(&at[..old.dims()]));
+                }
+                let Ok(f) = d.fit_interior(&params, &values) else {
+                    return;
+                };
+                fitted = f;
+                &fitted
+            }
+        };
+        if cell == CellKind::Edge {
+            let on = self.blocking.edge_class(name);
+            self.shapes.edges_on.insert(name, on);
+        }
+        let table = match cell {
+            CellKind::Edge => &mut self.shapes.edges,
+            CellKind::Face => &mut self.shapes.faces,
+            CellKind::Block => &mut self.shapes.blocks,
+        };
+        let Ok((t, d)) = gecko_geom::nurbs::Spline::compatible(target, default) else {
+            return;
+        };
+        let Ok(delta) = t.minus(&d) else { return };
+        let delta = shaped::interior_only(&delta);
+        if delta.size() <= 1e-12 * (1.0 + d.size()) {
+            table.remove(&name);
+        } else {
+            table.insert(name, delta);
+        }
+    }
+
+    /// See [`Command::MoveControl`].
+    fn move_control(
+        &mut self,
+        cell: CellKind,
+        name: CellId,
+        index: &[usize],
+        to: [f64; 3],
+    ) -> Result<Outcome, SessionError> {
+        let word = cell.word();
+        if self.degree <= 1 {
+            return Err(SessionError::BadCommand(
+                "a block of degree 1 has no control points of its own — gecko.set_degree(p) first"
+                    .to_string(),
+            ));
+        }
+        let classified = match cell {
+            CellKind::Edge => self.blocking.edge_class(name).is_some(),
+            CellKind::Face => self.blocking.face_class(name).is_some(),
+            CellKind::Block => false,
+        };
+        if classified {
+            return Err(SessionError::Unplaceable(format!(
+                "{word} {} is on the geometry, and its shape is the geometry's",
+                name.get().map_or(-1, i64::from)
+            )));
+        }
+        let (edges, patches, volumes) = self.curved();
+        let current = match cell {
+            CellKind::Edge => edges.get(&name).map(|c| c.homogeneous()),
+            CellKind::Face => patches.get(&name).map(|p| p.surface.homogeneous()),
+            CellKind::Block => volumes.get(&name).map(|v| v.homogeneous()),
+        }
+        .ok_or_else(|| {
+            SessionError::BadCommand(format!(
+                "there is no curved {word} {}",
+                name.get().map_or(-1, i64::from)
+            ))
+        })?;
+        let inside = index.len() == current.dims()
+            && index
+                .iter()
+                .zip(current.counts())
+                .all(|(i, n)| *i > 0 && i + 1 < *n);
+        if !inside {
+            return Err(SessionError::BadCommand(format!(
+                "{index:?} is not a control point inside the {word}, whose net is {:?} — \
+                 one on its boundary is the cells' around it",
+                current.counts()
+            )));
+        }
+        let was = current.point(index);
+        let w = was[3];
+        let bump = current
+            .with_point(index, [to[0] * w, to[1] * w, to[2] * w, w])
+            .minus(&current)
+            .expect("the same spline, one point moved");
+        let degree = self.degree as usize;
+        if cell == CellKind::Edge {
+            let on = self.blocking.edge_class(name);
+            self.shapes.edges_on.insert(name, on);
+        }
+        let table = match cell {
+            CellKind::Edge => &mut self.shapes.edges,
+            CellKind::Face => &mut self.shapes.faces,
+            CellKind::Block => &mut self.shapes.blocks,
+        };
+        let delta = match table.get(&name).and_then(|d| shaped::at_most(d, degree)) {
+            Some(d) => shaped::shaped(&d, &bump).ok_or_else(|| {
+                SessionError::BadCommand(format!("the {word}'s shape would not take the move"))
+            })?,
+            None => bump,
+        };
+        table.insert(name, delta);
+        Ok(Outcome {
+            script: None,
+            message: format!(
+                "control point {index:?} of {word} {} moved",
+                name.get().map_or(-1, i64::from)
+            ),
+            view_changed: true,
+        })
     }
 
     fn drop_mesh(&mut self) {
@@ -1046,6 +1369,7 @@ impl Session {
             groups: self.groups.clone(),
             origin: self.origin,
             degree: self.degree,
+            shapes: self.shapes.clone(),
             journal: self.journal.len(),
         })
     }
@@ -1070,6 +1394,7 @@ impl Session {
         self.groups = state.groups;
         self.origin = state.origin;
         self.degree = state.degree;
+        self.shapes = state.shapes;
         self.journal.truncate(state.journal);
         // Forwards even when the geometry goes backwards: the number says
         // "not the one you last drew", and a client that saw it fall would
@@ -1470,12 +1795,30 @@ impl Session {
                 tolerance,
             } => {
                 let (face, block) = (CellId::from_raw(face), CellId::from_raw(block));
-                let along = self.blocking.chord_through(face, block)?.len();
-                let pulled = self.blocking.pillow_chord_traced(face, block)?;
+                let chord = self.blocking.chord_through(face, block)?;
+                let along = chord.len();
+                // The chord's side faces, as the block structure pillows
+                // them: what the curved placing needs to know.
+                let mut patch: Vec<(CellId, CellId)> = Vec::new();
+                for step in &chord {
+                    for side in self.blocking.faces_of(step.block) {
+                        if !step.through.contains(&side.face) {
+                            patch.push((side.face, side.block));
+                        }
+                    }
+                }
+                let before = self.before();
+                let mark = self.blocking.corner_mark();
+                let mut pulled = self.blocking.pillow_chord_traced(face, block)?;
+                let places = self.curve_pulled(&before, &patch, &mut pulled, mark)?;
                 // As for a pillow: the nodes that went in slide on what
                 // their neighbours are on, or the o-grid is refused.
                 let _ = tolerance;
                 self.settle_pulled(&pulled)?;
+                // What the new cells are on is settled first: a cell's shape is
+                // the geometry's or what it inherited, and which depends on that.
+                self.settle_classification();
+                self.inherit_shapes(&before, &places);
                 Ok(Outcome {
                     script: None,
                     message: format!(
@@ -1491,14 +1834,50 @@ impl Session {
             }
             Command::SplitSheet { edge, at } => {
                 let edge = CellId::from_raw(edge);
+                // Curved, the cells as they are, for the halves to inherit.
+                let before = self.before();
+                let sides = if before.is_empty() {
+                    Vec::new()
+                } else {
+                    self.blocking.sheet_through(edge)?
+                };
                 // Each new node has inherited what the edge it came from
                 // was classified on, and is sitting on the straight line
                 // between that edge's ends. Putting it where its entity
                 // says it is is this crate's business, holding both.
                 let made = self.blocking.split_sheet(edge, at)?;
+                let mut places = before.places();
+                if !before.is_empty() {
+                    // Each cut edge's new node is the one joined to both its
+                    // ends, and goes where the curve is at the cut: the same
+                    // parameter on every edge of the sheet, which is what
+                    // makes the cut an iso-surface of every block it crosses.
+                    let fresh: BTreeSet<CellId> = made.iter().copied().collect();
+                    let mut next: BTreeMap<CellId, Vec<CellId>> = BTreeMap::new();
+                    for (_, [a, b], _, _) in self.blocking.edges_in_full() {
+                        next.entry(a).or_default().push(b);
+                        next.entry(b).or_default().push(a);
+                    }
+                    for side in &sides {
+                        let middle = fresh.iter().find(|n| {
+                            next.get(n).is_some_and(|around| {
+                                around.contains(&side.from) && around.contains(&side.to)
+                            })
+                        });
+                        let Some(&middle) = middle else { continue };
+                        places.on_edge(middle, side.from, side.to, at);
+                        if let Some(p) = before.along(side.from, side.to, at) {
+                            self.blocking.set_position(middle, p)?;
+                        }
+                    }
+                }
                 for node in made {
                     self.pull_onto_class(node)?;
                 }
+                // What the new cells are on is settled first: a cell's shape is
+                // the geometry's or what it inherited, and which depends on that.
+                self.settle_classification();
+                self.inherit_shapes(&before, &places);
                 Ok(Outcome {
                     script: None,
                     message: format!(
@@ -1709,6 +2088,12 @@ impl Session {
                     view_changed: true,
                 })
             }
+            Command::MoveControl {
+                cell,
+                id,
+                index,
+                to,
+            } => self.move_control(cell, CellId::from_raw(id), &index, to),
             Command::LoadCad { gcad, name } => {
                 let (exact, info) = gecko_geom::gcad::read(&gcad)?;
                 let what = if name.is_empty() {
@@ -2099,6 +2484,7 @@ impl Session {
             }
             Command::Reset => {
                 self.blocking = Blocking::new()?;
+                self.shapes = shaped::Shapes::default();
                 // The composites go with the geometry they name: their tags
                 // are indices into their own list, and a list kept across a
                 // new geometry would hand out the old model's entities
@@ -2147,23 +2533,97 @@ impl Session {
                         blocking,
                         geometry,
                         composites,
+                        shapes,
                         ..
                     } = self;
                     let model = geometry.as_deref().map(|g| Model::new(g, composites));
-                    // Above degree 1 each edge's points are laid evenly
-                    // along its curve rather than its chord.
+                    // Above degree 1 the mesh is laid in the curved blocks:
+                    // each edge's points evenly along its curve rather than
+                    // its chord, and the faces' and blocks' points where
+                    // their patches and volumes are.
+                    let degree = self.degree as usize;
+                    let edges = curved::edge_curves(blocking, model.as_ref(), degree, shapes);
+                    let patches =
+                        curved::face_patches(blocking, model.as_ref(), degree, &edges, shapes);
+                    let volumes = curved::block_volumes(blocking, &patches, shapes, degree);
                     let curves: BTreeMap<CellId, (gecko_geom::nurbs::Curve, curved::ArcLength)> =
-                        curved::edge_curves(blocking, model.as_ref(), self.degree as usize)
+                        edges
                             .into_iter()
                             .map(|(e, c)| {
                                 let arc = curved::ArcLength::of(&c, 256);
                                 (e, (c, arc))
                             })
                             .collect();
+                    let first: BTreeMap<CellId, CellId> = blocking
+                        .edges_in_full()
+                        .map(|(e, [a, _], _, _)| (e, a))
+                        .collect();
+                    // The parameter on an edge a share `t` of the way from
+                    // `start`, one of its ends: by length, as its points.
+                    let from = |edge: CellId, start: CellId, t: f64| -> Option<f64> {
+                        let (_, arc) = curves.get(&edge)?;
+                        Some(if first.get(&edge) == Some(&start) {
+                            arc.param(t)
+                        } else {
+                            1.0 - arc.param(1.0 - t)
+                        })
+                    };
+                    let cycles: BTreeMap<CellId, ([CellId; 4], [CellId; 4])> = if patches.is_empty()
+                    {
+                        BTreeMap::new()
+                    } else {
+                        blocking
+                            .face_names()
+                            .into_iter()
+                            .filter_map(|f| blocking.face_cells(f).map(|c| (f, c)))
+                            .collect()
+                    };
+                    let frames: BTreeMap<CellId, gecko_core::cells::Hex> = if volumes.is_empty() {
+                        BTreeMap::new()
+                    } else {
+                        blocking.hexes().into_iter().map(|h| (h.block, h)).collect()
+                    };
+                    // A face's parameters at a point of its lattice: each
+                    // blended between the two sides it runs along, so that
+                    // its points meet its edges' where they are.
+                    let across = |face: CellId, a: f64, b: f64| -> Option<[f64; 3]> {
+                        let patch = patches.get(&face)?;
+                        let (c, sides) = cycles.get(&face)?;
+                        let low = from(sides[0], c[0], a)?;
+                        let high = 1.0 - from(sides[2], c[2], 1.0 - a)?;
+                        let right = from(sides[1], c[1], b)?;
+                        let left = 1.0 - from(sides[3], c[3], 1.0 - b)?;
+                        let u = (1.0 - b) * low + b * high;
+                        let v = (1.0 - a) * left + a * right;
+                        Some(patch.surface.eval(u, v))
+                    };
+                    // A block's likewise, each blended between the four
+                    // edges it runs along.
+                    let through = |block: CellId, w: [f64; 3]| -> Option<[f64; 3]> {
+                        let volume = volumes.get(&block)?;
+                        let hex = frames.get(&block)?;
+                        let (c, e) = (hex.corners, hex.edges);
+                        let [a, b, g] = w;
+                        let u = (1.0 - b) * (1.0 - g) * from(e[0], c[0], a)?
+                            + b * (1.0 - g) * from(e[2], c[3], a)?
+                            + (1.0 - b) * g * from(e[4], c[4], a)?
+                            + b * g * from(e[6], c[7], a)?;
+                        let v = (1.0 - a) * (1.0 - g) * from(e[3], c[0], b)?
+                            + a * (1.0 - g) * from(e[1], c[1], b)?
+                            + (1.0 - a) * g * from(e[7], c[4], b)?
+                            + a * g * from(e[5], c[5], b)?;
+                        let w = (1.0 - a) * (1.0 - b) * from(e[8], c[0], g)?
+                            + a * (1.0 - b) * from(e[9], c[1], g)?
+                            + a * b * from(e[10], c[2], g)?
+                            + (1.0 - a) * b * from(e[11], c[3], g)?;
+                        Some(volume.eval(u, v, w))
+                    };
                     blocking.mesh_along(
                         segments,
                         |on, at| model.and_then(|m| m.project(on.dim, on.tag, at)),
                         |edge, t| curves.get(&edge).map(|(c, arc)| c.eval(arc.param(t))),
+                        across,
+                        through,
                     )
                 };
                 let message = format!("meshed — {}; {}", vtk::count(&mesh), quality_line(&mesh));
@@ -2775,7 +3235,10 @@ impl Session {
         // Kept to try the blocks behind instead, should this one be
         // refused: the attempt below changes the structure.
         let untouched = self.blocking.snapshot()?;
-        let pulled = self.blocking.pillow_traced(patch)?;
+        let before = self.before();
+        let mark = self.blocking.corner_mark();
+        let mut pulled = self.blocking.pillow_traced(patch)?;
+        let places = self.curve_pulled(&before, patch, &mut pulled, mark)?;
         // The layer leaves a copy of each node where it was, and that copy
         // keeps what the node was pinned to. The one that went in may only
         // slide on what its neighbours are on — a neighbour never loses its
@@ -2785,7 +3248,85 @@ impl Session {
             let offer = self.offer_behind(untouched, patch);
             return Err(SessionError::PillowStuck { node, why, offer });
         }
+        // What the new cells are on is settled first: a cell's shape is
+        // the geometry's or what it inherited, and which depends on that.
+        self.settle_classification();
+        self.inherit_shapes(&before, &places);
         Ok(())
+    }
+
+    /// Curved, where the nodes a pillowing pulled in go: into each block
+    /// behind the pillow surface, a share [`gecko_core::PILLOW_SHARE`] of its
+    /// parameters in from every pillowed face of it the node is on — so
+    /// that the layer's inner side is an iso-surface of the blocks it was
+    /// taken from, and each of them keeps exactly the part of itself it
+    /// still spans. The copies left where the nodes were take their places.
+    fn curve_pulled(
+        &mut self,
+        before: &inherit::Before,
+        patch: &[(CellId, CellId)],
+        pulled: &mut [gecko_core::Pulled],
+        mark: u32,
+    ) -> Result<inherit::Places, SessionError> {
+        let mut places = before.places();
+        if before.is_empty() {
+            return Ok(places);
+        }
+        let fresh: Vec<(CellId, [f64; 3])> = self
+            .blocking
+            .nodes_since(mark)
+            .into_iter()
+            .filter_map(|n| self.blocking.position(n).map(|p| (n, p)))
+            .collect();
+        for p in pulled.iter_mut() {
+            let mut inside: BTreeMap<CellId, [f64; 3]> = BTreeMap::new();
+            for (face, block) in patch {
+                let (Some(fc), Some(bc)) =
+                    (before.corners((2, *face)), before.corners((3, *block)))
+                else {
+                    continue;
+                };
+                if !fc.contains(&p.node) {
+                    continue;
+                }
+                let Some(k) = bc.iter().position(|c| *c == p.node) else {
+                    continue;
+                };
+                let params: Vec<[f64; 3]> = fc
+                    .iter()
+                    .filter_map(|c| bc.iter().position(|x| x == c).map(|i| inherit::BLOCK[i]))
+                    .collect();
+                if params.len() != 4 {
+                    continue;
+                }
+                // The direction the face holds still, and in from it.
+                let Some(a) = (0..3).find(|d| params.iter().all(|q| q[*d] == params[0][*d])) else {
+                    continue;
+                };
+                let here = inside.entry(*block).or_insert(inherit::BLOCK[k]);
+                here[a] += if params[0][a] == 0.0 {
+                    gecko_core::PILLOW_SHARE
+                } else {
+                    -gecko_core::PILLOW_SHARE
+                };
+            }
+            let Some((&first, &param)) = inside.iter().next() else {
+                continue;
+            };
+            let copy = fresh.iter().find(|(_, x)| {
+                (0..3).all(|k| (x[k] - p.from[k]).abs() <= 1e-12 * (1.0 + p.from[k].abs()))
+            });
+            let Some(&(copy, _)) = copy else { continue };
+            places.moved_to_copy(p.node, copy);
+            for (block, param) in &inside {
+                places.inside(p.node, (3, *block), *param);
+            }
+            if let Some(x) = before.eval((3, first), param) {
+                p.to = x;
+                self.blocking.set_position(p.node, x)?;
+            }
+        }
+        Ok(places)
     }
 
     /// The blocks behind a refused pillow surface, as a pillow surface of
@@ -3376,7 +3917,12 @@ impl Session {
             .geometry
             .as_deref()
             .map(|g| Model::new(g, &self.composites));
-        let curves = curved::edge_curves(&self.blocking, model.as_ref(), self.degree as usize);
+        let curves = curved::edge_curves(
+            &self.blocking,
+            model.as_ref(),
+            self.degree as usize,
+            &self.shapes,
+        );
         let samples = curved::SAMPLES;
         let edges: Vec<serde_json::Value> = curves
             .iter()
@@ -3388,6 +3934,7 @@ impl Session {
                     "knots": c.knots(),
                     "control": c.points(),
                     "weights": c.weights(),
+                    "shaped": self.shapes.edges.contains_key(name),
                 })
             })
             .collect();
@@ -3396,7 +3943,7 @@ impl Session {
 
     /// The curved blocking at its degree: every edge's curve, every face's
     /// patch, every block's volume. Empty at degree 1.
-    fn curved(
+    pub fn curved(
         &self,
     ) -> (
         BTreeMap<CellId, gecko_geom::nurbs::Curve>,
@@ -3408,9 +3955,10 @@ impl Session {
             .as_deref()
             .map(|g| Model::new(g, &self.composites));
         let degree = self.degree as usize;
-        let edges = curved::edge_curves(&self.blocking, model.as_ref(), degree);
-        let patches = curved::face_patches(&self.blocking, model.as_ref(), degree, &edges);
-        let volumes = curved::block_volumes(&self.blocking, &patches);
+        let edges = curved::edge_curves(&self.blocking, model.as_ref(), degree, &self.shapes);
+        let patches =
+            curved::face_patches(&self.blocking, model.as_ref(), degree, &edges, &self.shapes);
+        let volumes = curved::block_volumes(&self.blocking, &patches, &self.shapes, degree);
         (edges, patches, volumes)
     }
 
@@ -3431,10 +3979,50 @@ impl Session {
                     "face": name.get(),
                     "corners": p.corners.map(|c| c.get()),
                     "points": p.surface.sample([n, n]).into_iter().flatten().collect::<Vec<_>>(),
+                    "degree": p.surface.degree(),
+                    "knots": p.surface.knots(),
+                    "counts": [p.surface.points().len(), p.surface.points()[0].len()],
+                    "control": p.surface.points().iter().flatten().collect::<Vec<_>>(),
+                    "weights": p.surface.weights().iter().flatten().collect::<Vec<_>>(),
+                    "shaped": self.shapes.faces.contains_key(name),
                 })
             })
             .collect();
         serde_json::json!({ "degree": self.degree, "samples": n, "faces": faces }).to_string()
+    }
+
+    /// Every block's volume, for its control net: `null` at degree 1. Per
+    /// block, its name, its eight corners — the volume runs `u` from the
+    /// first to the second, `v` from the first to the fourth, `w` from the
+    /// first to the fifth — and its control points, row-major, `w`'s index
+    /// fastest.
+    pub fn block_volumes_json(&self) -> String {
+        if self.degree <= 1 {
+            return "null".to_string();
+        }
+        let (_, _, volumes) = self.curved();
+        let corners: BTreeMap<CellId, [CellId; 8]> = self
+            .blocking
+            .hexes()
+            .into_iter()
+            .map(|h| (h.block, h.corners))
+            .collect();
+        let blocks: Vec<serde_json::Value> = volumes
+            .iter()
+            .map(|(name, v)| {
+                serde_json::json!({
+                    "block": name.get(),
+                    "corners": corners.get(name).map(|c| c.map(|n| n.get())),
+                    "degree": v.degree(),
+                    "knots": v.knots(),
+                    "counts": v.counts(),
+                    "control": v.points(),
+                    "weights": v.weights(),
+                    "shaped": self.shapes.blocks.contains_key(name),
+                })
+            })
+            .collect();
+        serde_json::json!({ "degree": self.degree, "blocks": blocks }).to_string()
     }
 
     /// How sound every curved block is: `null` at degree 1, where a block

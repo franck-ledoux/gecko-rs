@@ -216,6 +216,12 @@ impl WasmSession {
         self.inner.face_patches_json()
     }
 
+    /// Every block's volume, for its control net, or `null` at degree 1.
+    #[wasm_bindgen(js_name = blockVolumesJson)]
+    pub fn block_volumes_json(&self) -> String {
+        self.inner.block_volumes_json()
+    }
+
     /// How sound every curved block is, or `null` at degree 1.
     #[wasm_bindgen(js_name = curvedQualityJson)]
     pub fn curved_quality_json(&self) -> String {

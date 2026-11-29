@@ -492,8 +492,8 @@ dependencies = [
 
 [[package]]
 name = "nurbs"
-version = "0.2.0"
-source = "git+https://github.com/franck-ledoux/nurbs-rs?tag=v0.2.0#d17531272127e45947bb802cd58a377619990e77"
+version = "0.3.0"
+source = "git+https://github.com/franck-ledoux/nurbs-rs?tag=v0.3.0#074871fc4e9647f775d969a4cdaba275aea10fb7"
 
 [[package]]
 name = "once_cell"

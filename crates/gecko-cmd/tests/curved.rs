@@ -438,9 +438,10 @@ fn a_blocks_volume_has_its_faces_patches_for_faces() {
     let model = s
         .geometry()
         .map(|g| gecko_geom::Model::new(g, s.composites()));
-    let edges = edge_curves(blocking, model.as_ref(), 3);
-    let patches = face_patches(blocking, model.as_ref(), 3, &edges);
-    let volumes = block_volumes(blocking, &patches);
+    let none = gecko_cmd::shaped::Shapes::default();
+    let edges = edge_curves(blocking, model.as_ref(), 3, &none);
+    let patches = face_patches(blocking, model.as_ref(), 3, &edges, &none);
+    let volumes = block_volumes(blocking, &patches, &none, 3);
     assert_eq!(volumes.len(), 1);
     let v = volumes.values().next().unwrap();
     // Every face of the volume is one of the patches: its control points
@@ -495,9 +496,10 @@ fn glued_cubes_share_their_face_between_their_two_volumes() {
     );
     apply(&mut s, json!({ "op": "set_degree", "degree": 2 }));
     let blocking = s.blocking();
-    let edges = edge_curves(blocking, None, 2);
-    let patches = face_patches(blocking, None, 2, &edges);
-    let volumes = block_volumes(blocking, &patches);
+    let none = gecko_cmd::shaped::Shapes::default();
+    let edges = edge_curves(blocking, None, 2, &none);
+    let patches = face_patches(blocking, None, 2, &edges, &none);
+    let volumes = block_volumes(blocking, &patches, &none, 2);
     assert_eq!(volumes.len(), 2);
     let at_one = |v: &gecko_geom::nurbs::Volume| -> Vec<[u64; 3]> {
         let f = (0..3)

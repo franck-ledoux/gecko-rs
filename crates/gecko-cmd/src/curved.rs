@@ -40,7 +40,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use gecko_core::ids::CellId;
 use gecko_core::{Blocking, On};
 use gecko_geom::nurbs::shapes::line;
-use gecko_geom::nurbs::{merged_knots, Curve, Surface, Volume};
+use gecko_geom::nurbs::{merged_knots, Curve, Spline, Surface, Volume};
+
+use crate::shaped::{self, Shapes};
 use gecko_geom::{Model, CURVE, SURFACE};
 
 /// The highest degree the blocking takes. Not a limit of the construction:
@@ -107,6 +109,7 @@ pub fn edge_curves(
     blocking: &Blocking,
     model: Option<&Model>,
     degree: usize,
+    shapes: &Shapes,
 ) -> BTreeMap<CellId, Curve> {
     if degree <= 1 {
         return BTreeMap::new();
@@ -117,8 +120,29 @@ pub fn edge_curves(
         let (Some(&p), Some(&q)) = (at.get(&from), at.get(&to)) else {
             continue;
         };
-        native.insert(edge, edge_curve(model, on, p, q, degree));
+        let mut curve = edge_curve(model, on, p, q, degree);
+        // An edge on nothing made something other than its chord, or one on
+        // a surface made some other curve on it than its section — which
+        // the surface does not decide. An edge on a curve is the curve.
+        if on.is_none_or(|on| on.dim == SURFACE) {
+            let made = shapes
+                .edges
+                .get(&edge)
+                .and_then(|d| shaped::at_most(d, degree))
+                .and_then(|d| shaped::shaped(&curve.homogeneous(), &d))
+                .and_then(|s| s.to_curve().ok());
+            if let Some(c) = made {
+                curve = c;
+            }
+        }
+        native.insert(edge, curve);
     }
+    // The knots the faces' and the blocks' differences are on, by the edge
+    // whose sheet each direction of theirs runs along: every edge of that
+    // sheet takes them, so that the patches and the volumes built over
+    // them are on them too, and a difference adds to a default on its own
+    // knots.
+    let extras = difference_knots(blocking, shapes, degree);
 
     // Sheet by sheet, every edge on knots every edge of it can share.
     let mut out = BTreeMap::new();
@@ -141,8 +165,16 @@ pub fn edge_curves(
             .filter_map(|e| native.get(e).map(|c| (*e, symmetric(c))))
             .collect();
         let mut lists: Vec<Vec<f64>> = Vec::new();
-        for (_, c) in &canonical {
-            let k = c.knots().to_vec();
+        let more = members
+            .iter()
+            .filter_map(|e| extras.get(e))
+            .flatten()
+            .cloned();
+        for k in canonical
+            .iter()
+            .map(|(_, c)| c.knots().to_vec())
+            .chain(more)
+        {
             let mirrored: Vec<f64> = k.iter().rev().map(|x| 1.0 - x).collect();
             lists.push(k);
             lists.push(mirrored);
@@ -157,6 +189,61 @@ pub fn edge_curves(
             // onto the merged ones keeps its own.
             let refined = c.refined_to(&shared).unwrap_or(c);
             out.insert(e, refined);
+        }
+    }
+    out
+}
+
+/// A difference's knots along direction `d`, at `degree` and made
+/// mirror-safe, as an edge's would be.
+fn knots_along(delta: &Spline, d: usize, degree: usize) -> Option<Vec<f64>> {
+    let delta = shaped::at_most(delta, degree)?;
+    let up = delta.elevate(d, degree - delta.degree()[d]).ok()?;
+    let k = &up.knots()[d];
+    let n = k.len();
+    Some(
+        k.iter()
+            .enumerate()
+            .map(|(i, x)| {
+                if i <= degree || i + degree + 1 >= n {
+                    *x
+                } else {
+                    mirror_safe(*x)
+                }
+            })
+            .collect(),
+    )
+}
+
+/// The knots of every face's and every block's difference, listed against
+/// an edge of the sheet each of their directions runs along.
+fn difference_knots(
+    blocking: &Blocking,
+    shapes: &Shapes,
+    degree: usize,
+) -> BTreeMap<CellId, Vec<Vec<f64>>> {
+    let mut out: BTreeMap<CellId, Vec<Vec<f64>>> = BTreeMap::new();
+    let mut add = |edge: CellId, delta: &Spline, d: usize| {
+        if let Some(k) = knots_along(delta, d, degree) {
+            out.entry(edge).or_default().push(k);
+        }
+    };
+    for (face, delta) in &shapes.faces {
+        // `u` runs along side 0, `v` along side 1: see `face_patches`.
+        if let Some((_, sides)) = blocking.face_cells(*face) {
+            add(sides[0], delta, 0);
+            add(sides[1], delta, 1);
+        }
+    }
+    if !shapes.blocks.is_empty() {
+        for hex in blocking.hexes() {
+            if let Some(delta) = shapes.blocks.get(&hex.block) {
+                // `u` from corner 0 to 1, `v` 0 to 3, `w` 0 to 4: edges 0,
+                // 3 and 8 of the hexahedron.
+                add(hex.edges[0], delta, 0);
+                add(hex.edges[3], delta, 1);
+                add(hex.edges[8], delta, 2);
+            }
         }
     }
     out
@@ -475,6 +562,7 @@ pub fn face_patches(
     model: Option<&Model>,
     degree: usize,
     edges: &BTreeMap<CellId, Curve>,
+    shapes: &Shapes,
 ) -> BTreeMap<CellId, Patch> {
     let mut out = BTreeMap::new();
     if degree <= 1 {
@@ -506,10 +594,24 @@ pub fn face_patches(
         let Ok(mut surface) = Surface::coons(&c0, &c1, &d0, &d1) else {
             continue;
         };
-        if let (Some(model), Some(on)) = (model, blocking.face_class(face)) {
-            if on.dim == SURFACE {
+        match (model, blocking.face_class(face)) {
+            (Some(model), Some(on)) if on.dim == SURFACE => {
                 surface = onto_surface(model, on, &surface, degree).unwrap_or(surface);
             }
+            (_, None) => {
+                // A face on nothing, made something other than its Coons
+                // patch.
+                let made = shapes
+                    .faces
+                    .get(&face)
+                    .and_then(|d| shaped::at_most(d, degree))
+                    .and_then(|d| shaped::shaped(&surface.homogeneous(), &d))
+                    .and_then(|s| s.to_surface().ok());
+                if let Some(made) = made {
+                    surface = made;
+                }
+            }
+            _ => {}
         }
         out.insert(face, Patch { corners, surface });
     }
@@ -595,6 +697,8 @@ fn turned(patch: &Patch, a: CellId, b: CellId, d: CellId) -> Option<Surface> {
 pub fn block_volumes(
     blocking: &Blocking,
     patches: &BTreeMap<CellId, Patch>,
+    shapes: &Shapes,
+    degree: usize,
 ) -> BTreeMap<CellId, Volume> {
     let mut out = BTreeMap::new();
     for hex in blocking.hexes() {
@@ -619,11 +723,54 @@ pub fn block_volumes(
             })
             .collect();
         let Some(f) = faces else { continue };
-        if let Ok(v) = Volume::tfi([&f[0], &f[1], &f[2], &f[3], &f[4], &f[5]]) {
+        let tfi = |f: &[Surface]| Volume::tfi([&f[0], &f[1], &f[2], &f[3], &f[4], &f[5]]);
+        // Faces that came to disagree on a knot — a difference's knot the
+        // sheet did not take — refined, exactly, to every knot any of them
+        // has along each direction.
+        let built = tfi(&f).or_else(|_| {
+            tfi(&unified(&f).ok_or(()).map_err(|_| {
+                gecko_geom::nurbs::NurbsError::Incompatible("the six faces of a volume")
+            })?)
+        });
+        if let Ok(mut v) = built {
+            // A block made something other than the volume of its faces.
+            let made = shapes
+                .blocks
+                .get(&hex.block)
+                .and_then(|d| shaped::at_most(d, degree))
+                .and_then(|d| shaped::shaped(&v.homogeneous(), &d))
+                .and_then(|s| s.to_volume().ok());
+            if let Some(made) = made {
+                v = made;
+            }
             out.insert(hex.block, v);
         }
     }
     out
+}
+
+/// A block's six faces on common knots: along each of the block's three
+/// directions, every knot of every face that runs along it.
+fn unified(f: &[Surface]) -> Option<Vec<Surface>> {
+    // Which face runs along which direction, and in which of its own: the
+    // faces at u = 0 and 1 run along v then w, at v = 0 and 1 along u then
+    // w, at w = 0 and 1 along u then v.
+    const ALONG: [[(usize, usize); 4]; 3] = [
+        [(2, 0), (3, 0), (4, 0), (5, 0)],
+        [(0, 0), (1, 0), (4, 1), (5, 1)],
+        [(0, 1), (1, 1), (2, 1), (3, 1)],
+    ];
+    let mut out: Vec<Spline> = f.iter().map(|s| s.homogeneous().normalized()).collect();
+    for along in ALONG {
+        let mut knots: Vec<f64> = out[along[0].0].knots()[along[0].1].clone();
+        for &(face, d) in &along[1..] {
+            knots = gecko_geom::nurbs::knot_union(&knots, &out[face].knots()[d]);
+        }
+        for &(face, d) in &along {
+            out[face] = out[face].refined_to(d, &knots).ok()?;
+        }
+    }
+    out.iter().map(|s| s.to_surface().ok()).collect()
 }
 
 /// Where point `(i, j, k)` of a Lagrange hexahedron of `order` sits in

@@ -255,6 +255,17 @@ pub fn open(lua: &Lua, kernel: Rc<dyn Kernel>) -> mlua::Result<()> {
     command(lua, &gecko, &kernel, "set_degree", |lua, a| {
         Ok(json!({ "op": "set_degree", "degree": at(lua, &a, 0)? }))
     })?;
+    // `gecko.move_control("face", 12, {1, 2}, {x, y, z})`: a control point
+    // inside a curved cell on nothing, by its place in the cell's net.
+    command(lua, &gecko, &kernel, "move_control", |lua, a| {
+        Ok(json!({
+            "op": "move_control",
+            "cell": at(lua, &a, 0)?,
+            "id": at(lua, &a, 1)?,
+            "index": list(lua, &a, 2)?,
+            "to": at(lua, &a, 3)?,
+        }))
+    })?;
     command(lua, &gecko, &kernel, "set_segments", |lua, a| {
         Ok(json!({
             "op": "set_segments",
@@ -403,6 +414,7 @@ pub fn open(lua: &Lua, kernel: Rc<dyn Kernel>) -> mlua::Result<()> {
         "vtk",
         "edge_curves",
         "face_patches",
+        "block_volumes",
         "curved_quality",
     ] {
         read(lua, &gecko, &kernel, kind, kind)?;

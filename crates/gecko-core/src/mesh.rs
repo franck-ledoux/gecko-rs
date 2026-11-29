@@ -306,7 +306,7 @@ impl Blocking {
     /// edges that already lie on their curves and a block from faces that
     /// already lie on their surfaces.
     pub fn mesh(&self, default: u32, project: impl Fn(On, [f64; 3]) -> Option<[f64; 3]>) -> Mesh {
-        self.mesh_along(default, project, |_, _| None)
+        self.mesh_along(default, project, |_, _| None, |_, _, _| None, |_, _| None)
     }
 
     /// [`mesh`](Self::mesh), with the points along each edge placed by
@@ -315,11 +315,21 @@ impl Blocking {
     /// [`edges_in_full`](Self::edges_in_full) lists them, to the second —
     /// or nothing, for the chord. What a curved edge is meshed by; each
     /// point is then projected onto what the edge is on, as on the chord.
+    ///
+    /// `across_face(face, a, b)` does the same for the inside of a face, a
+    /// share `a` of the way along its first side and `b` along its last, in
+    /// its own cycle — or nothing, for the Coons patch of its sides' points;
+    /// and `through_block(block, [i, j, k])` for the inside of a block, in
+    /// its own corners' frame — or nothing, for the transfinite volume of
+    /// its faces' points. What a curved face and a curved block are meshed
+    /// by.
     pub fn mesh_along(
         &self,
         default: u32,
         project: impl Fn(On, [f64; 3]) -> Option<[f64; 3]>,
         along_edge: impl Fn(CellId, f64) -> Option<[f64; 3]>,
+        across_face: impl Fn(CellId, f64, f64) -> Option<[f64; 3]>,
+        through_block: impl Fn(CellId, [f64; 3]) -> Option<[f64; 3]>,
     ) -> Mesh {
         let segments = self.segments_by_sheet(default.max(1));
         let cuts = |edge: CellId| *segments.get(&edge).unwrap_or(&default);
@@ -410,6 +420,15 @@ impl Blocking {
             for a in 1..na {
                 for b in 1..nb {
                     let (u, v) = (f64::from(a) / f64::from(na), f64::from(b) / f64::from(nb));
+                    if let Some(mut point) = across_face(*f, u, v) {
+                        if let Some(on) = on {
+                            if let Some(onto) = project(on, point) {
+                                point = onto;
+                            }
+                        }
+                        table.put(Site::Face(*f, a, b), point);
+                        continue;
+                    }
                     let side = |site: Site| table.point(site);
                     let mut point = [0.0; 3];
                     add(&mut point, side(quad.site(0, b)), 1.0 - u);
@@ -484,6 +503,11 @@ impl Blocking {
                             f64::from(j) / f64::from(n[1]),
                             f64::from(k) / f64::from(n[2]),
                         ];
+                        if let Some(point) = through_block(hex.block, w) {
+                            grid[index(i, j, k)] =
+                                table.put(Site::Inside(hex.block, i, j, k), point);
+                            continue;
+                        }
                         let p =
                             |a: u32, b: u32, c: u32| table.points[grid[index(a, b, c)] as usize];
                         let ends = |t: usize, at: u32| [(0, 1.0 - w[t]), (at, w[t])];
