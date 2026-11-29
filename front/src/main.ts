@@ -16,7 +16,13 @@ import {
 } from "./decode";
 import type { Fidelity, Metric, Quality, Stats } from "./kernel";
 import { initKernel, WasmKernel } from "./kernel-wasm";
-import { Viewer, type Group, type Pick, type Target } from "./viewer";
+import {
+  Viewer,
+  type ControlHandle,
+  type Group,
+  type Pick,
+  type Target,
+} from "./viewer";
 import {
   DEFAULTS,
   isLight,
@@ -37,6 +43,9 @@ import {
   type Theme,
 } from "./theme";
 import { colorForId, FAMILY } from "./palette";
+
+/** The colors the control nets are drawn in, one a kind of cell. */
+const NET_COLORS = { edges: "#ffb000", faces: "#36c9c6", blocks: "#d86bff" };
 import { actionFor, helpRows, type Action } from "./shortcuts";
 import { capture, fileName, save, saveBlob, shotName } from "./capture";
 import { Interpreter, type Answer } from "./lua";
@@ -1622,17 +1631,10 @@ async function boot() {
   /** Turn a pointer position into a parameter along the edge being aimed. */
   function aimAt(x: number, y: number) {
     if (aiming === null) return;
-    const ends = viewer.edgeEndsOnScreen(aiming);
-    if (!ends) return;
-    const [[ax, ay], [bx, by]] = ends;
-    const [dx, dy] = [bx - ax, by - ay];
-    const along = dx * dx + dy * dy;
-    // Seen end-on, an edge has no direction to read a parameter from.
-    if (along < 1) return;
-    const t = Math.min(
-      1 - CUT_MARGIN,
-      Math.max(CUT_MARGIN, ((x - ax) * dx + (y - ay) * dy) / along),
-    );
+    // Along the edge as it is drawn: its curve, when it is curved.
+    const along = viewer.paramOnScreen(aiming, x, y);
+    if (along === null) return;
+    const t = Math.min(1 - CUT_MARGIN, Math.max(CUT_MARGIN, along));
     viewer.aimCut(t);
     say(`cut at ${t.toFixed(2)} — let go to cut`);
   }
@@ -3124,6 +3126,154 @@ async function boot() {
     return true;
   }
 
+  /**
+   * The control nets asked for, of the curved cells: the polygon of each
+   * edge, the grid of each face's patch, the lattice of each block's
+   * volume — each a line through its control points and a dot at each.
+   * Nothing at degree 1, where there is nothing curved to have a net.
+   */
+  function drawNets(degree = kernel.stats().degree) {
+    const want = (id: string) => $<HTMLInputElement>(id).checked;
+    const nets: { lines: number[][]; points: number[]; color: string }[] = [];
+    // The control points inside the cells on nothing, which a hand may
+    // move: the others belong to the cells round them, or to the geometry.
+    const handles: ControlHandle[] = [];
+    if (degree > 1) {
+      if (want("net-edges")) {
+        const edges = kernel.edgeCurves()?.edges ?? [];
+        const lines = edges.map((e) => e.control.flat());
+        nets.push({ lines, points: lines.flat(), color: NET_COLORS.edges });
+        for (const e of edges) {
+          if (!e.free) continue;
+          for (let k = 1; k + 1 < e.control.length; k++)
+            handles.push({
+              cell: "edge",
+              id: e.edge,
+              index: [k],
+              at: e.control[k],
+            });
+        }
+      }
+      if (want("net-faces")) {
+        const lines: number[][] = [];
+        const points: number[] = [];
+        for (const f of kernel.facePatches()?.faces ?? []) {
+          const [nu, nv] = f.counts;
+          const at = (i: number, j: number) => f.control[i * nv + j];
+          for (let i = 0; i < nu; i++)
+            lines.push(Array.from({ length: nv }, (_, j) => at(i, j)).flat());
+          for (let j = 0; j < nv; j++)
+            lines.push(Array.from({ length: nu }, (_, i) => at(i, j)).flat());
+          points.push(...f.control.flat());
+          if (!f.free) continue;
+          for (let i = 1; i + 1 < nu; i++)
+            for (let j = 1; j + 1 < nv; j++)
+              handles.push({
+                cell: "face",
+                id: f.face,
+                index: [i, j],
+                at: at(i, j),
+              });
+        }
+        nets.push({ lines, points, color: NET_COLORS.faces });
+      }
+      if (want("net-blocks")) {
+        const lines: number[][] = [];
+        const points: number[] = [];
+        for (const b of kernel.blockVolumes()?.blocks ?? []) {
+          const [n0, n1, n2] = b.counts;
+          const at = (i: number, j: number, k: number) =>
+            b.control[(i * n1 + j) * n2 + k];
+          for (let j = 0; j < n1; j++)
+            for (let k = 0; k < n2; k++)
+              lines.push(
+                Array.from({ length: n0 }, (_, i) => at(i, j, k)).flat(),
+              );
+          for (let i = 0; i < n0; i++)
+            for (let k = 0; k < n2; k++)
+              lines.push(
+                Array.from({ length: n1 }, (_, j) => at(i, j, k)).flat(),
+              );
+          for (let i = 0; i < n0; i++)
+            for (let j = 0; j < n1; j++)
+              lines.push(
+                Array.from({ length: n2 }, (_, k) => at(i, j, k)).flat(),
+              );
+          points.push(...b.control.flat());
+          for (let i = 1; i + 1 < n0; i++)
+            for (let j = 1; j + 1 < n1; j++)
+              for (let k = 1; k + 1 < n2; k++)
+                handles.push({
+                  cell: "block",
+                  id: b.block,
+                  index: [i, j, k],
+                  at: at(i, j, k),
+                });
+        }
+        nets.push({ lines, points, color: NET_COLORS.blocks });
+      }
+    }
+    viewer.showNets(nets, handles);
+  }
+
+  // --- a control point taken by hand ---------------------------------------
+  //
+  // Ahead of every other press: a dot of a drawn net is a thing to drag,
+  // and nothing else gets the gesture. Dragged in the plane that faces the
+  // camera; let go, it is one `move_control` — one step of undo.
+  let controlDrag = false;
+  canvas.addEventListener(
+    "pointerdown",
+    (e) => {
+      if (e.button !== 0 || e.shiftKey) return;
+      const at = viewer.controlAt(e.offsetX, e.offsetY);
+      if (at === null) return;
+      e.stopImmediatePropagation();
+      e.preventDefault();
+      controlDrag = true;
+      canvas.setPointerCapture(e.pointerId);
+      viewer.suspendCamera();
+      viewer.beginControlDrag(at, e.offsetX, e.offsetY);
+    },
+    { capture: true },
+  );
+  canvas.addEventListener(
+    "pointermove",
+    (e) => {
+      if (!controlDrag) return;
+      e.stopImmediatePropagation();
+      const to = viewer.dragControlTo(e.offsetX, e.offsetY);
+      if (to)
+        say(`control point to (${to.map((x) => x.toFixed(3)).join(", ")})`);
+    },
+    { capture: true },
+  );
+  canvas.addEventListener(
+    "pointerup",
+    async (e) => {
+      if (!controlDrag) return;
+      e.stopImmediatePropagation();
+      controlDrag = false;
+      canvas.releasePointerCapture(e.pointerId);
+      viewer.resumeCamera();
+      const h = viewer.endControlDrag();
+      if (!h) return;
+      const reply = await send({
+        op: "move_control",
+        cell: h.cell,
+        id: h.id,
+        index: h.index,
+        to: h.at,
+      });
+      message = reply.message;
+      await refresh();
+    },
+    { capture: true },
+  );
+  for (const id of ["net-edges", "net-faces", "net-blocks"]) {
+    $(id).addEventListener("change", () => drawNets());
+  }
+
   async function refresh(frame: false | "jump" | "glide" = false) {
     const [bytes, stats] = await Promise.all([kernel.view(), kernel.stats()]);
     const view = decodeView(bytes);
@@ -3141,6 +3291,7 @@ async function boot() {
     );
     $<HTMLInputElement>("degree").value = String(stats.degree);
     $("degree-n").textContent = String(stats.degree);
+    drawNets(stats.degree);
     // Which components are open sheets of faces. Asked once a redraw
     // rather than once a pick: it is a short list, and both the verbs and
     // the status line want it.
@@ -3787,6 +3938,8 @@ async function boot() {
     blockScreen: (name: number) => viewer.blockScreen(name),
     edgeScreen: (name: number) => viewer.edgeScreen(name),
     edgeLine: (name: number) => viewer.edgeLine(name),
+    netsDrawn: () => ({ ...viewer.netsDrawn }),
+    controlHandles: () => viewer.controlHandles,
     faceDrawn: (name: number) => viewer.faceDrawn(name),
     faceOutline: (name: number) => viewer.faceOutline(name),
     /** Where a point of the model is on screen, in CSS pixels. */
@@ -3827,6 +3980,7 @@ async function boot() {
      *  function, so the order of the clicks is recorded too. */
     pickNodeByName: (name: number) => pickNode(name),
     aimedAt: () => viewer.aimedAt,
+    aimLines: () => viewer.aimLines,
     edgeEndsOnScreen: (edge: number) => viewer.edgeEndsOnScreen(edge),
     edgeNames: () => viewer.edgeNames(),
     edgeMidpoint: (edge: number) => viewer.edgeMidpoint(edge),

@@ -29,6 +29,26 @@ the day a tag was cut.
 - **A mesh along the curved edges.** At a degree above 1 the mesh's nodes
   along an edge are on its curve, evenly spaced by length. The faces and
   insides are still interpolated from them.
+- **A curved cell keeps what it is made.** A cell on nothing keeps the
+  difference between what it is and its default shape, so a bent edge
+  keeps its bend when a corner of it moves; a difference survives a change
+  of degree, raised exactly or fitted. See
+  [Curved blocks](docs/user-guide/curved.md).
+- **A cut of a curved blocking is an iso-surface of it**, and leaves it
+  exactly where it was: the halves are the parts of the blocks they cover.
+  The aimed cut is drawn along the curved edges, and aimed along them.
+- **A pillow of a curved blocking** pulls its nodes in along the blocks'
+  parameters: the blocks behind it keep exactly the part of themselves they
+  still cover, and the layer is fitted to them.
+- **The mesh is laid in the curved faces and blocks**, not only along the
+  curved edges.
+- **Smoothing a curved blocking smooths its control nets** too, the nodes
+  and the control points inside its free cells together.
+- **Control nets on screen**, of edges, faces and blocks, and their inside
+  control points dragged by hand; `gecko.move_control`, and the
+  `block_volumes()` read.
+- nurbs-rs 0.3.0: splines of weighted points — differences, splits,
+  iso-surfaces, interior fits.
 - nurbs-rs 0.2.0: volumes, Coons patches, transfinite interpolation, fits.
 
 ## 0.2.11

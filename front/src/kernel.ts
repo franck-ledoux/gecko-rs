@@ -76,6 +76,8 @@ export interface EdgeCurves {
     knots: number[];
     control: [number, number, number][];
     weights: number[];
+    /** On nothing: its inside control points may be moved by hand. */
+    free: boolean;
   }[];
 }
 
@@ -93,6 +95,26 @@ export interface FacePatches {
     /** `samples` squared points, `u` the outer direction, in model
      *  coordinates. */
     points: [number, number, number][];
+    /** Its control net: `counts[0]` by `counts[1]` points, row by row
+     *  along `u`. */
+    counts: [number, number];
+    control: [number, number, number][];
+    /** Whether it has been made other than its edges' Coons patch. */
+    shaped: boolean;
+    free: boolean;
+  }[];
+}
+
+/** Every block's volume at the blocking's degree, for its control net. */
+export interface BlockVolumes {
+  degree: number;
+  blocks: {
+    block: number;
+    /** Its control lattice, `counts[0]` × `counts[1]` × `counts[2]`,
+     *  row-major, the last index fastest. */
+    counts: [number, number, number];
+    control: [number, number, number][];
+    shaped: boolean;
   }[];
 }
 
@@ -301,6 +323,9 @@ export interface Kernel {
    *  bilinear one of its corners. Asked for with the view, as the curves
    *  are. */
   facePatches(): FacePatches | null;
+  /** Every block's volume, or null at degree 1. Asked for only when a
+   *  block's control net is to be drawn. */
+  blockVolumes(): BlockVolumes | null;
   /** The sheet of hexahedra through an edge. A question, not a change. */
   sheet(edge: number): Sheet;
 

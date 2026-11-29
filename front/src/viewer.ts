@@ -32,6 +32,7 @@ import { VertexBuffer } from "@babylonjs/core/Buffers/buffer";
 import type { LinesMesh } from "@babylonjs/core/Meshes/linesMesh";
 import { CreateBox } from "@babylonjs/core/Meshes/Builders/boxBuilder";
 import { CreateSphere } from "@babylonjs/core/Meshes/Builders/sphereBuilder";
+import "@babylonjs/core/Meshes/thinInstanceMesh";
 import { CreateLineSystem } from "@babylonjs/core/Meshes/Builders/linesBuilder";
 import { CreateGreasedLine } from "@babylonjs/core/Meshes/Builders/greasedLineBuilder";
 import {
@@ -458,6 +459,15 @@ export function heightAlong(
  */
 export const PASS = { geometry: 0, blocking: 1, aiming: 2 } as const;
 
+/** A control point a hand may move: the cell it is inside, its place in
+ *  that cell's net, and where it is, in model coordinates. */
+export interface ControlHandle {
+  cell: "edge" | "face" | "block";
+  id: number;
+  index: number[];
+  at: [number, number, number];
+}
+
 /**
  * Take the keyboard away from a camera.
  *
@@ -718,6 +728,19 @@ export class Viewer {
   /** Where a cut is being aimed, along the sheet's own direction. */
   private aim: number | null = null;
   private aimWire?: Mesh;
+  /** The control nets on screen: a ribbon and a set of dots for each
+   *  kind of cell asked for. */
+  private netMeshes: Mesh[] = [];
+  /** How much of the control nets is drawn: lines and dots. */
+  netsDrawn = { lines: 0, points: 0 };
+  /** The control points that can be taken by hand, and the dots they are
+   *  drawn as: one thin instance each, picked by its index. */
+  private handles: ControlHandle[] = [];
+  private handleMesh?: Mesh;
+  /** The handle being dragged: which, and the plane it moves in. */
+  private dragging?: { at: number; origin: Vector3; normal: Vector3 };
+  /** The aim mark as drawn, one line an edge, relative to the center. */
+  private aimPoints: number[][] = [];
   private held?: HTMLCanvasElement;
   /** How many edges of the lit sheet are actually drawn — the kernel says
    *  how many there are, and the filters say how many of them you see. */
@@ -4198,11 +4221,249 @@ export class Viewer {
     return [this.toScreen(scene(edge.from)), this.toScreen(scene(edge.to))];
   }
 
+  /** A sheet edge as it is drawn, from its `from` end to its `to`,
+   *  relative to the center: the points of its curve, at evenly spaced
+   *  parameters, when the blocking is curved — the parameter a cut is
+   *  made at — and its two ends otherwise. */
+  private sheetLine(e: SheetEdge): [number, number, number][] {
+    const rel = (p: readonly number[]): [number, number, number] => [
+      p[0] - this.center[0],
+      p[1] - this.center[1],
+      p[2] - this.center[2],
+    ];
+    const [from, to] = [rel(e.from), rel(e.to)];
+    const curve = this.curves?.get(e.id);
+    if (!curve || curve.length < 6) return [from, to];
+    const points: [number, number, number][] = [];
+    for (let i = 0; i < curve.length; i += 3) {
+      points.push([curve[i], curve[i + 1], curve[i + 2]]);
+    }
+    // Listed from the edge's own first end, which need not be the sheet's.
+    const gap = (p: [number, number, number]) =>
+      Math.hypot(p[0] - from[0], p[1] - from[1], p[2] - from[2]);
+    return gap(points[0]) <= gap(points[points.length - 1])
+      ? points
+      : points.reverse();
+  }
+
+  /**
+   * Draw control nets: for each kind of cell, its polygons — the lines
+   * through its control points, as many as it has directions — and a dot
+   * at each control point, in that kind's color. Model coordinates.
+   *
+   * Drawn with the blocking and through it, as a lit sheet is: a net is
+   * mostly inside the model, and the inside is what it is there to show.
+   * A picture only — nothing of it is picked.
+   */
+  showNets(
+    nets: { lines: number[][]; points: number[]; color: string }[],
+    handles: ControlHandle[] = [],
+  ) {
+    for (const mesh of this.netMeshes) mesh.dispose(false, true);
+    this.netMeshes = [];
+    this.handleMesh = undefined;
+    this.handles = [];
+    this.dragging = undefined;
+    this.netsDrawn = { lines: 0, points: 0 };
+    if (!this.view) return;
+    // A dot a share of the model's size: it is a mark, not a handle.
+    const p = this.view.positions;
+    let lo = [Infinity, Infinity, Infinity];
+    let hi = [-Infinity, -Infinity, -Infinity];
+    for (let i = 0; i < p.length; i += 3) {
+      for (let k = 0; k < 3; k++) {
+        lo[k] = Math.min(lo[k], p[i + k]);
+        hi[k] = Math.max(hi[k], p[i + k]);
+      }
+    }
+    const size = Math.hypot(hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]) || 1;
+    for (const net of nets) {
+      const color = Color3.FromHexString(net.color);
+      if (net.lines.length) {
+        const rel = net.lines.map((l) =>
+          l.map((x, i) => x - this.center[i % 3]),
+        );
+        const line = CreateGreasedLine(
+          "net",
+          { points: rel },
+          { color, ...this.ribbon(0.35) },
+          this.scene,
+        );
+        line.isPickable = false;
+        line.layerMask = MAIN_LAYER;
+        line.renderingGroupId = PASS.blocking;
+        this.netMeshes.push(line);
+        this.netsDrawn.lines += net.lines.length;
+      }
+      if (net.points.length) {
+        const dot = CreateSphere(
+          "netPoint",
+          { diameter: size * 0.008, segments: 6 },
+          this.scene,
+        );
+        const material = new StandardMaterial("netPointMat", this.scene);
+        material.emissiveColor = color;
+        material.disableLighting = true;
+        dot.material = material;
+        dot.isPickable = false;
+        dot.layerMask = MAIN_LAYER;
+        dot.renderingGroupId = PASS.blocking;
+        const n = net.points.length / 3;
+        const matrices = new Float32Array(16 * n);
+        for (let i = 0; i < n; i++) {
+          const m = matrices.subarray(16 * i, 16 * i + 16);
+          m[0] = m[5] = m[10] = m[15] = 1;
+          for (let k = 0; k < 3; k++) {
+            m[12 + k] = net.points[3 * i + k] - this.center[k];
+          }
+        }
+        dot.thinInstanceSetBuffer("matrix", matrices, 16);
+        this.netMeshes.push(dot);
+        this.netsDrawn.points += n;
+      }
+    }
+    // The ones a hand may take: larger, white, and pickable — a control
+    // point inside a cell on nothing.
+    if (handles.length) {
+      const dot = CreateSphere(
+        "netHandle",
+        { diameter: size * 0.016, segments: 8 },
+        this.scene,
+      );
+      const material = new StandardMaterial("netHandleMat", this.scene);
+      material.emissiveColor = Color3.White();
+      material.disableLighting = true;
+      dot.material = material;
+      dot.layerMask = MAIN_LAYER;
+      dot.renderingGroupId = PASS.blocking;
+      const matrices = new Float32Array(16 * handles.length);
+      handles.forEach((h, i) => {
+        const m = matrices.subarray(16 * i, 16 * i + 16);
+        m[0] = m[5] = m[10] = m[15] = 1;
+        for (let k = 0; k < 3; k++) m[12 + k] = h.at[k] - this.center[k];
+      });
+      dot.thinInstanceSetBuffer("matrix", matrices, 16);
+      dot.thinInstanceEnablePicking = true;
+      dot.isPickable = true;
+      this.handleMesh = dot;
+      this.handles = handles.map((h) => ({ ...h }));
+      this.netMeshes.push(dot);
+    }
+  }
+
+  /** The control point a press at a point of the canvas takes, if any:
+   *  its index among the handles. */
+  controlAt(x: number, y: number): number | null {
+    const mesh = this.handleMesh;
+    if (!mesh) return null;
+    const ray = this.scene.createPickingRay(
+      x,
+      y,
+      Matrix.Identity(),
+      this.cameraFor(x, y),
+    );
+    const hit = this.scene.pickWithRay(ray, (m) => m === mesh);
+    return hit?.hit && hit.thinInstanceIndex >= 0
+      ? hit.thinInstanceIndex
+      : null;
+  }
+
+  /** The handles, with where each is now: what a test aims at. */
+  get controlHandles(): ControlHandle[] {
+    return this.handles.map((h) => ({ ...h }));
+  }
+
+  /** Start dragging a handle, in the plane through it that faces the
+   *  camera of the pane the press was in. */
+  beginControlDrag(at: number, x: number, y: number) {
+    const h = this.handles[at];
+    if (!h) return;
+    const camera = this.cameraFor(x, y);
+    const origin = new Vector3(
+      h.at[0] - this.center[0],
+      h.at[1] - this.center[1],
+      h.at[2] - this.center[2],
+    );
+    const normal = camera.getForwardRay().direction.normalizeToNew();
+    this.dragging = { at, origin, normal };
+  }
+
+  /** Where the pointer puts the handle being dragged, in model
+   *  coordinates — and the dot moved there. Nothing when there is no drag,
+   *  or the pointer runs parallel to its plane. */
+  dragControlTo(x: number, y: number): [number, number, number] | null {
+    const drag = this.dragging;
+    const mesh = this.handleMesh;
+    if (!drag || !mesh) return null;
+    const ray = this.scene.createPickingRay(
+      x,
+      y,
+      Matrix.Identity(),
+      this.cameraFor(x, y),
+    );
+    const along = Vector3.Dot(ray.direction, drag.normal);
+    if (Math.abs(along) < 1e-12) return null;
+    const t =
+      Vector3.Dot(drag.origin.subtract(ray.origin), drag.normal) / along;
+    const p = ray.origin.add(ray.direction.scale(t));
+    mesh.thinInstanceSetMatrixAt(drag.at, Matrix.Translation(p.x, p.y, p.z));
+    const to: [number, number, number] = [
+      p.x + this.center[0],
+      p.y + this.center[1],
+      p.z + this.center[2],
+    ];
+    this.handles[drag.at].at = to;
+    return to;
+  }
+
+  /** The handle a drag let go of, and where: what to tell the kernel. */
+  endControlDrag(): ControlHandle | null {
+    const drag = this.dragging;
+    this.dragging = undefined;
+    return drag ? { ...this.handles[drag.at] } : null;
+  }
+
+  /** The aim mark as drawn, one line an edge, in model coordinates. */
+  get aimLines(): number[][] {
+    return this.aimPoints.map((line) =>
+      line.map((x, i) => x + this.center[i % 3]),
+    );
+  }
+
+  /** The parameter along a sheet edge nearest a point of the canvas, in
+   *  CSS pixels: along its curve as drawn, from its `from` end. Nothing
+   *  when the edge is not lit, or is seen end-on. */
+  paramOnScreen(name: number, x: number, y: number): number | null {
+    const edge = this.lit.find((e) => e.id === name);
+    if (!edge) return null;
+    const line = this.sheetLine(edge).map((p) =>
+      this.toScreen(new Vector3(p[0], p[1], p[2])),
+    );
+    const n = line.length - 1;
+    let best: [number, number] = [Infinity, 0];
+    let length = 0;
+    for (let k = 0; k < n; k++) {
+      const [ax, ay] = line[k];
+      const [dx, dy] = [line[k + 1][0] - ax, line[k + 1][1] - ay];
+      const along = dx * dx + dy * dy;
+      length += Math.sqrt(along);
+      const s =
+        along > 0
+          ? Math.min(1, Math.max(0, ((x - ax) * dx + (y - ay) * dy) / along))
+          : 0;
+      const gap = Math.hypot(ax + s * dx - x, ay + s * dy - y);
+      if (gap < best[0]) best = [gap, (k + s) / n];
+    }
+    // Seen end-on, an edge has no direction to read a parameter from.
+    return length < 1 ? null : best[1];
+  }
+
   private rebuildAim() {
     // `true` for the material as well: a ribbon is rebuilt on every change
     // of selection, and the material does not go with the mesh by default.
     this.aimWire?.dispose(false, true);
     this.aimWire = undefined;
+    this.aimPoints = [];
     if (this.aim === null || !this.lit.length) return;
     const t = this.aim;
     // Only along the edges that are drawn: a mark on an edge a filter has
@@ -4210,14 +4471,18 @@ export class Viewer {
     const drawn = this.drawnEdgeNames();
     const along = drawn ? this.lit.filter((e) => drawn.has(e.id)) : this.lit;
     if (!along.length) return;
-    const points = along.map((e) => [
-      e.from[0] - this.center[0],
-      e.from[1] - this.center[1],
-      e.from[2] - this.center[2],
-      e.from[0] + (e.to[0] - e.from[0]) * t - this.center[0],
-      e.from[1] + (e.to[1] - e.from[1]) * t - this.center[1],
-      e.from[2] + (e.to[2] - e.from[2]) * t - this.center[2],
-    ]);
+    // Along each edge as it is drawn, curve and all, up to the cut.
+    const points = along.map((e) => {
+      const line = this.sheetLine(e);
+      const n = line.length - 1;
+      const k = Math.min(n - 1, Math.floor(t * n));
+      const s = t * n - k;
+      const end = [0, 1, 2].map(
+        (d) => line[k][d] + (line[k + 1][d] - line[k][d]) * s,
+      );
+      return [...line.slice(0, k + 1).flat(), ...end];
+    });
+    this.aimPoints = points;
     this.aimWire = CreateGreasedLine(
       "aim",
       { points },

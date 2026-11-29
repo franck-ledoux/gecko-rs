@@ -23,6 +23,7 @@ import type {
   Stats,
   EdgeCurves,
   FacePatches,
+  BlockVolumes,
 } from "./kernel";
 
 let ready = false;
@@ -173,6 +174,10 @@ export class WasmKernel implements Kernel {
 
   facePatches(): FacePatches | null {
     return JSON.parse(this.session.facePatchesJson()) as FacePatches | null;
+  }
+
+  blockVolumes(): BlockVolumes | null {
+    return JSON.parse(this.session.blockVolumesJson()) as BlockVolumes | null;
   }
 
   stats(): Stats {

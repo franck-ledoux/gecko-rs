@@ -46,7 +46,74 @@ along it without a gap.
 On screen, a curved edge is drawn as its curve and a curved face as a grid
 of points of its patch; a click finds them where they are drawn. While a
 node is being dragged, what it is a corner of is drawn straight until it
-is let go.
+is let go. The mesh is laid in the curved cells too: its points along an
+edge on its curve, inside a face on its patch, inside a block in its
+volume.
+
+## A cell made something else
+
+A cell on nothing has a default shape — an edge its chord, a face the
+Coons patch of its edges, a block the volume of its faces — and can be
+made something else: by a cut, a pillow, a smoothing, or a hand on a
+control point. What is kept is the **difference** from the default, so a
+bent edge keeps its bend when a corner of it is dragged, and follows. A
+cell on the geometry is the geometry's, and putting a cell on it forgets
+what it was made; an edge on a surface is the exception, since the
+surface does not decide which curve on it the edge is, and it keeps a
+curve on the surface it was given.
+
+A difference is kept at the degree it was made at. Going up a degree it
+is raised exactly; going down, the nearest one of the lower degree is
+used — and going back up gives back what there was.
+
+## Cuts and pillows
+
+A **cut** puts its nodes at the same parameter of every edge of the
+sheet, which makes the cut an iso-surface of every block it crosses: each
+half is exactly the part of the block it covers, and the face between them
+is the block's iso-surface. A block cut stays where it was. A cut of a
+sheet of loose faces is the same one dimension down.
+
+A **pillow** pulls each node of the pillow surface into the blocks behind
+it, a third of the way along their parameters from each pillowed face —
+so the layer's inner side is an iso-surface of those blocks, and each of
+them keeps exactly the part of itself it still covers: an o-grid's core is
+the middle of the block it was made in. The blocks of the layer itself
+are not boxes of the old blocks' parameters; they are fitted to the old
+shape, by least squares on their insides.
+
+Exact means to rounding for a block of polynomials. Beside a circle's arc
+a block is rational, and the faces of its pieces are laid over their
+sides at the sides' own parameters, which a rational piece does not keep:
+there the pieces lie on the old block's iso-surfaces to within about
+1e-4, not to the bit.
+
+## Smoothing
+
+`R` smooths a curved blocking in two stages. First the nodes, as at
+degree 1. Then the **control nets**: every block's lattice of control
+points is a small hexahedral mesh, two blocks glued along a face share
+that face's points, and the nets together are one mesh, smoothed as the
+blocking is — towards cubes, with the same floor under every cell's worst
+corner. Its nodes are the corners of the blocking and the control points
+inside its free cells, all moving together; the boundary that follows
+nothing is held, and what is on the geometry stays on it.
+
+## Control nets
+
+Under **control nets**, next to **degree**: the control polygon of every
+edge, the control net of every face, the control lattice of every block,
+each in its own color. With a net drawn, the control points inside the
+cells on nothing are white handles: drag one and let go, and the cell is
+reshaped — one step of undo, `gecko.move_control` in the script. A
+handle inside the model is taken through it: a net is drawn to be seen
+through.
+
+`gecko.move_control("face", 12, {1, 2}, {x, y, z})` does the same from a
+script: a cell, `"edge"`, `"face"` or `"block"`, its name, the control
+point's place in its net counted from nought, and where it goes. One on
+the boundary of the cell is refused — it belongs to the cells round it —
+and so is one of a cell on the geometry.
 
 ## Is it sound
 
@@ -76,8 +143,5 @@ description, this is a picture of it.
 
 ## What it does not do yet
 
-- The faces and the insides of the mesh are still the transfinite
-  interpolation of their edges, projected: the patches and the volumes are
-  drawn, checked and written out, not meshed from.
 - Two blocks meet along a face, but not smoothly across it: continuity of
   the tangent between blocks is for later.

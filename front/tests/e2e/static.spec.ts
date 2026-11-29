@@ -6060,6 +6060,166 @@ test("a degree above one curves the edges on screen, and the picking follows the
   expect(errors).toEqual([]);
 });
 
+test("aiming a cut along a curved edge marks the cut along the curve", async ({
+  page,
+}) => {
+  // The cylinder boxed, its corners on the rims, at degree 3: a rim edge
+  // is an arc, and pressing on it and moving along lights its sheet with
+  // the part of each edge up to the cut — along the arcs, where a mark
+  // drawn on the chords would cut across the inside of the circle.
+  const errors = await boot(page);
+  const gcad = await readFile(
+    new URL(
+      "../../../crates/gecko-geom/tests/data/cylinder.gcad",
+      import.meta.url,
+    ),
+  );
+  await page.locator("#msh").setInputFiles({
+    name: "cylinder.gcad",
+    mimeType: "application/json",
+    buffer: gcad,
+  });
+  await expect(page.locator("#status")).toContainText(
+    "cylinder.gcad loaded, exact",
+  );
+  await openConsole(page);
+  await lua(
+    page,
+    [
+      "gecko.box_geometry{ margin = 0 }",
+      "for _, z in ipairs({ 0, 2 }) do",
+      "  local rim = gecko.closest({ 1, 0, z }).curve",
+      "  local four = {}",
+      "  for _, n in ipairs(gecko.nodes()) do",
+      "    if math.abs(n.pos[3] - z) < 0.5 then four[#four + 1] = n.id end",
+      "  end",
+      "  gecko.classify_node(four, 1, rim.tag)",
+      "end",
+    ].join("\n"),
+  );
+  await page.locator("#console-open").click();
+  await expect(page.locator("#console")).toBeHidden();
+  await openParams(page);
+  await page.locator("[data-test=degree]").fill("3");
+  await expect(page.locator("#status")).toContainText("blocks of degree 3");
+  // A rim edge a press can find, and where on the screen.
+  const at = (await page.evaluate(() => {
+    const g = (window as any).__gecko;
+    const edges = g.query("edges") as {
+      id: number;
+      on: { dim: number } | null;
+    }[];
+    for (const e of edges.filter((e) => e.on?.dim === 1)) {
+      const p = g.edgeScreen(e.id) as [number, number];
+      if (g.pickEdge(p[0], p[1]) === e.id) return p;
+    }
+    return null;
+  })) as [number, number];
+  expect(at).not.toBeNull();
+  const box = (await page.locator("#view").boundingBox())!;
+  await page.mouse.move(box.x + at[0], box.y + at[1]);
+  await page.mouse.down();
+  await page.waitForFunction(
+    () => (window as any).__gecko.sheet().length === 4,
+  );
+  for (let i = 1; i <= 4; i++) {
+    await page.mouse.move(box.x + at[0] + i * 6, box.y + at[1] + i * 2);
+  }
+  await page.waitForFunction(() => (window as any).__gecko.aimedAt() !== null);
+  const lines = (await page.evaluate(() =>
+    (window as any).__gecko.aimLines(),
+  )) as number[][];
+  // The four rim edges of the sheet, two round each rim: every point of
+  // their marks on the circle, to the sagitta of a twenty-fourth of an
+  // arc, and more than two.
+  const rims = lines.filter(
+    (l) => Math.abs(l[2]) < 1e-6 || Math.abs(l[2] - 2) < 1e-6,
+  );
+  expect(rims.length).toBe(4);
+  for (const l of rims) {
+    expect(l.length).toBeGreaterThan(6);
+    for (let i = 0; i < l.length; i += 3) {
+      expect(Math.abs(Math.hypot(l[i], l[i + 1]) - 1)).toBeLessThan(1e-3);
+    }
+  }
+  expect(errors).toEqual([]);
+});
+
+test("control nets are drawn, and a control point is moved by hand", async ({
+  page,
+}) => {
+  // A cube at degree 3: every edge four control points, every face
+  // sixteen, the block sixty-four. Its nets drawn, the points inside its
+  // cells are handles; one dragged is one move_control, and undone.
+  const errors = await boot(page);
+  await page.locator("#cube").click();
+  await page.waitForFunction(
+    () => (window as any).__gecko.counts().nodes === 8,
+  );
+  await openParams(page);
+  await page.locator("[data-test=degree]").fill("3");
+  await expect(page.locator("#status")).toContainText("blocks of degree 3");
+  for (const net of ["net-edges", "net-faces", "net-blocks"]) {
+    await page.locator(`[data-test=${net}]`).check();
+  }
+  const drawn = await page.evaluate(() => (window as any).__gecko.netsDrawn());
+  // Lines: 12 edges; 6 faces of 4 + 4; the block's 3 × 16.
+  expect(drawn.lines).toBe(12 + 6 * 8 + 3 * 16);
+  expect(drawn.points).toBe(12 * 4 + 6 * 16 + 64);
+  const handles = (await page.evaluate(() =>
+    (window as any).__gecko.controlHandles(),
+  )) as { cell: string; id: number; index: number[]; at: number[] }[];
+  // Inside: two of each edge's four, four of each face's sixteen, eight of
+  // the block's sixty-four.
+  expect(handles.length).toBe(12 * 2 + 6 * 4 + 8);
+
+  // The block's handles are inside the cube, behind its faces — and a
+  // press takes them all the same: a net is drawn to be seen through.
+  const handle = handles.find((h) => h.cell === "block")!;
+  const at = (await page.evaluate(
+    (p) => (window as any).__gecko.screenOf(p),
+    handle.at,
+  )) as [number, number];
+  const box = (await page.locator("#view").boundingBox())!;
+  await page.mouse.move(box.x + at[0], box.y + at[1]);
+  await page.mouse.down();
+  for (let i = 1; i <= 5; i++) {
+    await page.mouse.move(box.x + at[0] + i * 8, box.y + at[1]);
+  }
+  await page.mouse.up();
+  await expect(page.locator("#status")).toContainText("control point");
+  const moved = await page.evaluate(() => {
+    const b = (window as any).__gecko.query("block_volumes").blocks[0];
+    return b.shaped as boolean;
+  });
+  expect(moved).toBe(true);
+  // The handle is somewhere else, and nothing else of the cube moved.
+  const after = (await page.evaluate(() =>
+    (window as any).__gecko.controlHandles(),
+  )) as { cell: string; index: number[]; at: number[] }[];
+  const same = after.find(
+    (h) => h.cell === "block" && h.index.join() === handle.index.join(),
+  )!;
+  expect(
+    Math.hypot(...same.at.map((x, k) => x - handle.at[k])),
+  ).toBeGreaterThan(0.05);
+  expect(
+    await page.evaluate(() => (window as any).__gecko.counts().nodes),
+  ).toBe(8);
+
+  // And taken back: the move is a step like any other.
+  await page.evaluate(async () => {
+    const g = (window as any).__gecko;
+    g.apply({ op: "undo" });
+    await g.refresh();
+  });
+  await page.waitForFunction(
+    () =>
+      (window as any).__gecko.query("block_volumes").blocks[0].shaped === false,
+  );
+  expect(errors).toEqual([]);
+});
+
 test("a degree above one draws a face as its patch, and its halo goes round its edge", async ({
   page,
 }) => {

@@ -735,6 +735,35 @@ orders 1 to 8. The file is of version 5.1: from an older one VTK renumbers
 two edges of the cell to its pre-9.0 order, and their nodes land on the
 wrong edges.
 
+### Shapes kept as differences
+
+What a free cell has been made is kept in `shaped::Shapes`, part of the
+session's state and so of undo: per edge, face and block, its shape less
+its default, as a `nurbs::Spline` of weighted points — the one space where
+two NURBS can be taken apart. The difference is nought on the cell's
+boundary, which belongs to the cells round it, and is added back to
+whatever the default is now; the knots it needs are handed to every edge
+of the sheets it runs along, so that the patches and volumes built over
+them are on them too.
+
+`inherit` is how an operation hands shapes on. Before it, the curved
+cells are kept with their corners at the corners of their parameter
+boxes; the operation says where each node it makes or moves is in them —
+along an old edge for a cut, inside an old block for a pillow — and every
+cell whose corners are all in one old cell takes the part of it they
+span: exactly when that is a box of its parameters (`Spline::piece`,
+`Spline::iso`), by a least-squares fit of its inside otherwise
+(`Spline::fit_interior`). Cells are worked out edges first, then faces,
+then blocks, each difference taken from the default the cells under it
+make.
+
+`net` is the smoothing of the control nets: the lattices of all the
+blocks as one conforming hexahedral mesh, a control point named by the
+cell it is inside so that blocks sharing a face share its points. It is
+smoothed by `gecko_core::smoothing::relax`, the same engine as the
+blocking's own smoothing — lifted out of `Blocking::smooth` for it, to
+the same bytes — and each cell is then made what its net says.
+
 ## What does not go through the kernel
 
 Exactly one thing, and it is worth naming because everything else does: **how
