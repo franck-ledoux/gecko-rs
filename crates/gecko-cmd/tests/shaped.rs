@@ -914,3 +914,97 @@ fn to_iso(old: &gecko_geom::nurbs::Volume, d: usize, t: f64, x: [f64; 3]) -> f64
     }
     best.0
 }
+
+// --- smoothing ------------------------------------------------------------------
+
+/// The worst scaled Jacobian of any cell of any block's control net.
+fn worst_net(s: &Session) -> f64 {
+    let q: Value = serde_json::from_str(&s.curved_quality_json()).unwrap();
+    q["blocks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|b| b["net"].as_f64().unwrap())
+        .fold(f64::INFINITY, f64::min)
+}
+
+#[test]
+fn smoothing_a_curved_block_moves_its_control_points_and_keeps_its_skin() {
+    let mut s = cube(3);
+    let block = blocks(&s)[0]["block"].as_u64().unwrap();
+    // An inside control point dragged close to a corner of the net.
+    apply(
+        &mut s,
+        json!({ "op": "move_control", "cell": "block", "id": block, "index": [1, 1, 1], "to": [0.05, 0.06, 0.04] }),
+    );
+    let skin = faces(&s);
+    let before = worst_net(&s);
+    apply(
+        &mut s,
+        json!({ "op": "smooth", "rounds": 20, "share": 0.5 }),
+    );
+    let after = worst_net(&s);
+    assert!(after > before + 0.1, "{before} → {after}");
+    // A lone block's faces are all on its boundary, which follows nothing:
+    // held, as the nodes on it are.
+    for f in &skin {
+        let name = f["face"].as_u64().unwrap();
+        for (p, q) in points(&named(&faces(&s), "face", name)["control"])
+            .iter()
+            .zip(points(&f["control"]))
+        {
+            assert!(apart(*p, q) < 1e-12);
+        }
+    }
+}
+
+#[test]
+fn smoothing_glued_curved_blocks_moves_the_face_between_them() {
+    let mut s = Session::new().unwrap();
+    for x in [0.0, 1.0] {
+        apply(
+            &mut s,
+            json!({ "op": "create_cube", "origin": [x, 0.0, 0.0], "size": 1.0 }),
+        );
+    }
+    let all: Vec<Value> = serde_json::from_str(&s.faces_json()).unwrap();
+    let pair: Vec<u64> = all
+        .iter()
+        .filter(|f| (point(&f["center"])[0] - 1.0).abs() < 1e-12)
+        .map(|f| f["id"].as_u64().unwrap())
+        .collect();
+    assert_eq!(pair.len(), 2, "{all:?}");
+    apply(
+        &mut s,
+        json!({ "op": "glue_faces", "first": pair[0], "second": pair[1] }),
+    );
+    apply(&mut s, json!({ "op": "set_degree", "degree": 3 }));
+    // The face between the two bent hard into one of them.
+    let middle = faces(&s)
+        .into_iter()
+        .find(|f| {
+            points(&f["control"])
+                .iter()
+                .all(|p| (p[0] - 1.0).abs() < 1e-12)
+        })
+        .unwrap();
+    let was = control(&middle, 1, 1);
+    apply(
+        &mut s,
+        json!({ "op": "move_control", "cell": "face", "id": middle["face"], "index": [1, 1], "to": [was[0] + 0.6, was[1], was[2]] }),
+    );
+    let before = worst_net(&s);
+    apply(
+        &mut s,
+        json!({ "op": "smooth", "rounds": 20, "share": 0.5 }),
+    );
+    let after = worst_net(&s);
+    assert!(after > before + 0.1, "{before} → {after}");
+    let now = named(&faces(&s), "face", middle["face"].as_u64().unwrap()).clone();
+    // Back towards the plane between the two cubes.
+    assert!(
+        control(&now, 1, 1)[0] < was[0] + 0.3,
+        "{:?}",
+        control(&now, 1, 1)
+    );
+}

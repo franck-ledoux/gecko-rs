@@ -26,6 +26,11 @@
 //!
 //! A quadrangle of a patch is measured the same way, one dimension down.
 
+use std::collections::HashMap;
+
+use crate::blocking::{newton, Remembered};
+use crate::cells::{apart, On};
+
 /// How much the corners weigh against the spacing. One each: a cube
 /// scores one on both.
 pub const ORTHOGONALITY: f64 = 1.0;
@@ -275,6 +280,351 @@ pub fn cube_root(x: f64) -> f64 {
         y = (2.0 * y + x / (y * y)) / 3.0;
     }
     y
+}
+
+/// One smoothing, of any points over any cells: what
+/// [`crate::Blocking::smooth`] runs on the corners of a blocking, and what
+/// the control nets of a curved blocking are smoothed by too — each of
+/// their control points a node like any other.
+///
+/// `points` are moved in place: those in `movable`, each with what it
+/// follows, which `project` puts it back onto. `hexes` are weighed with
+/// the handedness each was numbered with, `quads` — quadrangles of
+/// patches, bounding no hexahedron — as they lie now. Returns how far the
+/// furthest point went.
+pub fn relax(
+    points: &mut [[f64; 3]],
+    hexes: &[([usize; 8], f64)],
+    quads: &[[usize; 4]],
+    movable: &[(usize, Option<On>)],
+    rounds: u32,
+    share: f64,
+    project: impl Fn(On, [f64; 3]) -> Option<[f64; 3]>,
+) -> f64 {
+    // What is weighed, and how big each was when the smoothing began,
+    // which is what untangling it is measured against.
+    let blocks: Vec<([usize; 8], f64, f64)> = hexes
+        .iter()
+        .map(|(nodes, hand)| (*nodes, *hand, hex_size(&nodes.map(|n| points[n]))))
+        .collect();
+    let quads: Vec<([usize; 4], [f64; 3], f64)> = quads
+        .iter()
+        .map(|nodes| {
+            let at = nodes.map(|n| points[n]);
+            (*nodes, normal_of(&at), quad_size(&at))
+        })
+        .collect();
+    let follows: HashMap<usize, Option<On>> = movable.iter().copied().collect();
+    let movable: Vec<(usize, usize)> = movable.iter().map(|(i, _)| (*i, *i)).collect();
+
+    // Which cells each moving node is a corner of: a node's move is
+    // weighed by those and nothing else.
+    let mut touching: HashMap<usize, (Vec<usize>, Vec<usize>)> = HashMap::new();
+    for &(_, id) in &movable {
+        touching.insert(id, (Vec::new(), Vec::new()));
+    }
+    for (k, (nodes, _, _)) in blocks.iter().enumerate() {
+        for n in nodes {
+            if let Some(t) = touching.get_mut(n) {
+                if !t.0.contains(&k) {
+                    t.0.push(k);
+                }
+            }
+        }
+    }
+    for (k, (nodes, _, _)) in quads.iter().enumerate() {
+        for n in nodes {
+            if let Some(t) = touching.get_mut(n) {
+                if !t.1.contains(&k) {
+                    t.1.push(k);
+                }
+            }
+        }
+    }
+
+    let place = |s: &[[f64; 3]], n: usize| s[n];
+    // A cell's energy and its worst corner, as the nodes now stand.
+    //
+    // In a round that begins with anything tangled, every cell is
+    // weighed by what untangling it costs instead: a tangled cell's own
+    // energy is infinite or walled in on the wrong side of zero, and a
+    // single inverted block used to stop every node everywhere. Once
+    // nothing is tangled, the rounds go back to squaring cells up.
+    let block = |s: &[[f64; 3]], k: usize, tangled: &[bool]| {
+        let (nodes, hand, size) = blocks[k];
+        let at = nodes.map(|n| place(s, n));
+        let (energy, worst) = hex(&at, hand);
+        if tangled[k] {
+            (hex_tangle(&at, hand, size), worst)
+        } else {
+            (energy, worst)
+        }
+    };
+    let face = |s: &[[f64; 3]], k: usize, tangled: &[bool]| {
+        let (nodes, normal, size) = quads[k];
+        let at = nodes.map(|n| place(s, n));
+        let (energy, worst) = quad(&at, normal);
+        if tangled[k] {
+            (quad_tangle(&at, normal, size), worst)
+        } else {
+            (energy, worst)
+        }
+    };
+    // The whole of it: the sum, and the worst corner of the cells that
+    // are not tangled. Those are the ones the floor protects; a tangled
+    // one is on its way up, and what it is charged already says so.
+    let total = |s: &[[f64; 3]], tb: &[bool], tq: &[bool]| {
+        let mut energy = 0.0;
+        let mut worst = f64::INFINITY;
+        for k in 0..blocks.len() {
+            let (e, w) = block(s, k, tb);
+            energy += e;
+            if !tb[k] {
+                worst = worst.min(w);
+            }
+        }
+        for k in 0..quads.len() {
+            let (e, w) = face(s, k, tq);
+            energy += e;
+            if !tq[k] {
+                worst = worst.min(w);
+            }
+        }
+        (energy, worst)
+    };
+    // Which cells are tangled, as the nodes now stand: those with a
+    // corner turned the wrong way, or with no energy a step could lower.
+    //
+    // A corner's term grows without bound as it folds flat from either
+    // side, so a corner already through zero is walled in on the wrong
+    // side — its energy finite, and no step across the wall ever lower.
+    let none_b = vec![false; blocks.len()];
+    let none_q = vec![false; quads.len()];
+    let broken = |(energy, worst): (f64, f64)| !energy.is_finite() || worst <= 0.0;
+    let tangles = |s: &[[f64; 3]]| -> (Vec<bool>, Vec<bool>) {
+        (
+            (0..blocks.len())
+                .map(|k| broken(block(s, k, &none_b)))
+                .collect(),
+            (0..quads.len())
+                .map(|k| broken(face(s, k, &none_q)))
+                .collect(),
+        )
+    };
+    // How big things are round a node: the step a derivative is taken
+    // over, and the furthest one move may go.
+    let reach = |s: &[[f64; 3]], id: usize| {
+        let here = place(s, id);
+        let (bs, qs) = &touching[&id];
+        let mut longest = 0.0f64;
+        for k in bs {
+            for n in blocks[*k].0 {
+                longest = longest.max(apart(here, place(s, n)));
+            }
+        }
+        for k in qs {
+            for n in quads[*k].0 {
+                longest = longest.max(apart(here, place(s, n)));
+            }
+        }
+        longest
+    };
+
+    let mut furthest = 0.0f64;
+    // The first step goes `share` of the way; after that each starts
+    // at twice the last one taken, up to a whole one — the line search
+    // halves it again where it has to, and a smoothing that keeps
+    // halving from the same place every round crawls.
+    let mut start = share;
+    // The direction last taken, and the slope and Newton step it was
+    // built from: conjugate gradients, so that a correction keeps
+    // travelling along a row of nodes instead of being found again,
+    // one node further, every round.
+    let mut last: HashMap<usize, Remembered> = HashMap::new();
+    let mut was: Option<(Vec<bool>, Vec<bool>)> = None;
+    for _ in 0..rounds {
+        let (mut tb, mut tq) = tangles(points);
+        // While anything is tangled, everything is weighed by what
+        // untangling costs — sound cells included, which cost nothing
+        // until a corner of theirs falls below the target. Weighed by
+        // their own energy instead, a sound cell's corner has a wall at
+        // zero that no step crosses, and a broken block whose mending
+        // needed a neighbour to give a little stayed broken.
+        let untangling = tb.iter().chain(&tq).any(|t| *t);
+        if untangling {
+            tb.iter_mut().for_each(|t| *t = true);
+            tq.iter_mut().for_each(|t| *t = true);
+        }
+        // A cell untangled since the last round is weighed differently
+        // from now on, and directions remembered from the old weighing
+        // would point the conjugate gradients the wrong way.
+        if was.as_ref().is_some_and(|(b, q)| *b != tb || *q != tq) {
+            last.clear();
+        }
+        let (before, worst_before) = total(points, &tb, &tq);
+        was = Some((tb.clone(), tq.clone()));
+        if !before.is_finite() {
+            break;
+        }
+        // Every move worked out from the same positions, so that the
+        // answer cannot depend on which node was looked at first — and
+        // a configuration that is symmetric stays symmetric.
+        let mut steps: Vec<(usize, [f64; 3])> = Vec::with_capacity(movable.len());
+        let mut slopes: Vec<[f64; 3]> = Vec::with_capacity(movable.len());
+        for &(_, id) in &movable {
+            let (bs, qs) = touching[&id].clone();
+            let local = |s: &[[f64; 3]]| -> f64 {
+                bs.iter().map(|k| block(s, *k, &tb).0).sum::<f64>()
+                    + qs.iter().map(|k| face(s, *k, &tq).0).sum::<f64>()
+            };
+            let size = reach(points, id);
+            if size <= 0.0 {
+                continue;
+            }
+            let h = size * 1e-5;
+            let from = place(points, id);
+            let here = local(points);
+            // Probed where the node may go: a node on a surface is
+            // weighed sliding over it, not lifted off and dropped back,
+            // or the whole of its step is spent where projection
+            // throws it away.
+            let on = follows[&id];
+            let follow = |p: [f64; 3]| on.and_then(|on| project(on, p)).unwrap_or(p);
+            // The slope and the curvature, all nine of it: x, y and z
+            // pull on each other, and a step that ignores it is
+            // halved over and over by the line search.
+            let weigh = |s: &mut [[f64; 3]], d: [f64; 3]| -> f64 {
+                let p = [0, 1, 2].map(|k| from[k] + d[k]);
+                s[id] = follow(p);
+                local(s)
+            };
+            let mut slope = [0.0; 3];
+            let mut bend = [[0.0; 3]; 3];
+            let mut finite = here.is_finite();
+            for a in 0..3 {
+                let mut d = [0.0; 3];
+                d[a] = h;
+                let up = weigh(points, d);
+                d[a] = -h;
+                let down = weigh(points, d);
+                finite &= up.is_finite() && down.is_finite();
+                slope[a] = (up - down) / (2.0 * h);
+                bend[a][a] = (up - 2.0 * here + down) / (h * h);
+                for b in 0..a {
+                    let mut d = [0.0; 3];
+                    let mut corner = |sa: f64, sb: f64, s: &mut [[f64; 3]]| {
+                        d = [0.0; 3];
+                        d[a] = sa * h;
+                        d[b] = sb * h;
+                        weigh(s, d)
+                    };
+                    let pp = corner(1.0, 1.0, points);
+                    let pm = corner(1.0, -1.0, points);
+                    let mp = corner(-1.0, 1.0, points);
+                    let mm = corner(-1.0, -1.0, points);
+                    finite &= [pp, pm, mp, mm].iter().all(|e| e.is_finite());
+                    let mixed = (pp - pm - mp + mm) / (4.0 * h * h);
+                    bend[a][b] = mixed;
+                    bend[b][a] = mixed;
+                }
+            }
+            points[id] = from;
+            if !finite {
+                continue;
+            }
+            let step = newton(slope, bend, 0.25 * size);
+            steps.push((id, step));
+            slopes.push(slope);
+        }
+        // Polak–Ribière, preconditioned by each node's own Newton step,
+        // and started afresh whenever it would not go downhill.
+        let dot3 = |a: [f64; 3], b: [f64; 3]| a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+        let (mut up, mut down) = (0.0, 0.0);
+        for ((id, z), g) in steps.iter().zip(&slopes) {
+            if let Some((g0, z0, _)) = last.get(id) {
+                up += dot3(g.map(|x| -x), [0, 1, 2].map(|k| z[k] - z0[k]));
+                down += dot3(g0.map(|x| -x), *z0);
+            }
+        }
+        let beta = if down > 0.0 {
+            (up / down).max(0.0)
+        } else {
+            0.0
+        };
+        let mut directions: Vec<(usize, [f64; 3])> = steps
+            .iter()
+            .map(|(id, z)| {
+                let d0 = last.get(id).map_or([0.0; 3], |l| l.2);
+                (*id, [0, 1, 2].map(|k| z[k] + beta * d0[k]))
+            })
+            .collect();
+        let downhill: f64 = directions
+            .iter()
+            .zip(&slopes)
+            .map(|((_, d), g)| dot3(*d, *g))
+            .sum();
+        if downhill >= 0.0 {
+            directions = steps.clone();
+        }
+        for (((id, z), g), (_, d)) in steps.iter().zip(&slopes).zip(&directions) {
+            last.insert(*id, (*g, *z, *d));
+        }
+        let steps = directions;
+
+        // One length for every move, halved until the whole is better
+        // and nothing got worse.
+        let olds: Vec<[f64; 3]> = steps.iter().map(|(id, _)| place(points, *id)).collect();
+        let mut taken = false;
+        let mut length = start;
+        for _ in 0..30 {
+            let mut longest = 0.0f64;
+            for ((id, step), from) in steps.iter().zip(&olds) {
+                let mut to = [0, 1, 2].map(|k| from[k] + step[k] * length);
+                // Back onto whatever it follows, before anybody judges
+                // it: the point to weigh is the one it would end up at.
+                if let Some(on) = follows[id] {
+                    if let Some(onto) = project(on, to) {
+                        to = onto;
+                    }
+                }
+                longest = longest.max(apart(*from, to));
+                points[*id] = to;
+            }
+            let (after, worst_after) = total(points, &tb, &tq);
+            let better = after < before - 1e-12 * before.abs().max(1.0);
+            // No corner below the floor that was not already there, and
+            // one that was no worse: a smoother is not allowed to trade
+            // a broken cell for a better average. Above the floor the
+            // energy decides — the worst corner of a pillow round a
+            // corner of the model is one no smoothing can mend, and a
+            // guard that held it would hold everything else too.
+            //
+            // While something is still tangled, the untangling decides
+            // alone. Mending a block turned inside out takes room from
+            // the blocks round it, and holding every one of them to its
+            // own worst corner left the broken one broken.
+            let safe = if untangling {
+                true
+            } else {
+                worst_after >= worst_before.min(FLOOR) - 1e-12
+            };
+            if better && safe {
+                furthest = furthest.max(longest);
+                taken = true;
+                start = (2.0 * length).min(1.0);
+                break;
+            }
+            for ((id, _), from) in steps.iter().zip(&olds) {
+                points[*id] = *from;
+            }
+            length *= 0.5;
+        }
+        if !taken {
+            // Nowhere better within reach: settled.
+            break;
+        }
+    }
+    furthest
 }
 
 #[cfg(test)]

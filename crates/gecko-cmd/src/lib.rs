@@ -15,6 +15,7 @@ pub mod fidelity;
 pub mod groups;
 pub mod inherit;
 pub mod inspect;
+pub mod net;
 pub mod png;
 pub mod render;
 pub mod script;
@@ -1118,7 +1119,7 @@ impl Session {
         if before.is_empty() {
             return;
         }
-        let mut wanted: Vec<(CellId, inherit::Made)> = Vec::new();
+        let mut edges: Vec<(CellId, inherit::Made)> = Vec::new();
         for (edge, ends, _, on) in self.blocking.edges_in_full() {
             // On a curve, the curve; on a surface or on nothing, what it is
             // the part of — when it is new, or a corner of it has moved.
@@ -1128,23 +1129,10 @@ impl Session {
                 continue;
             }
             if let Some(t) = inherit::target(before, places, &ends) {
-                wanted.push((edge, t));
+                edges.push((edge, t));
             }
         }
-        // Each cell to be worked out again is first what it is by default:
-        // a difference it had was from where it used to be.
-        if !wanted.is_empty() {
-            for (edge, _) in &wanted {
-                self.shapes.edges.remove(edge);
-                self.shapes.edges_on.remove(edge);
-            }
-            let (edges, _, _) = self.curved();
-            for (edge, t) in wanted.drain(..) {
-                if let Some(d) = edges.get(&edge) {
-                    self.keep_difference(CellKind::Edge, edge, &t, &d.homogeneous());
-                }
-            }
-        }
+        let mut faces: Vec<(CellId, inherit::Made)> = Vec::new();
         for face in self.blocking.face_names() {
             if self.blocking.face_class(face).is_some() {
                 continue;
@@ -1156,39 +1144,147 @@ impl Session {
                 continue;
             }
             if let Some(t) = inherit::target(before, places, &corners) {
-                wanted.push((face, t));
+                faces.push((face, t));
             }
         }
-        if !wanted.is_empty() {
-            for (face, _) in &wanted {
-                self.shapes.faces.remove(face);
-            }
-            let (_, patches, _) = self.curved();
-            for (face, t) in wanted.drain(..) {
-                if let Some(p) = patches.get(&face) {
-                    self.keep_difference(CellKind::Face, face, &t, &p.surface.homogeneous());
-                }
-            }
-        }
+        let mut blocks: Vec<(CellId, inherit::Made)> = Vec::new();
         for hex in self.blocking.hexes() {
             if before.had(3, hex.block) && !places.touched(&hex.corners) {
                 continue;
             }
             if let Some(t) = inherit::target(before, places, &hex.corners) {
-                wanted.push((hex.block, t));
+                blocks.push((hex.block, t));
             }
         }
-        if !wanted.is_empty() {
-            for (block, _) in &wanted {
+        self.apply_targets(edges, faces, blocks);
+    }
+
+    /// Make these cells what they are to be: edges first, then faces over
+    /// them, then blocks — each one's difference taken from the default it
+    /// has once the cells under it are what they are to be.
+    fn apply_targets(
+        &mut self,
+        mut edges: Vec<(CellId, inherit::Made)>,
+        mut faces: Vec<(CellId, inherit::Made)>,
+        mut blocks: Vec<(CellId, inherit::Made)>,
+    ) {
+        // Each cell to be worked out again is first what it is by default:
+        // a difference it had was from where it used to be.
+        if !edges.is_empty() {
+            for (edge, _) in &edges {
+                self.shapes.edges.remove(edge);
+                self.shapes.edges_on.remove(edge);
+            }
+            let (curves, _, _) = self.curved();
+            for (edge, t) in edges.drain(..) {
+                if let Some(d) = curves.get(&edge) {
+                    self.keep_difference(CellKind::Edge, edge, &t, &d.homogeneous());
+                }
+            }
+        }
+        if !faces.is_empty() {
+            for (face, _) in &faces {
+                self.shapes.faces.remove(face);
+            }
+            let (_, patches, _) = self.curved();
+            for (face, t) in faces.drain(..) {
+                if let Some(p) = patches.get(&face) {
+                    self.keep_difference(CellKind::Face, face, &t, &p.surface.homogeneous());
+                }
+            }
+        }
+        if !blocks.is_empty() {
+            for (block, _) in &blocks {
                 self.shapes.blocks.remove(block);
             }
             let (_, _, volumes) = self.curved();
-            for (block, t) in wanted.drain(..) {
+            for (block, t) in blocks.drain(..) {
                 if let Some(v) = volumes.get(&block) {
                     self.keep_difference(CellKind::Block, block, &t, &v.homogeneous());
                 }
             }
         }
+    }
+
+    /// The second stage of a smoothing, at a degree above 1: the control
+    /// nets of the blocks smoothed as one hexahedral mesh, the corners of
+    /// the blocking and the control points inside its free cells all moving
+    /// together — see [`net`]. Each cell is then made what its net says.
+    /// How far the furthest point went.
+    fn smooth_nets(&mut self, rounds: u32, share: f64) -> Result<f64, SessionError> {
+        if self.degree <= 1 || rounds == 0 {
+            return Ok(0.0);
+        }
+        let (curves, patches, volumes) = self.curved();
+        let nodes: Vec<(CellId, Option<On>)> = self
+            .blocking
+            .smoothing_nodes(&[])
+            .into_iter()
+            .map(|n| (n, self.blocking.node_class(n)))
+            .collect();
+        let (furthest, net, targets) = {
+            let cells = net::Cells::new(&self.blocking, &curves, &patches, &volumes);
+            let Some(mut net) = net::build(&cells, &nodes) else {
+                return Ok(0.0);
+            };
+            let model = self
+                .geometry
+                .as_deref()
+                .map(|g| Model::new(g, &self.composites));
+            let furthest = gecko_core::smoothing::relax(
+                &mut net.points,
+                &net.hexes,
+                &[],
+                &net.movable,
+                rounds,
+                share.clamp(0.0, 1.0),
+                |on, at| model.as_ref().and_then(|m| m.project(on.dim, on.tag, at)),
+            );
+            if furthest == 0.0 {
+                return Ok(0.0);
+            }
+            // What each free cell is to be, read off the net.
+            let mut edges = Vec::new();
+            for (e, c) in &curves {
+                if self.blocking.edge_class(*e).is_some() {
+                    continue;
+                }
+                if let Some(t) = net::reshaped(&c.homogeneous(), &net, |k| cells.of_edge(*e, k[0]))
+                {
+                    edges.push((*e, inherit::Made::Exact(t)));
+                }
+            }
+            let mut faces = Vec::new();
+            for (f, p) in &patches {
+                if self.blocking.face_class(*f).is_some() {
+                    continue;
+                }
+                let shape = p.surface.homogeneous();
+                if let Some(t) = net::reshaped(&shape, &net, |k| cells.of_face(*f, k[0], k[1])) {
+                    faces.push((*f, inherit::Made::Exact(t)));
+                }
+            }
+            let mut blocks = Vec::new();
+            for hex in self.blocking.hexes() {
+                let Some(v) = volumes.get(&hex.block) else {
+                    continue;
+                };
+                if let Some(t) = net::reshaped(&v.homogeneous(), &net, |k| {
+                    cells.of_block(&hex, k[0], k[1], k[2])
+                }) {
+                    blocks.push((hex.block, inherit::Made::Exact(t)));
+                }
+            }
+            (furthest, net, (edges, faces, blocks))
+        };
+        for (name, _) in &nodes {
+            if let Some(&n) = net.index.get(&net::Key::Node(*name)) {
+                self.blocking.set_position(*name, net.points[n])?;
+            }
+        }
+        let (edges, faces, blocks) = targets;
+        self.apply_targets(edges, faces, blocks);
+        Ok(furthest)
     }
 
     /// Keep what a cell is to be as its difference from what it is by
@@ -2001,7 +2097,7 @@ impl Session {
                     ..
                 } = self;
                 let model = geometry.as_deref().map(|g| Model::new(g, composites));
-                let furthest = blocking.smooth(
+                let first = blocking.smooth(
                     Smoothing {
                         rounds,
                         share,
@@ -2009,6 +2105,10 @@ impl Session {
                     },
                     |on, at| model.and_then(|m| m.project(on.dim, on.tag, at)),
                 );
+                // Curved, the nodes and the control points together, from
+                // where the nodes alone settled.
+                let furthest = first.max(self.smooth_nets(rounds, share)?);
+                let blocking = &self.blocking;
                 Ok(Outcome {
                     script: None,
                     // Two reasons for nothing to move, and they want different
@@ -3935,6 +4035,8 @@ impl Session {
                     "control": c.points(),
                     "weights": c.weights(),
                     "shaped": self.shapes.edges.contains_key(name),
+                    // On nothing: its control points may be moved by hand.
+                    "free": self.blocking.edge_class(*name).is_none(),
                 })
             })
             .collect();
@@ -3985,6 +4087,7 @@ impl Session {
                     "control": p.surface.points().iter().flatten().collect::<Vec<_>>(),
                     "weights": p.surface.weights().iter().flatten().collect::<Vec<_>>(),
                     "shaped": self.shapes.faces.contains_key(name),
+                    "free": self.blocking.face_class(*name).is_none(),
                 })
             })
             .collect();
