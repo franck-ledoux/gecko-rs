@@ -746,6 +746,37 @@ async function boot() {
    * since it is a nearest-point search from every node of the skin and
    * every vertex of the geometry.
    */
+  /**
+   * The soundness of the curved blocks, at a degree above 1: asked for with
+   * a button rather than with every refresh, the Jacobian of every block
+   * being sampled all through it — a cost that grows as the cube of the
+   * degree. Kept until the blocking changes, which `revision` says.
+   */
+  let curved: {
+    revision: number;
+    inverted: number;
+    min_scaled: number;
+    blocks: unknown[];
+  } | null = null;
+  function curvedBlock(): string {
+    const degree = kernel.stats().degree;
+    if (degree <= 1) return "";
+    if (curved && curved.revision !== revision) curved = null;
+    const answer = curved
+      ? `<div class="quality-note" data-test="curved-quality">` +
+        `${curved.blocks.length} block${curved.blocks.length === 1 ? "" : "s"} of degree ${degree}: ` +
+        `worst scaled Jacobian <b>${figure(curved.min_scaled)}</b>` +
+        (curved.inverted
+          ? ` · <b class="bad">${curved.inverted} inverted</b>`
+          : "") +
+        `</div>`
+      : "";
+    return (
+      `<button data-test="curved-check">Check the curved blocks</button>` +
+      answer
+    );
+  }
+
   function fidelityBlock(generation: number): string {
     if (fidelity && fidelity.generation !== generation) {
       fidelity = null;
@@ -987,6 +1018,7 @@ async function boot() {
         ? `<div class="quality-note" data-test="quality-count">${shown} cell${shown === 1 ? "" : "s"} shown${what}</div>`
         : `<div class="quality-note">click a bar to show its cells</div>`) +
       `<button data-test="quality-worst">Go to the worst cell</button>` +
+      curvedBlock() +
       fidelityBlock(q.generation);
     const find = (test: string) =>
       box.querySelector<HTMLInputElement>(`[data-test="${test}"]`)!;
@@ -1032,6 +1064,19 @@ async function boot() {
         `worst ${q.label} ${figure(q.worst.value)}, in block ${q.worst.block}`,
       );
     });
+    box
+      .querySelector('[data-test="curved-check"]')
+      ?.addEventListener("click", () => {
+        const answer = JSON.parse(kernel.direct.query("curved_quality", ""));
+        curved = answer ? { revision, ...answer } : null;
+        refreshQuality(false);
+        if (!curved) return;
+        say(
+          curved.inverted
+            ? `${curved.inverted} curved block${curved.inverted === 1 ? "" : "s"} inverted`
+            : `every curved block is sound — worst scaled Jacobian ${figure(curved.min_scaled)}`,
+        );
+      });
   }
 
   /** The panel is generated from the theme's own keys, so a color added later

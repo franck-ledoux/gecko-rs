@@ -61,6 +61,7 @@ impl Kernel for Local {
             "closest" => session.closest_json(arg),
             "edge_curves" => session.edge_curves_json(),
             "face_patches" => session.face_patches_json(),
+            "curved_quality" => session.curved_quality_json(),
             "curved_vtk" => {
                 serde_json::to_string(&session.curved_vtk()).unwrap_or_else(|_| "null".into())
             }

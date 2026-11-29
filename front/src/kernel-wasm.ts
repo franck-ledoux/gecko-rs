@@ -77,6 +77,8 @@ export class WasmKernel implements Kernel {
             return this.session.edgeCurvesJson();
           case "face_patches":
             return this.session.facePatchesJson();
+          case "curved_quality":
+            return this.session.curvedQualityJson();
           case "curved_vtk":
             return JSON.stringify(this.session.curvedVtk() ?? null);
           case "sheet":

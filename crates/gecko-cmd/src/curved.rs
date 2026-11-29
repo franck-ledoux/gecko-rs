@@ -756,6 +756,70 @@ pub fn lagrange_vtk(volumes: &BTreeMap<CellId, Volume>, degree: usize) -> String
     out
 }
 
+// --- validity ----------------------------------------------------------------
+
+/// How sound a curved block is.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Validity {
+    /// The smallest determinant of the Jacobian found, sampled: below
+    /// nought, the block folds through itself somewhere.
+    pub jacobian: f64,
+    /// The smallest scaled Jacobian found, sampled — the determinant over
+    /// the product of the three derivatives' lengths: 1 at a right angle,
+    /// nought flat, below nought inverted.
+    pub scaled: f64,
+    /// The smallest scaled Jacobian of the cells of the control net: a
+    /// sharper alarm than the samples, since a net with no cell turned
+    /// over is the usual sign of a volume with none either — not a proof.
+    pub net: f64,
+}
+
+/// A curved block's soundness: its Jacobian sampled on a lattice of
+/// `4 · degree + 1` parameters each way, ends included, and the cells of its
+/// control net.
+pub fn validity(v: &Volume) -> Validity {
+    let degree = v.degree().into_iter().max().unwrap_or(1);
+    let n = 4 * degree;
+    let dom = v.domain();
+    let at = |d: usize, s: usize| dom[d].0 + (dom[d].1 - dom[d].0) * s as f64 / n as f64;
+    let (mut jacobian, mut scaled) = (f64::INFINITY, f64::INFINITY);
+    for i in 0..=n {
+        for j in 0..=n {
+            for k in 0..=n {
+                let (_, [du, dv, dw]) = v.derivatives(at(0, i), at(1, j), at(2, k));
+                let det = dot(du, cross(dv, dw));
+                let lengths = length(du) * length(dv) * length(dw);
+                jacobian = jacobian.min(det);
+                scaled = scaled.min(if lengths > 0.0 { det / lengths } else { 0.0 });
+            }
+        }
+    }
+    let [nu, nv, nw] = v.counts();
+    let mut net = f64::INFINITY;
+    for i in 0..nu - 1 {
+        for j in 0..nv - 1 {
+            for k in 0..nw - 1 {
+                let cell = [
+                    v.point(i, j, k),
+                    v.point(i + 1, j, k),
+                    v.point(i + 1, j + 1, k),
+                    v.point(i, j + 1, k),
+                    v.point(i, j, k + 1),
+                    v.point(i + 1, j, k + 1),
+                    v.point(i + 1, j + 1, k + 1),
+                    v.point(i, j + 1, k + 1),
+                ];
+                net = net.min(gecko_core::hex_quality(&cell));
+            }
+        }
+    }
+    Validity {
+        jacobian,
+        scaled,
+        net,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

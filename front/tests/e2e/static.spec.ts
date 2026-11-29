@@ -6157,6 +6157,22 @@ test("a degree above one draws a face as its patch, and its halo goes round its 
   );
   expect(sides).toBe(4 * (side.samples - 1));
 
+  // Meshed, the mesh's section offers to check the curved blocks — sound
+  // here, the box being the cylinder's own.
+  await lua(page, "gecko.mesh{ segments = 4 }");
+  await page.locator("#console-open").click();
+  await expect(page.locator("#console")).toBeHidden();
+  await openSection(page, "mesh");
+  await expect(page.locator("[data-test=curved-quality]")).toHaveCount(0);
+  await page.locator("[data-test=curved-check]").click();
+  await expect(page.locator("[data-test=curved-quality]")).toContainText(
+    "1 block of degree 3: worst scaled Jacobian",
+  );
+  await expect(page.locator("[data-test=curved-quality]")).not.toContainText(
+    "inverted",
+  );
+  await openConsole(page);
+
   // And taken back: one flat quadrangle again.
   await lua(page, "gecko.undo()");
   await expect(page.locator("[data-test=degree-value]")).toHaveText("1");

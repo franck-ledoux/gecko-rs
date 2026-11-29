@@ -22,6 +22,10 @@ the day a tag was cut.
 - **The curved blocks written out**, `gecko.export_curved_vtk(path)`: one
   VTK Lagrange hexahedron per block, in a legacy file of version 5.1 —
   checked with VTK 9.6.2.
+- **Is a curved block sound.** A button in the mesh's section, and
+  `gecko.curved_quality()`: the Jacobian sampled through every block, and
+  how many are inverted. All of it in
+  [Curved blocks](docs/user-guide/curved.md).
 - **A mesh along the curved edges.** At a degree above 1 the mesh's nodes
   along an edge are on its curve, evenly spaced by length. The faces and
   insides are still interpolated from them.

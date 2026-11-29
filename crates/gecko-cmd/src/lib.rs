@@ -3437,6 +3437,38 @@ impl Session {
         serde_json::json!({ "degree": self.degree, "samples": n, "faces": faces }).to_string()
     }
 
+    /// How sound every curved block is: `null` at degree 1, where a block
+    /// is its corners' trilinear volume and the mesh's quality says it all.
+    pub fn curved_quality_json(&self) -> String {
+        if self.degree <= 1 {
+            return "null".to_string();
+        }
+        let (_, _, volumes) = self.curved();
+        let blocks: Vec<(CellId, curved::Validity)> = volumes
+            .iter()
+            .map(|(b, v)| (*b, curved::validity(v)))
+            .collect();
+        let worst = blocks
+            .iter()
+            .min_by(|a, b| a.1.scaled.total_cmp(&b.1.scaled))
+            .map(|(b, v)| serde_json::json!({ "block": b.get(), "scaled": v.scaled }));
+        serde_json::json!({
+            "degree": self.degree,
+            "blocks": blocks.iter().map(|(b, v)| serde_json::json!({
+                "block": b.get(),
+                "jacobian": v.jacobian,
+                "scaled": v.scaled,
+                "net": v.net,
+            })).collect::<Vec<_>>(),
+            // Below nought by more than rounding: a block flat somewhere —
+            // its corners on a smooth curve — is not one folded through.
+            "inverted": blocks.iter().filter(|(_, v)| v.scaled < -1e-9).count(),
+            "min_scaled": blocks.iter().map(|(_, v)| v.scaled).fold(f64::INFINITY, f64::min),
+            "worst": worst,
+        })
+        .to_string()
+    }
+
     /// The blocks as VTK Lagrange hexahedra of the blocking's degree, or
     /// nothing at degree 1. See [`curved::lagrange_vtk`].
     pub fn curved_vtk(&self) -> Option<String> {

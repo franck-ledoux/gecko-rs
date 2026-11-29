@@ -528,6 +528,72 @@ fn glued_cubes_share_their_face_between_their_two_volumes() {
 }
 
 #[test]
+fn a_block_with_its_corners_on_a_smooth_rim_is_flat_there_and_said_so() {
+    // Its four corners on each rim, two of its side faces meet at each of
+    // them at a straight angle — the circle is smooth there — and the block
+    // is flat along those edges: a Jacobian of nought, as the check says.
+    let mut s = rimmed(true);
+    apply(&mut s, json!({ "op": "set_degree", "degree": 3 }));
+    let q: Value = serde_json::from_str(&s.curved_quality_json()).unwrap();
+    assert_eq!(q["blocks"].as_array().unwrap().len(), 1);
+    assert_eq!(q["inverted"], 0, "flat is not folded: {q}");
+    assert!(q["min_scaled"].as_f64().unwrap().abs() < 1e-9, "{q}");
+}
+
+#[test]
+fn a_block_with_one_face_on_the_cylinder_is_sound_and_a_cube_in_a_sphere_is_not() {
+    // A block inside the cylinder, its face at x = 1 put on it: curved
+    // there, sound everywhere.
+    let mut s = Session::new().unwrap();
+    apply(
+        &mut s,
+        json!({ "op": "load_cad", "gcad": fixture("gecko-geom/tests/data/cylinder.gcad"), "name": "cylinder.gcad" }),
+    );
+    apply(
+        &mut s,
+        json!({ "op": "create_cube", "origin": [0.3, -0.35, 0.5], "size": 0.7 }),
+    );
+    let closest: Value =
+        serde_json::from_str(&s.closest_json(&json!({ "point": [2.0, 0.0, 1.0] }).to_string()))
+            .unwrap();
+    let side = closest["surface"]["tag"].as_i64().unwrap();
+    let nodes: Vec<Value> = serde_json::from_str(&s.nodes_json()).unwrap();
+    let outer: Vec<u64> = nodes
+        .iter()
+        .filter(|n| (n["pos"][0].as_f64().unwrap() - 1.0).abs() < 1e-9)
+        .map(|n| n["id"].as_u64().unwrap())
+        .collect();
+    assert_eq!(outer.len(), 4);
+    apply(
+        &mut s,
+        json!({ "op": "classify_node", "nodes": outer, "on": { "dim": 2, "tag": side } }),
+    );
+    apply(&mut s, json!({ "op": "set_degree", "degree": 4 }));
+    let q: Value = serde_json::from_str(&s.curved_quality_json()).unwrap();
+    assert_eq!(q["inverted"], 0, "{q}");
+    assert!(q["min_scaled"].as_f64().unwrap() > 0.5, "{q}");
+    // Whereas one block with all six faces on a sphere is flat at its
+    // corners — three great circles meet there in the sphere's tangent
+    // plane — and folds beside them: what an O-grid is for, and what the
+    // check has to say.
+    let mut s = Session::new().unwrap();
+    apply(
+        &mut s,
+        json!({ "op": "load_cad", "gcad": fixture("gecko-geom/tests/data/sphere.gcad"), "name": "sphere.gcad" }),
+    );
+    apply(&mut s, json!({ "op": "box_geometry", "margin": 0.0 }));
+    let nodes: Vec<Value> = serde_json::from_str(&s.nodes_json()).unwrap();
+    let all: Vec<u64> = nodes.iter().map(|n| n["id"].as_u64().unwrap()).collect();
+    apply(
+        &mut s,
+        json!({ "op": "classify_node", "nodes": all, "on": { "dim": 2, "tag": 1 } }),
+    );
+    apply(&mut s, json!({ "op": "set_degree", "degree": 4 }));
+    let q: Value = serde_json::from_str(&s.curved_quality_json()).unwrap();
+    assert_eq!(q["inverted"], 1, "{q}");
+}
+
+#[test]
 fn the_lagrange_points_are_where_vtk_wants_them() {
     use gecko_cmd::curved::lagrange_index;
     // Order 1: the eight corners, VTK's hexahedron.
@@ -617,4 +683,42 @@ fn the_curved_blocks_go_out_as_lagrange_hexahedra() {
         vtk.contains("CELLS 2 64\nOFFSETS vtktypeint64\n0 64\nCONNECTIVITY vtktypeint64\n0 1 2 ")
     );
     assert!(vtk.contains("CELL_TYPES 1\n72\n"));
+}
+
+// --- validity ----------------------------------------------------------------
+
+#[test]
+fn a_folded_block_is_reported_and_a_sound_one_is_not() {
+    use gecko_cmd::curved::validity;
+    use gecko_geom::nurbs::Volume;
+    let k = vec![0.0, 0.0, 1.0, 1.0];
+    let cube: Vec<[f64; 3]> = (0..2)
+        .flat_map(|i| (0..2).flat_map(move |j| (0..2).map(move |k| [i as f64, j as f64, k as f64])))
+        .collect();
+    let sound = Volume::new(
+        [1, 1, 1],
+        [k.clone(), k.clone(), k.clone()],
+        [2, 2, 2],
+        cube.clone(),
+        vec![1.0; 8],
+    )
+    .unwrap();
+    let ok = validity(&sound);
+    assert!(
+        (ok.scaled - 1.0).abs() < 1e-12 && (ok.net - 1.0).abs() < 1e-12 && ok.jacobian > 0.0,
+        "{ok:?}"
+    );
+    // One corner pushed through the opposite face.
+    let mut folded = cube;
+    folded[7] = [-0.5, -0.5, -0.5];
+    let bad = Volume::new(
+        [1, 1, 1],
+        [k.clone(), k.clone(), k],
+        [2, 2, 2],
+        folded,
+        vec![1.0; 8],
+    )
+    .unwrap();
+    let v = validity(&bad);
+    assert!(v.jacobian < 0.0 && v.scaled < 0.0 && v.net < 0.0, "{v:?}");
 }

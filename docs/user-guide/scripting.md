@@ -97,6 +97,8 @@ shorthand for a call with one table.
 | `gecko.classify{ tolerance = 0.02 }`                                 |                                                                      |
 | `gecko.mesh{ segments = 10 }`, `gecko.clear_mesh()`                  |                                                                      |
 | `gecko.export_vtk(path)`                                             | meshes first if it has to                                            |
+| `gecko.set_degree(3)`                                                | every block of that degree, 1 to 8: [Curved blocks](curved.md)       |
+| `gecko.export_curved_vtk(path)`                                      | the blocks as Lagrange hexahedra, at a degree above 1                |
 | `gecko.undo()`, `gecko.set_history(n)`                               |                                                                      |
 | `gecko.group(name, blocks, { written = true })`                      | put blocks in a group, making it if there is none of that name       |
 | `gecko.ungroup(name, blocks)`                                        | take them out; the group stays                                       |
@@ -106,7 +108,8 @@ shorthand for a call with one table.
 And the reads, each a plain table: `nodes()`, `edges()`, `faces()`,
 `blocks()`, `groups()`, `entities()`, `stats()`, `quality(metric)`,
 `fidelity{ tolerance = 0.25 }`, `sheet(edge)`,
-`sheet_cells(edge)`, `chord(face, block)`, `vtk()`, `script()` — and, to
+`sheet_cells(edge)`, `chord(face, block)`, `vtk()`, `script()`,
+`edge_curves()`, `face_patches()`, `curved_quality()` — and, to
 plan a blocking from, `geometry()`, `polyline(curve)` and
 `closest(point)`: what each entity of the geometry is, in numbers. A
 picture is `render("view.png", { … })`, from a terminal. Both are in

@@ -687,6 +687,54 @@ The session holds the last mesh and **drops it the moment the blocking
 changes**, bumping the generation so a client holding the picture learns it
 has gone. A mesh of a model you have since edited is a lie that looks right.
 
+## Curved blocks
+
+At a degree above 1 every block is a NURBS volume, built in
+`gecko-cmd::curved` in the same three passes as the mesh — edges, faces,
+blocks — on [nurbs-rs](https://github.com/franck-ledoux/nurbs-rs) 0.2's
+constructions. Nothing of it is stored: the session holds the degree, and
+the curves, patches and volumes are worked out from the blocking and the
+geometry when they are asked for, as the mesh is.
+
+- **Edges.** A straight edge is its chord, elevated. An edge on a curve of
+  an exact geometry is the piece of that curve, split out and elevated,
+  when the degree is at least the curve's; otherwise, and on a faceted
+  geometry, a least-squares fit through its ends with the curve's end
+  tangents. An edge on a surface is fitted to the surface's section by the
+  plane through its ends that holds the surface's normals there. Every
+  curve is given unit end weights — a Möbius reparametrisation, exact — so
+  that two meeting at a corner meet there as weighted points too.
+- **One knot vector per sheet.** A volume is one spline space along each
+  direction, so the edges of a sheet are refined to the union of their
+  knots and their mirrors: mirrored because an edge has no preferred way
+  round, and an edge read backwards has to land on the same knots. Each
+  pair `(1 − b, b)` is kept with `b ≥ 0.5`, so that `1 − (1 − b)` is `b`
+  to the bit.
+- **Faces** are Coons patches in homogeneous coordinates, on control
+  points through the Greville abscissae — a blend, not a fit — and a face
+  on a surface has its inside refitted onto it with the weights fixed.
+- **Blocks** are the transfinite interpolation of their six patches, each
+  turned into the block's frame by permuting its control points and
+  mirroring its knots, exactly. Two blocks read the same patch, so they
+  share the face's control points.
+
+The page gets the curves and the patches **sampled**, as JSON beside the
+view, and draws them in place of the straight edges and flat quadrangles;
+a face's grid is read through the turn between its patch's corners and the
+quadrangle's own, so that picking and halos keep working on the
+quadrangle's winding. The mesh takes only the edges for now: its nodes
+along an edge are placed by arc length on the curve, through
+`Blocking::mesh_along`, and the faces and insides are still the
+transfinite interpolation of those, projected.
+
+`curved::validity` samples a volume's Jacobian and the scaled Jacobians of
+its control net's cells. `curved::lagrange_vtk` writes each volume as one
+VTK Lagrange hexahedron (cell type 72), `lagrange_index` being a port of
+VTK's `PointIndexFromIJK`, checked against VTK 9.6.2 at every node of
+orders 1 to 8. The file is of version 5.1: from an older one VTK renumbers
+two edges of the cell to its pre-9.0 order, and their nodes land on the
+wrong edges.
+
 ## What does not go through the kernel
 
 Exactly one thing, and it is worth naming because everything else does: **how

@@ -216,6 +216,12 @@ impl WasmSession {
         self.inner.face_patches_json()
     }
 
+    /// How sound every curved block is, or `null` at degree 1.
+    #[wasm_bindgen(js_name = curvedQualityJson)]
+    pub fn curved_quality_json(&self) -> String {
+        self.inner.curved_quality_json()
+    }
+
     /// The curved blocks as VTK Lagrange hexahedra, or nothing at degree 1.
     #[wasm_bindgen(js_name = curvedVtk)]
     pub fn curved_vtk(&self) -> Option<String> {
