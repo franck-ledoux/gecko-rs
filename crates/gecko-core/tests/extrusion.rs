@@ -299,3 +299,27 @@ mod together {
         ));
     }
 }
+
+#[test]
+fn the_risen_nodes_are_named_the_same_every_time() {
+    // A script replayed has to land where it was written: the nodes an
+    // extrusion makes are named in the order they are made, and that order
+    // was a hash map's — different in every map, so in every session. The
+    // same extrusion, done over and over, has to name every node the same.
+    let named = || {
+        let mut b = cube();
+        let (face, block) = face_near(&b, [0.5, 0.5, 1.0]);
+        b.extrude_face(face, block, 1.0).expect("a block");
+        let mut all: Vec<(CellId, [f64; 3])> = b.nodes().collect();
+        all.sort_by_key(|(id, _)| id.get());
+        all
+    };
+    let first = named();
+    for _ in 0..32 {
+        assert_eq!(
+            named(),
+            first,
+            "the same extrusion named its nodes otherwise"
+        );
+    }
+}

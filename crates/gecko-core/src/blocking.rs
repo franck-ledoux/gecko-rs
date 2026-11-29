@@ -811,8 +811,11 @@ impl Blocking {
         height: f64,
         back: bool,
     ) -> Result<Vec<CellId>, BlockingError> {
-        // Where every corner goes, by the node itself.
-        let mut around: HashMap<NodeId, Vec<[f64; 3]>> = HashMap::new();
+        // Where every corner goes, by the node itself. In the nodes' order,
+        // not a hash map's: the risen nodes are named in the order they are
+        // made, and two sessions extruding the same way have to name them
+        // the same — a script replayed has to land where it was written.
+        let mut around: BTreeMap<NodeId, Vec<[f64; 3]>> = BTreeMap::new();
         for (_, winding) in sides {
             let points = winding.map(|n| self.nodes.get(n).expect("live").at);
             let normal = quad_normal(points);

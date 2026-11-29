@@ -12,6 +12,10 @@ the day a tag was cut.
   allow the surface. A face cut from one on a surface, or left between two
   blocks by an extrusion, used to keep it, and its corners could then not
   be pillowed in.
+- An extrusion names the nodes it makes the same way every time. It used
+  to name them in a hash map's order, different in every session, so a
+  script replayed after one could move other nodes than the ones it was
+  written for.
 
 ## 0.3.1
 
