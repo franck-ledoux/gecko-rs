@@ -3394,13 +3394,14 @@ impl Session {
         serde_json::json!({ "degree": self.degree, "samples": samples, "edges": edges }).to_string()
     }
 
-    /// The curved blocking at its degree: every edge's curve, and every face's
-    /// patch. Empty at degree 1.
+    /// The curved blocking at its degree: every edge's curve, every face's
+    /// patch, every block's volume. Empty at degree 1.
     fn curved(
         &self,
     ) -> (
         BTreeMap<CellId, gecko_geom::nurbs::Curve>,
         BTreeMap<CellId, curved::Patch>,
+        BTreeMap<CellId, gecko_geom::nurbs::Volume>,
     ) {
         let model = self
             .geometry
@@ -3409,7 +3410,8 @@ impl Session {
         let degree = self.degree as usize;
         let edges = curved::edge_curves(&self.blocking, model.as_ref(), degree);
         let patches = curved::face_patches(&self.blocking, model.as_ref(), degree, &edges);
-        (edges, patches)
+        let volumes = curved::block_volumes(&self.blocking, &patches);
+        (edges, patches, volumes)
     }
 
     /// Every face's patch, for drawing it: `null` at degree 1. Per face,
@@ -3420,7 +3422,7 @@ impl Session {
         if self.degree <= 1 {
             return "null".to_string();
         }
-        let (_, patches) = self.curved();
+        let (_, patches, _) = self.curved();
         let n = curved::FACE_SAMPLES;
         let faces: Vec<serde_json::Value> = patches
             .iter()
@@ -3433,6 +3435,16 @@ impl Session {
             })
             .collect();
         serde_json::json!({ "degree": self.degree, "samples": n, "faces": faces }).to_string()
+    }
+
+    /// The blocks as VTK Lagrange hexahedra of the blocking's degree, or
+    /// nothing at degree 1. See [`curved::lagrange_vtk`].
+    pub fn curved_vtk(&self) -> Option<String> {
+        if self.degree <= 1 {
+            return None;
+        }
+        let (_, _, volumes) = self.curved();
+        Some(curved::lagrange_vtk(&volumes, self.degree as usize))
     }
 
     pub fn stats_json(&self) -> String {

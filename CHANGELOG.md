@@ -15,6 +15,13 @@ the day a tag was cut.
   its edges' curves, exact for rational ones, its inside refitted onto its
   surface if it is on one. The page draws it as a grid of its points and
   picks it there; its halo goes round its curved sides.
+- **Curved blocks.** Every block the transfinite volume of its faces'
+  patches; two glued blocks share their face's control points exactly.
+  Every sheet's knots are kept their own mirror's mirror, to the bit, so
+  that a face read the other way round has the very same knots.
+- **The curved blocks written out**, `gecko.export_curved_vtk(path)`: one
+  VTK Lagrange hexahedron per block, in a legacy file of version 5.1 —
+  checked with VTK 9.6.2.
 - **A mesh along the curved edges.** At a degree above 1 the mesh's nodes
   along an edge are on its curve, evenly spaced by length. The faces and
   insides are still interpolated from them.

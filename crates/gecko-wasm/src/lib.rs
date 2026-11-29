@@ -216,6 +216,12 @@ impl WasmSession {
         self.inner.face_patches_json()
     }
 
+    /// The curved blocks as VTK Lagrange hexahedra, or nothing at degree 1.
+    #[wasm_bindgen(js_name = curvedVtk)]
+    pub fn curved_vtk(&self) -> Option<String> {
+        self.inner.curved_vtk()
+    }
+
     #[wasm_bindgen(js_name = statsJson)]
     pub fn stats_json(&self) -> String {
         self.inner.stats_json()

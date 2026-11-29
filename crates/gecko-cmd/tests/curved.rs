@@ -426,3 +426,195 @@ fn a_face_on_a_sphere_closes_in_on_it_as_the_degree_rises() {
     assert!(errors[2] < errors[0] / 10.0, "{errors:?}");
     assert!(errors[2] < 1e-3, "{errors:?}");
 }
+
+// --- blocks ---------------------------------------------------------------------
+
+#[test]
+fn a_blocks_volume_has_its_faces_patches_for_faces() {
+    use gecko_cmd::curved::{block_volumes, edge_curves, face_patches};
+    let mut s = rimmed(true);
+    apply(&mut s, json!({ "op": "set_degree", "degree": 3 }));
+    let blocking = s.blocking();
+    let model = s
+        .geometry()
+        .map(|g| gecko_geom::Model::new(g, s.composites()));
+    let edges = edge_curves(blocking, model.as_ref(), 3);
+    let patches = face_patches(blocking, model.as_ref(), 3, &edges);
+    let volumes = block_volumes(blocking, &patches);
+    assert_eq!(volumes.len(), 1);
+    let v = volumes.values().next().unwrap();
+    // Every face of the volume is one of the patches: its control points
+    // the same, in some order, to rounding — the transfinite blend gives
+    // them back from sums that cancel, not untouched.
+    for (d, end) in [
+        (0, false),
+        (0, true),
+        (1, false),
+        (1, true),
+        (2, false),
+        (2, true),
+    ] {
+        let mine: Vec<[f64; 3]> = v.face(d, end).points().iter().flatten().copied().collect();
+        let found = patches.values().any(|p| {
+            let theirs: Vec<[f64; 3]> = p.surface.points().iter().flatten().copied().collect();
+            theirs.len() == mine.len()
+                && mine.iter().all(|a| {
+                    theirs
+                        .iter()
+                        .any(|b| norm([a[0] - b[0], a[1] - b[1], a[2] - b[2]]) < 1e-12)
+                })
+        });
+        assert!(
+            found,
+            "face ({d}, {end}) of the volume is none of the patches"
+        );
+    }
+}
+
+#[test]
+fn glued_cubes_share_their_face_between_their_two_volumes() {
+    use gecko_cmd::curved::{block_volumes, edge_curves, face_patches};
+    let mut s = Session::new().unwrap();
+    apply(
+        &mut s,
+        json!({ "op": "create_cube", "origin": [0.0, 0.0, 0.0], "size": 1.0 }),
+    );
+    apply(
+        &mut s,
+        json!({ "op": "create_cube", "origin": [1.0, 0.0, 0.0], "size": 1.0 }),
+    );
+    let faces: Vec<Value> = serde_json::from_str(&s.faces_json()).unwrap();
+    let pair: Vec<u64> = faces
+        .iter()
+        .filter(|f| (f["center"][0].as_f64().unwrap() - 1.0).abs() < 1e-9)
+        .map(|f| f["id"].as_u64().unwrap())
+        .collect();
+    apply(
+        &mut s,
+        json!({ "op": "glue_faces", "first": pair[0], "second": pair[1] }),
+    );
+    apply(&mut s, json!({ "op": "set_degree", "degree": 2 }));
+    let blocking = s.blocking();
+    let edges = edge_curves(blocking, None, 2);
+    let patches = face_patches(blocking, None, 2, &edges);
+    let volumes = block_volumes(blocking, &patches);
+    assert_eq!(volumes.len(), 2);
+    let at_one = |v: &gecko_geom::nurbs::Volume| -> Vec<[u64; 3]> {
+        let f = (0..3)
+            .flat_map(|d| [(d, false), (d, true)])
+            .map(|(d, e)| v.face(d, e))
+            .find(|f| {
+                f.points()
+                    .iter()
+                    .flatten()
+                    .all(|p| (p[0] - 1.0).abs() < 1e-12)
+            })
+            .expect("a face at x = 1");
+        let mut pts: Vec<[u64; 3]> = f
+            .points()
+            .iter()
+            .flatten()
+            .map(|p| p.map(f64::to_bits))
+            .collect();
+        pts.sort();
+        pts
+    };
+    let vs: Vec<_> = volumes.values().collect();
+    assert_eq!(
+        at_one(vs[0]),
+        at_one(vs[1]),
+        "the two volumes' faces at x = 1, bit for bit"
+    );
+}
+
+#[test]
+fn the_lagrange_points_are_where_vtk_wants_them() {
+    use gecko_cmd::curved::lagrange_index;
+    // Order 1: the eight corners, VTK's hexahedron.
+    let corners = [
+        (0, 0, 0),
+        (1, 0, 0),
+        (1, 1, 0),
+        (0, 1, 0),
+        (0, 0, 1),
+        (1, 0, 1),
+        (1, 1, 1),
+        (0, 1, 1),
+    ];
+    for (n, (i, j, k)) in corners.iter().enumerate() {
+        assert_eq!(lagrange_index(*i, *j, *k, 1), n);
+    }
+    // Order 2: corners, then the twelve edges' middles in VTK's order —
+    // bottom 01, 12, 32, 03, top the same, then the uprights 04, 15, 26,
+    // 37, round the bottom as the corners are — then the six faces −x, +x,
+    // −y, +y, −z, +z, then the middle. Checked against VTK 9.6's own
+    // `vtkLagrangeHexahedron::PointIndexFromIJK`, every point of every
+    // order to eight.
+    let edges = [
+        (1, 0, 0),
+        (2, 1, 0),
+        (1, 2, 0),
+        (0, 1, 0),
+        (1, 0, 2),
+        (2, 1, 2),
+        (1, 2, 2),
+        (0, 1, 2),
+        (0, 0, 1),
+        (2, 0, 1),
+        (2, 2, 1),
+        (0, 2, 1),
+    ];
+    for (n, (i, j, k)) in edges.iter().enumerate() {
+        assert_eq!(
+            lagrange_index(*i, *j, *k, 2),
+            8 + n,
+            "edge point {:?}",
+            (i, j, k)
+        );
+    }
+    let faces = [
+        (0, 1, 1),
+        (2, 1, 1),
+        (1, 0, 1),
+        (1, 2, 1),
+        (1, 1, 0),
+        (1, 1, 2),
+    ];
+    for (n, (i, j, k)) in faces.iter().enumerate() {
+        assert_eq!(
+            lagrange_index(*i, *j, *k, 2),
+            20 + n,
+            "face point {:?}",
+            (i, j, k)
+        );
+    }
+    assert_eq!(lagrange_index(1, 1, 1, 2), 26);
+    // And every order up to eight numbers its points once each.
+    for order in 1..=8 {
+        let mut seen = vec![false; (order + 1usize).pow(3)];
+        for i in 0..=order {
+            for j in 0..=order {
+                for k in 0..=order {
+                    let n = lagrange_index(i, j, k, order);
+                    assert!(!seen[n], "order {order}: {n} twice");
+                    seen[n] = true;
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn the_curved_blocks_go_out_as_lagrange_hexahedra() {
+    let mut s = rimmed(true);
+    assert!(s.curved_vtk().is_none(), "nothing curved at degree 1");
+    apply(&mut s, json!({ "op": "set_degree", "degree": 3 }));
+    let vtk = s.curved_vtk().unwrap();
+    assert!(vtk.contains("POINTS 64 double"), "{}", &vtk[..200]);
+    // The 5.1 layout: an older version has VTK renumber two edges.
+    assert!(vtk.starts_with("# vtk DataFile Version 5.1\n"));
+    assert!(
+        vtk.contains("CELLS 2 64\nOFFSETS vtktypeint64\n0 64\nCONNECTIVITY vtktypeint64\n0 1 2 ")
+    );
+    assert!(vtk.contains("CELL_TYPES 1\n72\n"));
+}

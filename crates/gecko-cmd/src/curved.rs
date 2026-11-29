@@ -1,5 +1,5 @@
-//! Curved blocks: every edge a NURBS curve of the blocking's degree, and every
-//! face a NURBS surface.
+//! Curved blocks: every edge a NURBS curve of the blocking's degree, every
+//! face a NURBS surface and every block a NURBS volume.
 //!
 //! The degree is one figure for the whole blocking, 1 to [`MAX_DEGREE`]:
 //! at 1 an edge is its chord, as it always was, and above it the edge
@@ -40,7 +40,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use gecko_core::ids::CellId;
 use gecko_core::{Blocking, On};
 use gecko_geom::nurbs::shapes::line;
-use gecko_geom::nurbs::{merged_knots, Curve, Surface};
+use gecko_geom::nurbs::{merged_knots, Curve, Surface, Volume};
 use gecko_geom::{Model, CURVE, SURFACE};
 
 /// The highest degree the blocking takes. Not a limit of the construction:
@@ -131,11 +131,17 @@ pub fn edge_curves(
             Ok(sheet) => sheet.into_iter().map(|s| s.edge).collect(),
             Err(_) => vec![name],
         };
-        let curves: Vec<&Curve> = members.iter().filter_map(|e| native.get(e)).collect();
-        // Each edge's knots and the same mirrored: which way an edge runs
-        // along its sheet then makes no difference to what it is given.
+        // Each edge on knots that are their own mirror image, to the bit,
+        // and its knots and their mirrors merged: which way an edge runs
+        // along its sheet then makes no difference to what it is given,
+        // and an edge or a face read the other way round has the very same
+        // knots — which is what lets a block's faces be put together.
+        let canonical: Vec<(CellId, Curve)> = members
+            .iter()
+            .filter_map(|e| native.get(e).map(|c| (*e, symmetric(c))))
+            .collect();
         let mut lists: Vec<Vec<f64>> = Vec::new();
-        for c in &curves {
+        for (_, c) in &canonical {
             let k = c.knots().to_vec();
             let mirrored: Vec<f64> = k.iter().rev().map(|x| 1.0 - x).collect();
             lists.push(k);
@@ -145,15 +151,49 @@ pub fn edge_curves(
         let shared = merged_knots(degree, &refs, KNOT_TOLERANCE);
         for e in members {
             done.insert(e);
-            if let Some(c) = native.get(&e) {
-                // Exact, by knot insertion; a curve whose knots came out a
-                // hair off the merged ones keeps its own.
-                let refined = c.refined_to(&shared).unwrap_or_else(|_| c.clone());
-                out.insert(e, refined);
-            }
+        }
+        for (e, c) in canonical {
+            // Exact, by knot insertion; a curve whose knots will not go
+            // onto the merged ones keeps its own.
+            let refined = c.refined_to(&shared).unwrap_or(c);
+            out.insert(e, refined);
         }
     }
     out
+}
+
+/// A knot as one of a pair `(1 − b, b)` with `b` at least a half: then
+/// `1 − b` is worked out exactly, and so is `1 − (1 − b)`, which is `b`
+/// again — what `1 − (1 − x)` is not, for every `x`. A knot below a half
+/// moves by at most the last bit of its value.
+fn mirror_safe(x: f64) -> f64 {
+    if x >= 0.5 {
+        x
+    } else {
+        1.0 - (1.0 - x)
+    }
+}
+
+/// The same curve on knots that are each their own mirror's mirror: see
+/// [`mirror_safe`]. Its shape moves by the rounding of a knot, if at all.
+fn symmetric(c: &Curve) -> Curve {
+    let p = c.degree();
+    let k = c.knots();
+    let snapped: Vec<f64> = k
+        .iter()
+        .enumerate()
+        .map(|(i, x)| {
+            if i <= p || i >= k.len() - p - 1 {
+                *x
+            } else {
+                mirror_safe(*x)
+            }
+        })
+        .collect();
+    if snapped == k {
+        return c.clone();
+    }
+    c.with_knots(snapped).unwrap_or_else(|_| c.clone())
 }
 
 /// One edge's curve at `degree`, on its own knots — see the module.
@@ -492,6 +532,228 @@ fn onto_surface(model: &Model, on: On, patch: &Surface, degree: usize) -> Option
         }
     }
     patch.refit_interior(&params, &points).ok()
+}
+
+/// A patch turned so that corner `a` is at `(0, 0)`, `b` at `(1, 0)` and
+/// `d` at `(0, 1)`: its control points permuted, exactly, and its knots
+/// mirrored where a direction is reversed. Nothing when the three are not
+/// three of its corners in that arrangement.
+fn turned(patch: &Patch, a: CellId, b: CellId, d: CellId) -> Option<Surface> {
+    const AT: [(usize, usize); 4] = [(0, 0), (1, 0), (1, 1), (0, 1)];
+    let at = |c: CellId| patch.corners.iter().position(|x| *x == c).map(|k| AT[k]);
+    let (pa, pb, pd) = (at(a)?, at(b)?, at(d)?);
+    let along_u = pa.1 == pb.1; // a to b runs along the patch's u
+    if along_u == (pa.1 == pd.1) {
+        return None;
+    }
+    let s = &patch.surface;
+    let (pts, wts) = (s.points(), s.weights());
+    let (nu, nv) = (pts.len(), pts[0].len());
+    let [ku, kv] = s.knots();
+    let [p, q] = s.degree();
+    let mirrored = |k: &[f64]| -> Vec<f64> {
+        let (lo, hi) = (k[0], k[k.len() - 1]);
+        k.iter().rev().map(|x| lo + hi - x).collect()
+    };
+    let flip = |k: &[f64], f: bool| if f { mirrored(k) } else { k.to_vec() };
+    let (fu, fv) = (pa.0 == 1, pa.1 == 1);
+    let iu = |x: usize| if fu { nu - 1 - x } else { x };
+    let iv = |y: usize| if fv { nv - 1 - y } else { y };
+    let (grid, weights, degree, knots) = if along_u {
+        (
+            (0..nu)
+                .map(|x| (0..nv).map(|y| pts[iu(x)][iv(y)]).collect())
+                .collect(),
+            (0..nu)
+                .map(|x| (0..nv).map(|y| wts[iu(x)][iv(y)]).collect())
+                .collect(),
+            [p, q],
+            [flip(ku, fu), flip(kv, fv)],
+        )
+    } else {
+        (
+            (0..nv)
+                .map(|x| (0..nu).map(|y| pts[iu(y)][iv(x)]).collect())
+                .collect(),
+            (0..nv)
+                .map(|x| (0..nu).map(|y| wts[iu(y)][iv(x)]).collect())
+                .collect(),
+            [q, p],
+            [flip(kv, fv), flip(ku, fu)],
+        )
+    };
+    Surface::new(degree, knots, grid, weights).ok()
+}
+
+// --- blocks ----------------------------------------------------------------
+
+/// Every block's volume at the blocking's degree: the transfinite volume of
+/// its six faces' patches, each turned into the block's frame — `u` along
+/// its corner 0 to 1, `v` 0 to 3, `w` 0 to 4, as the mesher's lattice runs.
+/// The patches are shared, so two blocks share the control points of the
+/// face between them, to the bit.
+pub fn block_volumes(
+    blocking: &Blocking,
+    patches: &BTreeMap<CellId, Patch>,
+) -> BTreeMap<CellId, Volume> {
+    let mut out = BTreeMap::new();
+    for hex in blocking.hexes() {
+        let c = hex.corners;
+        // Each face of the volume by three of its corners: its origin, and
+        // the ends of its first and second directions.
+        let wanted = [
+            (c[0], c[3], c[4]),
+            (c[1], c[2], c[5]),
+            (c[0], c[1], c[4]),
+            (c[3], c[2], c[7]),
+            (c[0], c[1], c[3]),
+            (c[4], c[5], c[7]),
+        ];
+        let faces: Option<Vec<Surface>> = wanted
+            .iter()
+            .map(|&(a, b, d)| {
+                hex.faces
+                    .iter()
+                    .filter_map(|f| patches.get(f))
+                    .find_map(|patch| turned(patch, a, b, d))
+            })
+            .collect();
+        let Some(f) = faces else { continue };
+        if let Ok(v) = Volume::tfi([&f[0], &f[1], &f[2], &f[3], &f[4], &f[5]]) {
+            out.insert(hex.block, v);
+        }
+    }
+    out
+}
+
+/// Where point `(i, j, k)` of a Lagrange hexahedron of `order` sits in
+/// VTK's list of its points: corners, then edges, then faces, then the
+/// inside — `vtkHigherOrderHexahedron::PointIndexFromIJK`.
+pub fn lagrange_index(i: usize, j: usize, k: usize, order: usize) -> usize {
+    let o = [order; 3];
+    let (ib, jb, kb) = (
+        i == 0 || i == o[0],
+        j == 0 || j == o[1],
+        k == 0 || k == o[2],
+    );
+    let boundary = ib as usize + jb as usize + kb as usize;
+    if boundary == 3 {
+        let base = if i > 0 {
+            if j > 0 {
+                2
+            } else {
+                1
+            }
+        } else if j > 0 {
+            3
+        } else {
+            0
+        };
+        return base + if k > 0 { 4 } else { 0 };
+    }
+    let mut offset = 8;
+    if boundary == 2 {
+        if !ib {
+            return (i - 1)
+                + if j > 0 { o[0] + o[1] - 2 } else { 0 }
+                + if k > 0 { 2 * (o[0] + o[1] - 2) } else { 0 }
+                + offset;
+        }
+        if !jb {
+            return (j - 1)
+                + if i > 0 {
+                    o[0] - 1
+                } else {
+                    2 * (o[0] - 1) + o[1] - 1
+                }
+                + if k > 0 { 2 * (o[0] + o[1] - 2) } else { 0 }
+                + offset;
+        }
+        offset += 4 * (o[0] - 1) + 4 * (o[1] - 1);
+        // Round the bottom face, as the corners are: (0, 0), (1, 0),
+        // (1, 1), (0, 1).
+        let which = match (i > 0, j > 0) {
+            (false, false) => 0,
+            (true, false) => 1,
+            (true, true) => 2,
+            (false, true) => 3,
+        };
+        return (k - 1) + (o[2] - 1) * which + offset;
+    }
+    offset += 4 * (o[0] - 1 + o[1] - 1 + o[2] - 1);
+    if boundary == 1 {
+        if ib {
+            return (j - 1)
+                + (o[1] - 1) * (k - 1)
+                + if i > 0 { (o[1] - 1) * (o[2] - 1) } else { 0 }
+                + offset;
+        }
+        offset += 2 * (o[1] - 1) * (o[2] - 1);
+        if jb {
+            return (i - 1)
+                + (o[0] - 1) * (k - 1)
+                + if j > 0 { (o[2] - 1) * (o[0] - 1) } else { 0 }
+                + offset;
+        }
+        offset += 2 * (o[2] - 1) * (o[0] - 1);
+        return (i - 1)
+            + (o[0] - 1) * (j - 1)
+            + if k > 0 { (o[0] - 1) * (o[1] - 1) } else { 0 }
+            + offset;
+    }
+    offset += 2 * ((o[1] - 1) * (o[2] - 1) + (o[2] - 1) * (o[0] - 1) + (o[0] - 1) * (o[1] - 1));
+    offset + (i - 1) + (o[0] - 1) * ((j - 1) + (o[1] - 1) * (k - 1))
+}
+
+/// The blocks as VTK Lagrange hexahedra of the blocking's degree, a legacy
+/// ASCII file: one cell per block, its points the block's volume at evenly
+/// spaced parameters — which is where VTK puts a Lagrange cell's nodes —
+/// and the block's name beside each cell. What ParaView draws curved.
+pub fn lagrange_vtk(volumes: &BTreeMap<CellId, Volume>, degree: usize) -> String {
+    use std::fmt::Write;
+    let per = (degree + 1).pow(3);
+    let mut out = String::new();
+    let _ = writeln!(out, "# vtk DataFile Version 5.1\ngecko-rs curved blocks, degree {degree}\nASCII\nDATASET UNSTRUCTURED_GRID");
+    let _ = writeln!(out, "POINTS {} double", per * volumes.len());
+    for v in volumes.values() {
+        let mut points = vec![[0.0; 3]; per];
+        let t = |n: usize| n as f64 / degree as f64;
+        for i in 0..=degree {
+            for j in 0..=degree {
+                for k in 0..=degree {
+                    points[lagrange_index(i, j, k, degree)] = v.eval(t(i), t(j), t(k));
+                }
+            }
+        }
+        for p in points {
+            let _ = writeln!(out, "{} {} {}", p[0], p[1], p[2]);
+        }
+    }
+    // The 5.1 layout of cells, offsets then connectivity: a file of an
+    // older version has VTK reorder the nodes of two edges of a Lagrange
+    // hexahedron, to the numbering it used before 9.0.
+    let _ = writeln!(out, "CELLS {} {}", volumes.len() + 1, volumes.len() * per);
+    let _ = writeln!(out, "OFFSETS vtktypeint64");
+    let offsets: Vec<String> = (0..=volumes.len()).map(|c| (c * per).to_string()).collect();
+    let _ = writeln!(out, "{}", offsets.join(" "));
+    let _ = writeln!(out, "CONNECTIVITY vtktypeint64");
+    for c in 0..volumes.len() {
+        let ids: Vec<String> = (0..per).map(|n| (c * per + n).to_string()).collect();
+        let _ = writeln!(out, "{}", ids.join(" "));
+    }
+    let _ = writeln!(out, "CELL_TYPES {}", volumes.len());
+    for _ in 0..volumes.len() {
+        let _ = writeln!(out, "72");
+    }
+    let _ = writeln!(
+        out,
+        "CELL_DATA {}\nSCALARS block int 1\nLOOKUP_TABLE default",
+        volumes.len()
+    );
+    for name in volumes.keys() {
+        let _ = writeln!(out, "{}", name.get().map_or(-1, i64::from));
+    }
+    out
 }
 
 #[cfg(test)]

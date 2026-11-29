@@ -547,6 +547,23 @@ pub fn open(lua: &Lua, kernel: Rc<dyn Kernel>) -> mlua::Result<()> {
         )?;
     }
     {
+        // The curved blocks, one VTK Lagrange hexahedron each: what ParaView
+        // draws curved. Only above degree 1, where there is something curved.
+        let host = Rc::clone(&kernel);
+        gecko.set(
+            "export_curved_vtk",
+            lua.create_function(move |_, path: String| {
+                let file: Json = serde_json::from_str(&host.query("curved_vtk", ""))
+                    .map_err(mlua::Error::external)?;
+                let text = file.as_str().ok_or_else(|| {
+                    mlua::Error::external("the blocks are of degree 1: gecko.set_degree(p) first")
+                })?;
+                host.write(&path, text).map_err(mlua::Error::external)?;
+                Ok(format!("{} bytes written to {path}", text.len()))
+            })?,
+        )?;
+    }
+    {
         let host = Rc::clone(&kernel);
         gecko.set(
             "export_vtk",
