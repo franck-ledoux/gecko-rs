@@ -2678,3 +2678,100 @@ describe("where the halo lands", () => {
     expect(viewer.haloBox).toBeNull();
   });
 });
+
+describe("a curved blocking in the scene", () => {
+  // A cube at degree 3, drawn from the kernel's own curves and patches:
+  // what the page does with the view whenever the degree is above 1.
+  const curved = async () => {
+    const viewer = new Viewer(new NullEngine());
+    const kernel = new WasmKernel();
+    kernel.apply({ op: "create_cube", origin: [0, 0, 0], size: 1 });
+    kernel.apply({ op: "set_degree", degree: 3 });
+    viewer.applyPrefs(DEFAULTS);
+    viewer.setView(
+      decodeView(kernel.view()),
+      kernel.edgeCurves(),
+      kernel.facePatches(),
+    );
+    return { viewer, kernel };
+  };
+
+  it("draws each face as a grid of its patch, and rings it round its sides", async () => {
+    const { viewer, kernel } = await curved();
+    const patches = kernel.facePatches()!;
+    const face = patches.faces[0].face;
+    const drawn = viewer.faceDrawn(face)!;
+    expect(drawn.quads).toBe((patches.samples - 1) ** 2);
+    expect(viewer.faceOutline(face)).toBe(4 * (patches.samples - 1));
+    // An edge drawn through its curve's samples.
+    const edge = viewer.edgeNames()[0];
+    expect(viewer.edgeLine(edge)!.length).toBe(
+      kernel.edgeCurves()!.samples * 3,
+    );
+  });
+
+  it("draws control nets, and lets a handle be dragged", async () => {
+    const { viewer, kernel } = await curved();
+    const block = kernel.blockVolumes()!.blocks[0];
+    expect(block.counts).toEqual([4, 4, 4]);
+    const lines = [block.control.slice(0, 4).flat()];
+    const handles = [
+      {
+        cell: "block" as const,
+        id: block.block,
+        index: [1, 1, 1],
+        at: block.control[21],
+      },
+    ];
+    viewer.showNets(
+      [{ lines, points: block.control.flat(), color: "#ffffff" }],
+      handles,
+    );
+    expect(viewer.netsDrawn).toEqual({ lines: 1, points: 64 });
+    expect(viewer.controlHandles).toEqual(handles);
+    // Dragged in the plane facing the camera, from wherever the pointer is.
+    viewer.beginControlDrag(0, 10, 10);
+    viewer.dragControlTo(20, 20);
+    const let_go = viewer.endControlDrag()!;
+    expect(let_go.cell).toBe("block");
+    expect(let_go.index).toEqual([1, 1, 1]);
+    expect(viewer.endControlDrag()).toBeNull();
+    viewer.showNets([]);
+    expect(viewer.netsDrawn).toEqual({ lines: 0, points: 0 });
+    expect(viewer.controlHandles).toEqual([]);
+  });
+
+  it("marks an aimed cut along the curves of the sheet", async () => {
+    const { viewer, kernel } = await curved();
+    const edge = viewer.edgeNames()[0];
+    const sheet = kernel.sheet(edge);
+    if (!("edges" in sheet)) throw new Error(sheet.error);
+    viewer.showSheet(sheet.edges);
+    viewer.aimCut(0.5);
+    const lines = viewer.aimLines;
+    expect(lines.length).toBe(sheet.edges.length);
+    // A straight edge elevated is still straight: half way along its
+    // samples is half way along it.
+    for (const [l, e] of lines.map((l, i) => [l, sheet.edges[i]] as const)) {
+      const end = l.slice(-3);
+      for (let k = 0; k < 3; k++) {
+        expect(end[k]).toBeCloseTo((e.from[k] + e.to[k]) / 2, 9);
+      }
+    }
+    const t = viewer.paramOnScreen(sheet.edges[0].id, 0, 0);
+    expect(t === null || (t >= 0 && t <= 1)).toBe(true);
+    expect(viewer.paramOnScreen(-1, 0, 0)).toBeNull();
+  });
+
+  it("answers the curved questions through the direct door", () => {
+    const kernel = new WasmKernel();
+    kernel.apply({ op: "create_cube", origin: [0, 0, 0], size: 1 });
+    kernel.apply({ op: "set_degree", degree: 2 });
+    const ask = (kind: string) => JSON.parse(kernel.direct.query(kind, ""));
+    expect(ask("block_volumes").blocks).toHaveLength(1);
+    expect(ask("curved_quality").inverted).toBe(0);
+    expect(ask("curved_vtk")).toContain("CELL_TYPES 1");
+    expect(ask("face_patches").faces).toHaveLength(6);
+    expect(ask("edge_curves").edges).toHaveLength(12);
+  });
+});

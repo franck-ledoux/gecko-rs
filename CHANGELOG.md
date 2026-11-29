@@ -3,6 +3,15 @@
 Versions are what a reader can download, and this is what they get. Dates are
 the day a tag was cut.
 
+## 0.3.1
+
+- **The curved blocks' page code tested headless.** The tag of 0.3.0 failed
+  its CI on the page's coverage floor, 71.7% under 72%: the curved faces,
+  the control nets and their handles, and the cut aimed along curves were
+  reached only by the browser tests, which cannot map every line back from
+  the bundle. Unit tests through a real viewer now reach them; nothing else
+  changed.
+
 ## 0.3.0
 
 - **Curved edges.** A degree for the whole blocking, 1 to 8, under
