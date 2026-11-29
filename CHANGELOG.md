@@ -3,7 +3,7 @@
 Versions are what a reader can download, and this is what they get. Dates are
 the day a tag was cut.
 
-## Unreleased
+## 0.3.0
 
 - **Curved edges.** A degree for the whole blocking, 1 to 8, under
   Operations in the settings panel and as `gecko.set_degree(p)`. Above 1,
