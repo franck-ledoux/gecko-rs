@@ -200,6 +200,15 @@
         <div id="mesh-layer"></div>
       </details>
 
+      <!-- What a curved cell is made of: its control points, and the lines
+           through them. Drawn, a point inside a cell is a handle. -->
+      <details class="section" id="sec-nets">
+        <summary>Control nets</summary>
+        <label class="check"><input id="net-edges" type="checkbox" data-test="net-edges" /> edges</label>
+        <label class="check"><input id="net-faces" type="checkbox" data-test="net-faces" /> faces</label>
+        <label class="check"><input id="net-blocks" type="checkbox" data-test="net-blocks" /> blocks</label>
+      </details>
+
       <details class="section" id="sec-colors">
         <summary>Colors</summary>
         <div id="swatches"></div>
@@ -279,12 +288,6 @@
         <input id="degree" type="range" min="1" max="8" step="1" data-test="degree" />
         <b id="degree-n" data-test="degree-value">1</b>
       </label>
-      <div class="row" title="The control points of the curved cells, and the lines through them">
-        <span>control nets</span>
-        <label class="check"><input id="net-edges" type="checkbox" data-test="net-edges" /> edges</label>
-        <label class="check"><input id="net-faces" type="checkbox" data-test="net-faces" /> faces</label>
-        <label class="check"><input id="net-blocks" type="checkbox" data-test="net-blocks" /> blocks</label>
-      </div>
 
       <h2>Drawing</h2>
       <label class="slider"

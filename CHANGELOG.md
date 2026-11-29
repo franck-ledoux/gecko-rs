@@ -3,6 +3,11 @@
 Versions are what a reader can download, and this is what they get. Dates are
 the day a tag was cut.
 
+## Unreleased
+
+- The control-net switches moved from the settings panel to the display
+  drawer, in a **Control nets** section of their own.
+
 ## 0.3.1
 
 - **The curved blocks' page code tested headless.** The tag of 0.3.0 failed

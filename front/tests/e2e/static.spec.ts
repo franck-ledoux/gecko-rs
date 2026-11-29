@@ -6159,6 +6159,8 @@ test("control nets are drawn, and a control point is moved by hand", async ({
   await openParams(page);
   await page.locator("[data-test=degree]").fill("3");
   await expect(page.locator("#status")).toContainText("blocks of degree 3");
+  // Seen rather than set: the nets are in the display drawer.
+  await openSection(page, "nets");
   for (const net of ["net-edges", "net-faces", "net-blocks"]) {
     await page.locator(`[data-test=${net}]`).check();
   }

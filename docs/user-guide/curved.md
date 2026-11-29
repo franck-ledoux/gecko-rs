@@ -101,7 +101,7 @@ nothing is held, and what is on the geometry stays on it.
 
 ## Control nets
 
-Under **control nets**, next to **degree**: the control polygon of every
+In the display drawer, under **Control nets**: the control polygon of every
 edge, the control net of every face, the control lattice of every block,
 each in its own color. With a net drawn, the control points inside the
 cells on nothing are white handles: drag one and let go, and the cell is
