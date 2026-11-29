@@ -15,6 +15,8 @@ import { decodeGeometry, decodeMesh, decodeView } from "../../src/decode";
 import { initKernel, WasmKernel } from "../../src/kernel-wasm";
 import {
   CLOSEST_APPROACH,
+  clipPlanes,
+  paneDistance,
   HANDLE_PIXELS,
   heightAlong,
   Viewer,
@@ -2773,5 +2775,31 @@ describe("a curved blocking in the scene", () => {
     expect(ask("curved_vtk")).toContain("CELL_TYPES 1");
     expect(ask("face_patches").faces).toHaveLength(6);
     expect(ask("edge_curves").edges).toHaveLength(12);
+  });
+});
+
+describe("the clipping planes follow the model", () => {
+  // Framed, the camera stands 1.8 diagonals back and may go out to sixty:
+  // the whole model has to be inside the far plane from anywhere it may
+  // stand. A capsule 6715 units across, framed from 12087, used to be past
+  // Babylon's fixed ten thousand and vanish.
+  it("keeps a large model in front of the far plane", () => {
+    const diagonal = 6715;
+    const { near, far } = clipPlanes(diagonal);
+    expect(far).toBeGreaterThan(60 * diagonal + diagonal / 2);
+    expect(near).toBeGreaterThan(0.001);
+    expect(near).toBeLessThan(diagonal * CLOSEST_APPROACH);
+  });
+
+  it("leaves a small model's planes as they were", () => {
+    expect(clipPlanes(1.7)).toEqual({ near: 0.001, far: 10000 });
+    expect(paneDistance(1.7)).toEqual({ radius: 100, far: 1000 });
+  });
+
+  it("puts a pane outside a large model and sees through it", () => {
+    const diagonal = 6715;
+    const { radius, far } = paneDistance(diagonal);
+    expect(radius).toBeGreaterThan(diagonal / 2);
+    expect(far).toBeGreaterThan(radius + diagonal / 2);
   });
 });

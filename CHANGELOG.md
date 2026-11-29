@@ -12,6 +12,11 @@ the day a tag was cut.
   allow the surface. A face cut from one on a surface, or left between two
   blocks by an extrusion, used to keep it, and its corners could then not
   be pillowed in.
+- A geometry thousands of units across stays on screen. The camera's far
+  plane was fixed at ten thousand units, and framing stands back 1.8
+  diagonals: a capsule 6700 across showed while the camera glided out, and
+  vanished when it settled. The clipping planes, and the distance the split
+  views look from, now follow the model's size.
 - An extrusion names the nodes it makes the same way every time. It used
   to name them in a hash map's order, different in every session, so a
   script replayed after one could move other nodes than the ones it was

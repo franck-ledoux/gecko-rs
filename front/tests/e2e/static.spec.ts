@@ -8317,3 +8317,30 @@ test("the halo blooms only while the picture is still", async ({ page }) => {
     .toBe(true);
   expect(errors).toEqual([]);
 });
+
+test("a geometry thousands of units across stays in view", async ({ page }) => {
+  // Framed, the camera stands 1.8 diagonals back. The far plane was
+  // Babylon's ten thousand units whatever the model, so a capsule 6700
+  // across showed during the glide out and vanished when the camera
+  // settled past it. The cube of the fixtures, four thousand times over.
+  const errors = await boot(page);
+  const cube = await readFile(
+    "../crates/gecko-lua/tests/fixtures/cube.msh",
+    "utf8",
+  );
+  const big = cube.replace(
+    /^(\d+) ([\d.]+) ([\d.]+) ([\d.]+)$/gm,
+    (_, id, x, y, z) => `${id} ${x * 4000} ${y * 4000} ${z * 4000}`,
+  );
+  expect(big).toContain("4000 4000 4000");
+  await page.evaluate(
+    (m) => (window as any).__gecko.loadGeometry("big.msh", m),
+    big,
+  );
+  await page.evaluate(() => (window as any).__gecko.settled());
+  const camera = await page.evaluate(() => (window as any).__gecko.camera());
+  const diagonal = 4000 * Math.sqrt(3);
+  expect(camera.radius).toBeGreaterThan(10000);
+  expect(camera.far).toBeGreaterThan(camera.radius + diagonal / 2);
+  expect(errors).toEqual([]);
+});

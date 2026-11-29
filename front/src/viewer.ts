@@ -335,6 +335,34 @@ export const ZOOM_PER_NOTCH = 0.02;
 export const CLOSEST_APPROACH = 0.35;
 
 /**
+ * The main camera's clipping planes for a model of this diagonal: the far
+ * one past the farthest the camera may stand back (sixty diagonals) and the
+ * whole model behind that, the near one a hundred-thousandth of it. Never
+ * tighter than the defaults they replace — a near plane of a millimeter and
+ * a far one of ten thousand units — so nothing small is drawn otherwise.
+ */
+export function clipPlanes(diagonal: number): { near: number; far: number } {
+  return {
+    near: Math.max(0.001, diagonal * 1e-5),
+    far: Math.max(10000, diagonal * 62),
+  };
+}
+
+/**
+ * How far along its axis an orthographic pane looks from, and how far it
+ * sees: a diagonal out, so the whole model is in front of it, and three
+ * past that. Never nearer than the hundred units and thousand of sight
+ * they were before.
+ */
+export function paneDistance(diagonal: number): {
+  radius: number;
+  far: number;
+} {
+  const radius = Math.max(100, diagonal);
+  return { radius, far: Math.max(1000, radius * 3) };
+}
+
+/**
  * The median length of the blocking's edges: what size a block is, give or
  * take, unswayed by one long edge or by how far apart two parts are.
  * Zero when there are no edges.
@@ -4787,6 +4815,26 @@ export class Viewer {
     // One node has no diagonal, and a limit of zero is worse than none.
     this.camera.lowerRadiusLimit = scale ? scale * CLOSEST_APPROACH : null;
     this.camera.upperRadiusLimit = diagonal ? diagonal * 60 : null;
+    // The clipping planes follow the model too. Babylon's far plane is ten
+    // thousand units whatever is in front of it, and framing stands back
+    // 1.8 diagonals: a capsule six thousand units across was framed from
+    // twelve thousand, glided out past the far plane and vanished. The
+    // near one goes with it, or the depth buffer spends all its precision
+    // in the first millimeter of a model kilometers long.
+    const planes = clipPlanes(diagonal);
+    this.camera.minZ = planes.near;
+    this.camera.maxZ = planes.far;
+    // The panes look from a fixed distance along their axis, which has to
+    // be outside the model, and see through to its far side.
+    const pane = paneDistance(diagonal);
+    for (const name of PANES) {
+      if (!PANE_AXIS[name]) continue;
+      const camera = this.panes[name];
+      camera.lowerRadiusLimit = pane.radius;
+      camera.upperRadiusLimit = pane.radius;
+      camera.radius = pane.radius;
+      camera.maxZ = pane.far;
+    }
   }
 
   /**

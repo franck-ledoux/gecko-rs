@@ -3921,6 +3921,7 @@ async function boot() {
       beta: viewer.camera.beta,
       radius: viewer.camera.radius,
       closest: viewer.camera.lowerRadiusLimit,
+      far: viewer.camera.maxZ,
       // In model coordinates, like `nodePosition`.
       target: viewer.camera.target
         .asArray()
