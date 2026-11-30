@@ -233,6 +233,14 @@ pub fn open(lua: &Lua, kernel: Rc<dyn Kernel>) -> mlua::Result<()> {
         let o = options(lua, &a, 0)?;
         Ok(with(json!({ "op": "smooth" }), &o, &["rounds", "share"]))
     })?;
+    command(lua, &gecko, &kernel, "smooth_mesh", |lua, a| {
+        let o = options(lua, &a, 0)?;
+        Ok(with(
+            json!({ "op": "smooth_mesh" }),
+            &o,
+            &["rounds", "share"],
+        ))
+    })?;
 
     // --- sheets ----------------------------------------------------------
     command(lua, &gecko, &kernel, "split_sheet", |lua, a| {

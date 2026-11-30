@@ -8344,3 +8344,45 @@ test("a geometry thousands of units across stays in view", async ({ page }) => {
   expect(camera.far).toBeGreaterThan(camera.radius + diagonal / 2);
   expect(errors).toEqual([]);
 });
+
+test("shift-R smooths the mesh, and undo puts it back", async ({ page }) => {
+  // The blocking's own smoothing is R; the mesh's is ⇧R, and it wants a
+  // mesh. A cube with a corner dragged off square: its mesh can be better
+  // inside. Not at its worst — that cell is at the dragged corner, on the
+  // outside, which follows nothing and is held — but on the whole.
+  const errors = await boot(page);
+  await page.locator("#cube").click();
+  await page.waitForFunction(
+    () => (window as any).__gecko.counts().nodes === 8,
+  );
+  await page.keyboard.press("Shift+R");
+  await expect(page.locator("#status")).toContainText("no mesh to smooth");
+
+  await page.evaluate(() => {
+    const g = (window as any).__gecko;
+    const corner = g
+      .query("nodes")
+      .find((n: any) => n.pos.every((x: number) => x > 0.5));
+    g.apply({ op: "move_node", node: corner.id, to: [1.6, 1.6, 1.6] });
+  });
+  await page.evaluate(() => (window as any).__gecko.refresh());
+  await page.keyboard.press("e");
+  await expect(page.locator("#status")).toContainText("meshed");
+  const mean = () =>
+    page.evaluate(
+      () => (window as any).__gecko.query("quality").mean as number,
+    );
+  const meshed = await mean();
+  await page.keyboard.press("Shift+R");
+  await expect(page.locator("#status")).toContainText("mesh smoothed");
+  expect(await mean()).toBeGreaterThan(meshed);
+  // The blocking is as it was.
+  expect(
+    await page.evaluate(() => (window as any).__gecko.counts().nodes),
+  ).toBe(8);
+
+  await page.keyboard.press("Meta+z");
+  await expect(page.locator("#status")).toContainText("undone");
+  expect(await mean()).toBeCloseTo(meshed, 12);
+  expect(errors).toEqual([]);
+});

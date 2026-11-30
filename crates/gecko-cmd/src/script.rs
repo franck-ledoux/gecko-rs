@@ -69,6 +69,10 @@ pub fn line(command: &Command) -> String {
             "gecko.smooth{{ rounds = {rounds}, share = {} }}",
             number(*share)
         ),
+        Command::SmoothMesh { rounds, share } => format!(
+            "gecko.smooth_mesh{{ rounds = {rounds}, share = {} }}",
+            number(*share)
+        ),
         Command::ExtrudePatch { face, height } => {
             format!("gecko.extrude_patch({face}, {})", number(*height))
         }

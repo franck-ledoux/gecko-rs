@@ -2431,6 +2431,32 @@ async function boot() {
   }
 
   /**
+   * Smooth the mesh: its nodes, not the blocking's — every hexahedron
+   * towards a cube, the nodes on the model sliding along it. Same two
+   * sliders as smoothing the blocks.
+   *
+   * The blocking stays as it is, so meshing again starts over; undo puts
+   * the mesh back as it was.
+   */
+  async function smoothMesh() {
+    if (kernel.stats().mesh.nodes === undefined) {
+      say("there is no mesh to smooth — E meshes the blocks");
+      return;
+    }
+    say("smoothing the mesh…");
+    // A frame for the readout to be painted in: the smoothing holds the
+    // page for as long as it takes.
+    await new Promise((done) => requestAnimationFrame(() => done(null)));
+    const reply = await send({
+      op: "smooth_mesh",
+      rounds: prefs.smooth.rounds,
+      share: prefs.smooth.share,
+    });
+    message = reply.message;
+    await refresh();
+  }
+
+  /**
    * The picked nodes, or else the lit edge, or else the picked faces, onto
    * the picked entities.
    *
@@ -3608,6 +3634,7 @@ async function boot() {
     slot: slotSheet,
     pillow: pillowSelection,
     smooth,
+    "smooth-mesh": smoothMesh,
     "face-on-surface": faceOnSurface,
     "remove-chord": removeChord,
     "pillow-chord": pillowChord,

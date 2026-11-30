@@ -73,6 +73,7 @@ shorthand for a call with one table.
 | `gecko.remove_face(id)`                                              | one face of a patch                                                  |
 | `gecko.extrude_patch(face, 0.5)`                                     | the whole sheet, into blocks; ± either way                           |
 | `gecko.smooth{ rounds = 5, share = 0.5 }`                            | every block towards a cube, geometry respected                       |
+| `gecko.smooth_mesh{ rounds = 5, share = 0.5 }`                       | every node of the mesh likewise; the blocking untouched              |
 | `gecko.remove_block(id)`, `gecko.glue_faces(a, b)`                   |                                                                      |
 | `gecko.remove_blocks({ id, … })`                                     | several, as one step                                                 |
 | `gecko.extrude_face(face, block, height)`                            |                                                                      |

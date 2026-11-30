@@ -35,6 +35,7 @@ export const ACTIONS = [
   "slot",
   "pillow",
   "smooth",
+  "smooth-mesh",
   "face-on-surface",
   "remove-chord",
   "pillow-chord",
@@ -160,6 +161,14 @@ export const SHORTCUTS: readonly Shortcut[] = [
     action: "smooth",
     does: "smooth, as the geometry allows",
     group: "Edit",
+  },
+  {
+    show: "⇧R",
+    key: "r",
+    shift: true,
+    action: "smooth-mesh",
+    does: "smooth the mesh, leaving the blocks as they are",
+    group: "Mesh",
   },
   {
     show: "⇧Del",

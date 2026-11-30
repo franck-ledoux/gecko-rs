@@ -627,6 +627,230 @@ pub fn relax(
     furthest
 }
 
+/// One smoothing of a mesh: [`relax`]'s energy and its Newton step, taken
+/// **node by node**.
+///
+/// `relax` moves every node by one length, and takes it only when no cell
+/// anywhere got worse — right for the corners of a blocking, where a few
+/// dozen nodes move together, and hopeless over a mesh: among thirty
+/// thousand cells one always gets worse, the length is halved to nothing,
+/// and the whole mesh stays put. Here each node is weighed against its own
+/// cells alone, and takes its step when they improve and none of them
+/// falls below the floor that was not already there. One after another, in
+/// the order the nodes are numbered, each seeing where the last one went:
+/// the answer is the same every time, if not symmetric.
+///
+/// A node with a tangled cell round it is weighed by what untangling costs,
+/// as `relax` weighs everything while anything is tangled. Returns how far
+/// the furthest node went.
+pub fn relax_locally(
+    points: &mut [[f64; 3]],
+    hexes: &[([usize; 8], f64)],
+    movable: &[(usize, Option<On>)],
+    rounds: u32,
+    share: f64,
+    project: impl Fn(On, [f64; 3]) -> Option<[f64; 3]>,
+) -> f64 {
+    let sizes: Vec<f64> = hexes
+        .iter()
+        .map(|(nodes, _)| hex_size(&nodes.map(|n| points[n])))
+        .collect();
+    let mut touching: Vec<Vec<usize>> = vec![Vec::new(); points.len()];
+    for (k, (nodes, _)) in hexes.iter().enumerate() {
+        for n in nodes {
+            if !touching[*n].contains(&k) {
+                touching[*n].push(k);
+            }
+        }
+    }
+    let reach = |s: &[[f64; 3]], id: usize| {
+        touching[id]
+            .iter()
+            .flat_map(|k| hexes[*k].0)
+            .map(|n| apart(s[id], s[n]))
+            .fold(0.0f64, f64::max)
+    };
+
+    // The directions each node may move in, found once: all three inside,
+    // and along what it follows otherwise — the two of a surface, the one
+    // of a curve, none of a point. A probe of the slope then moves along
+    // them and is not projected: projecting is most of what a smoothing
+    // over a geometry costs, a probe is a hundred-thousandth of a cell
+    // long, and how far off the surface it strays is the square of that.
+    // The step a node takes is projected, as everything that moves is.
+    let free = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
+    let frames: Vec<(usize, Option<On>, Vec<[f64; 3]>)> = movable
+        .iter()
+        .filter_map(|&(id, on)| {
+            let Some(on) = on else {
+                return Some((id, None, free.to_vec()));
+            };
+            let size = reach(points, id);
+            let here = points[id];
+            let foot = project(on, here).unwrap_or(here);
+            let mut seen: Vec<[f64; 3]> = free
+                .iter()
+                .filter_map(|e| {
+                    let off = project(on, [0, 1, 2].map(|k| here[k] + e[k] * 1e-3 * size))?;
+                    Some(sub(off, foot))
+                })
+                .collect();
+            // Orthonormal, longest first: what a surface lets a probe
+            // along the normal do is nothing, and that one comes out
+            // shortest.
+            seen.sort_by(|a, b| dot(*b, *b).partial_cmp(&dot(*a, *a)).expect("finite"));
+            let mut basis: Vec<[f64; 3]> = Vec::new();
+            for v in seen {
+                let mut v = v;
+                for b in &basis {
+                    let along = dot(v, *b);
+                    v = [0, 1, 2].map(|k| v[k] - along * b[k]);
+                }
+                if basis.len() < on.dim as usize {
+                    if let Some(u) = unit(v) {
+                        basis.push(u);
+                    }
+                }
+            }
+            (!basis.is_empty()).then_some((id, Some(on), basis))
+        })
+        .collect();
+
+    let first = share.clamp(1e-3, 1.0);
+    let mut furthest = 0.0f64;
+    // Who is looked at in a round: everybody in the first, and then only
+    // the nodes next to one that moved. A node whose cells did not change
+    // has nowhere better to go than it had, and most of a mesh settles in
+    // a round or two — a smoothing that kept weighing it did nine-tenths
+    // of its work for nothing.
+    let mut active = vec![true; points.len()];
+    // The first round goes `share` of each Newton step, and every round
+    // after twice as far as the last, up to the whole of it: as `relax`
+    // starts, and then without crawling — at a fifth of the way a round,
+    // every node was still creeping after twenty.
+    let mut first = first;
+    for _ in 0..rounds {
+        let mut moved = 0.0f64;
+        let mut next = vec![false; points.len()];
+        for (id, on, basis) in &frames {
+            let id = *id;
+            let cells = &touching[id];
+            if cells.is_empty() || !active[id] {
+                continue;
+            }
+            // Its cells as they stand: tangled if any corner of any of them
+            // is through zero, and then weighed by what untangling costs.
+            let state = |s: &[[f64; 3]], tangled: bool| -> (f64, f64) {
+                let mut energy = 0.0;
+                let mut worst = f64::INFINITY;
+                for &k in cells {
+                    let (nodes, hand) = hexes[k];
+                    let at = nodes.map(|n| s[n]);
+                    let (e, w) = hex(&at, hand);
+                    energy += if tangled {
+                        hex_tangle(&at, hand, sizes[k])
+                    } else {
+                        e
+                    };
+                    worst = worst.min(w);
+                }
+                (energy, worst)
+            };
+            let tangled = {
+                let (e, w) = state(points, false);
+                !e.is_finite() || w <= 0.0
+            };
+            let (here, worst_before) = state(points, tangled);
+            if !here.is_finite() {
+                continue;
+            }
+            let from = points[id];
+            let size = reach(points, id);
+            if size <= 0.0 {
+                continue;
+            }
+            let h = size * 1e-5;
+            let m = basis.len();
+            let weigh = |s: &mut [[f64; 3]], x: [f64; 3]| -> f64 {
+                s[id] =
+                    [0, 1, 2].map(|k| from[k] + (0..m).map(|a| x[a] * basis[a][k]).sum::<f64>());
+                state(s, tangled).0
+            };
+            // The slope and the curvature in the directions it may take; the
+            // rest of the three left still, a step of nothing along them.
+            let mut slope = [0.0; 3];
+            let mut bend = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
+            let mut finite = true;
+            for a in 0..m {
+                let mut d = [0.0; 3];
+                d[a] = h;
+                let up = weigh(points, d);
+                d[a] = -h;
+                let down = weigh(points, d);
+                finite &= up.is_finite() && down.is_finite();
+                slope[a] = (up - down) / (2.0 * h);
+                bend[a][a] = (up - 2.0 * here + down) / (h * h);
+                for b in 0..a {
+                    let mut corner = |sa: f64, sb: f64| {
+                        let mut d = [0.0; 3];
+                        d[a] = sa * h;
+                        d[b] = sb * h;
+                        weigh(points, d)
+                    };
+                    let (pp, pm, mp, mm) = (
+                        corner(1.0, 1.0),
+                        corner(1.0, -1.0),
+                        corner(-1.0, 1.0),
+                        corner(-1.0, -1.0),
+                    );
+                    finite &= [pp, pm, mp, mm].iter().all(|e| e.is_finite());
+                    let mixed = (pp - pm - mp + mm) / (4.0 * h * h);
+                    bend[a][b] = mixed;
+                    bend[b][a] = mixed;
+                }
+            }
+            points[id] = from;
+            if !finite {
+                continue;
+            }
+            let x = newton(slope, bend, 0.25 * size);
+            let step: [f64; 3] = [0, 1, 2].map(|k| (0..m).map(|a| x[a] * basis[a][k]).sum());
+            let follow = |p: [f64; 3]| on.and_then(|on| project(on, p)).unwrap_or(p);
+            // Halved until its own cells are better and none of them is
+            // below the floor that was not already there.
+            let mut length = first;
+            for _ in 0..8 {
+                let to = follow([0, 1, 2].map(|k| from[k] + step[k] * length));
+                points[id] = to;
+                let (after, worst_after) = state(points, tangled);
+                let better = after < here - 1e-12 * here.abs().max(1.0);
+                let safe = tangled || worst_after >= worst_before.min(FLOOR) - 1e-12;
+                if better && safe {
+                    let went = apart(from, to);
+                    moved = moved.max(went);
+                    if went > 1e-3 * size {
+                        for &k in cells {
+                            for n in hexes[k].0 {
+                                next[n] = true;
+                            }
+                        }
+                    }
+                    break;
+                }
+                points[id] = from;
+                length *= 0.5;
+            }
+        }
+        active = next;
+        first = (2.0 * first).min(1.0);
+        furthest = furthest.max(moved);
+        if moved == 0.0 {
+            break;
+        }
+    }
+    furthest
+}
+
 #[cfg(test)]
 mod tests {
     #[test]

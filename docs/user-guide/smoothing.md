@@ -109,6 +109,48 @@ classification the node cannot satisfy without spoiling the cells round it
 leaves it where it is: the smoother will not tear a blocking to satisfy a
 curve.
 
+## Smoothing the mesh
+
+`R` smooths the **blocking**: a few dozen corners, each block towards a
+cube. Once it has settled — "already settled — none of the free nodes has
+anywhere better to go" — pressing it again does nothing, and the mesh is
+as good as the blocks make it.
+
+`⇧R` goes on from there, on the **mesh**: every node of it towards where
+each hexahedron is as near a cube as it can be, with the same aim and the
+same two sliders.
+
+```lua
+gecko.mesh{ segments = 14 }
+gecko.smooth_mesh{ rounds = 21, share = 0.2 }
+```
+
+- **Every node moves**, block corners and the lines between blocks
+  included: the mesh stops following the block lines where that makes
+  better cells.
+- A node **on the model slides along it**: a node of a face on a surface
+  stays on the surface, one of an edge along a curve on the curve.
+- Two kinds stay: a **frozen** corner, and a node on the **outside** of the
+  mesh that follows nothing — with nothing to slide along, it could only
+  move by changing the shape of the model.
+- **The blocking is not touched.** Meshing again starts over from the
+  blocks, and anything that changes the blocking drops the smoothed mesh
+  as it drops any mesh.
+- It is a step of **undo**, which puts the mesh back as it was.
+
+It is not the same optimiser underneath. The blocking's moves every node
+together and takes a step only when no cell anywhere got worse; over a
+mesh, one of thirty thousand cells always does, and nothing would move. The
+mesh's takes each node on its own, weighed against its own cells: a step is
+taken when they improve and none of them falls below the floor that was
+not already there. Node after node, in the order they are numbered — the
+same answer every time, but not symmetric the way the blocking's is.
+
+It takes a while: a mesh of thirty thousand nodes is about a second and a
+half a round in the terminal, more in the page, which waits while it runs.
+A cell made bad by the blocking — a block folded over, a corner on the
+wrong entity — is mended there, not here.
+
 ## Dragging a node does not smooth
 
 A drag moves **the node you have hold of**, and the ones you had picked with

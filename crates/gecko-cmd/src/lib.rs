@@ -610,6 +610,20 @@ pub enum Command {
         #[serde(default = "default_share")]
         share: f64,
     },
+    /// Smooth the mesh rather than the blocking: every node of it towards
+    /// where each hexahedron is as near a cube as it can be, sliding along
+    /// what it follows. See `Blocking::smooth_mesh`.
+    ///
+    /// The blocking is not touched, and a mesh made again from it starts
+    /// over. A step of undo all the same, which puts the mesh back as it
+    /// was: smoothing a mesh until it is right is a thing done a few times
+    /// over, and one too many should not cost meshing again.
+    SmoothMesh {
+        #[serde(default = "default_rounds")]
+        rounds: u32,
+        #[serde(default = "default_share")]
+        share: f64,
+    },
     /// Read a geometry from a gmsh surface mesh, replacing whatever was
     /// loaded before.
     ///
@@ -974,6 +988,10 @@ pub struct Session {
 /// triangles at all.
 struct State {
     blocking: Blocking,
+    /// The mesh a smoothing of it replaced, and nothing for any other
+    /// step: undoing a mesh smoothing puts this back, where undoing an edit
+    /// of the blocking drops the mesh, which no longer fits it.
+    mesh: Option<Mesh>,
     geometry: Option<Arc<Geometry>>,
     /// Kept beside the geometry rather than inside it, and so saved here
     /// too: `Reset` empties them, and an undo of a reset that gave the
@@ -1064,7 +1082,13 @@ impl Session {
         // half way — a layer removed and a seam left unsewn — would
         // otherwise leave the model with a hole in it and the reply saying
         // nothing happened.
-        let before = self.capture()?;
+        let mut before = self.capture()?;
+        // A mesh smoothing changes the mesh and not the blocking, so it is
+        // the mesh that has to come back.
+        let smoothing_mesh = matches!(command, Command::SmoothMesh { .. });
+        if smoothing_mesh {
+            before.mesh = self.mesh.clone();
+        }
         // Whatever the last command left here is spent. A command that does
         // not set it leaves nothing free on purpose, which is the usual case.
         self.left_free.clear();
@@ -1083,6 +1107,10 @@ impl Session {
         };
         outcome.script = Some(script::line(&written));
         self.journal.push(written);
+        if smoothing_mesh && self.steps > 0 {
+            self.push(before);
+            return Ok(outcome);
+        }
         if outcome.view_changed {
             if self.steps > 0 {
                 self.push(before);
@@ -1490,6 +1518,7 @@ impl Session {
     fn capture(&self) -> Result<State, SessionError> {
         Ok(State {
             blocking: self.blocking.snapshot()?,
+            mesh: None,
             geometry: self.geometry.clone(),
             composites: self.composites.clone(),
             groups: self.groups.clone(),
@@ -1522,6 +1551,10 @@ impl Session {
         self.degree = state.degree;
         self.shapes = state.shapes;
         self.journal.truncate(state.journal);
+        if let Some(mesh) = state.mesh {
+            self.mesh = Some(mesh);
+            self.mesh_generation += 1;
+        }
         // Forwards even when the geometry goes backwards: the number says
         // "not the one you last drew", and a client that saw it fall would
         // have no reason to trust it the next time it rose.
@@ -2653,6 +2686,43 @@ impl Session {
                     ),
                     // The blocking has not moved; what changed is a number
                     // the next mesh will read.
+                    view_changed: false,
+                })
+            }
+            Command::SmoothMesh { rounds, share } => {
+                let Session {
+                    blocking,
+                    geometry,
+                    composites,
+                    mesh,
+                    ..
+                } = self;
+                let Some(mesh) = mesh.as_mut() else {
+                    return Err(SessionError::BadCommand(
+                        "there is no mesh to smooth: mesh the blocking first".to_string(),
+                    ));
+                };
+                let model = geometry.as_deref().map(|g| Model::new(g, composites));
+                let furthest = blocking.smooth_mesh(mesh, rounds, share, |on, at| {
+                    model.as_ref().and_then(|m| m.project(on.dim, on.tag, at))
+                });
+                let message = if furthest == 0.0 {
+                    format!("mesh already settled; {}", quality_line(mesh))
+                } else {
+                    format!(
+                        "mesh smoothed {rounds} time{} by {:.0}% — the furthest any node went \
+                         was {furthest:.4}; {}",
+                        if rounds == 1 { "" } else { "s" },
+                        share * 100.0,
+                        quality_line(mesh),
+                    )
+                };
+                self.mesh_generation += 1;
+                Ok(Outcome {
+                    script: None,
+                    message,
+                    // The blocking is as it was: nothing to settle, and the
+                    // mesh is what changed, which the generation says.
                     view_changed: false,
                 })
             }

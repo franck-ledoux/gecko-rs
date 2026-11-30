@@ -93,6 +93,7 @@ cannot disagree with the release it was built from.
 | `←` `→`                  | step to the layer next door                          |
 | `P`                      | pillow the selected faces                            |
 | `R`                      | smooth the blocking, as far as the geometry allows   |
+| `⇧R`                     | smooth the mesh, leaving the blocks as they are      |
 | `⇧P`                     | o-grid all along that chord                          |
 | `⌘Z`                     | take back the last change (ctrl `Z` on a PC)         |
 | `Esc`                    | clear the selection                                  |

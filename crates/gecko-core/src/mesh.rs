@@ -51,9 +51,17 @@ use crate::ids::CellId;
 pub const SEGMENTS: u32 = 10;
 
 /// A hexahedral mesh.
+#[derive(Clone)]
 pub struct Mesh {
     /// Every node, once.
     pub points: Vec<[f64; 3]>,
+    /// What each node follows: what the cell of the blocking it lies in is
+    /// classified on — the corner, the edge or the face it was placed on —
+    /// and nothing inside a block. What a smoothing of the mesh keeps it on.
+    pub on: Vec<Option<On>>,
+    /// Whether each node is a frozen corner of the blocking, which a
+    /// smoothing of the mesh leaves where it is.
+    pub frozen: Vec<bool>,
     /// Eight node indices per hexahedron, in the usual VTK order: one face
     /// anticlockwise seen from outside, then the face above it.
     pub hexes: Vec<[u32; 8]>,
@@ -565,11 +573,81 @@ impl Blocking {
             }
         }
 
+        // What each node follows, by the same arithmetic that numbered
+        // them: a corner's, an edge's or a face's classification for every
+        // point of its run, and nothing through a block.
+        let mut on: Vec<Option<On>> = vec![None; table.points.len()];
+        let mut frozen = vec![false; table.points.len()];
+        for (node, _) in &nodes {
+            let at = table.number.corners[node] as usize;
+            on[at] = self.node_class(*node);
+            frozen[at] = self.is_frozen(*node);
+        }
+        for (edge, _, _, class) in &along {
+            let start = table.number.along[edge] as usize;
+            for k in 0..(cuts(*edge) - 1) as usize {
+                on[start + k] = *class;
+            }
+        }
+        for f in &faces {
+            let (start, _) = table.number.across[f];
+            let (na, nb) = quads[f].extents;
+            let class = self.face_class(*f);
+            for k in 0..((na - 1) * (nb - 1)) as usize {
+                on[start as usize + k] = class;
+            }
+        }
+
         Mesh {
             points: table.points,
+            on,
+            frozen,
             hexes,
             blocks,
         }
+    }
+
+    /// Smooth a mesh of this blocking: its nodes moved as the blocking's
+    /// corners are by [`smooth`](Self::smooth), each hexahedron towards a
+    /// cube, with the same energy, node by node
+    /// ([`crate::smoothing::relax_locally`]).
+    ///
+    /// Every node moves but two kinds. A frozen corner stays: not moving is
+    /// what frozen means. And a node on the outside of the mesh that
+    /// follows nothing stays too — the outside of a mesh is the shape of
+    /// the model, and with nothing to slide along, a node of it could only
+    /// move by changing that shape. A node that follows something slides
+    /// along it, `project` putting it back; one inside moves freely, block
+    /// corners and the lines between blocks included.
+    ///
+    /// The blocking is not touched. Returns how far the furthest node went.
+    pub fn smooth_mesh(
+        &self,
+        mesh: &mut Mesh,
+        rounds: u32,
+        share: f64,
+        project: impl Fn(On, [f64; 3]) -> Option<[f64; 3]>,
+    ) -> f64 {
+        // Right-handed, every one: the mesher numbers each hexahedron the
+        // way a scaled Jacobian reads it, so that a positive one is a sound
+        // cell whatever way round its block's corners were numbered.
+        let hexes: Vec<([usize; 8], f64)> = mesh
+            .hexes
+            .iter()
+            .map(|h| (h.map(|n| n as usize), 1.0))
+            .collect();
+        let (skin, _) = mesh.skin();
+        let mut outside = vec![false; mesh.points.len()];
+        for quad in &skin {
+            for n in quad {
+                outside[*n as usize] = true;
+            }
+        }
+        let movable: Vec<(usize, Option<On>)> = (0..mesh.points.len())
+            .filter(|&n| !mesh.frozen[n] && (mesh.on[n].is_some() || !outside[n]))
+            .map(|n| (n, mesh.on[n]))
+            .collect();
+        crate::smoothing::relax_locally(&mut mesh.points, &hexes, &movable, rounds, share, project)
     }
 
     /// One face of the blocking, as a lattice.
