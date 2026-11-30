@@ -3,7 +3,7 @@
 Versions are what a reader can download, and this is what they get. Dates are
 the day a tag was cut.
 
-## Unreleased
+## 0.3.3
 
 - **Smoothing the mesh**: `⇧R`, or `gecko.smooth_mesh{ rounds, share }`.
   Every node of the mesh towards where each hexahedron is as near a cube
