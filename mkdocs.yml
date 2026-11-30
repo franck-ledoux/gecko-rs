@@ -69,6 +69,7 @@ nav:
   - Developer Guide:
       - Architecture: developer-guide/architecture.md
       - The cellular structure: developer-guide/cellular.md
+      - Polyhedral blocks and T-junctions: developer-guide/polyhedral.md
       - Building: developer-guide/building.md
       - Testing: developer-guide/testing.md
       - Releasing: developer-guide/releasing.md
