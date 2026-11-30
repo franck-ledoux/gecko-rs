@@ -572,6 +572,12 @@ pub enum BlockingError {
     NotOnTheSurface(CellId),
     #[error("could not find the face a new layer should be glued along")]
     LostFace,
+    /// A node of a front with nowhere to go: the field steering the layer
+    /// gave out before its level, or left the fluid.
+    #[error(
+        "node {0} of the front has nowhere to go: the field gives out before the layer's level"
+    )]
+    NoWayOut(CellId),
     #[error(
         "the pillow surface is in more than one piece: face {0} shares no edge \
          with the rest of it"

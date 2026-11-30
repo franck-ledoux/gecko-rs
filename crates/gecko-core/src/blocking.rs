@@ -828,13 +828,29 @@ impl Blocking {
                 around.entry(*node).or_default().push(unit);
             }
         }
-        let mut risen: HashMap<NodeId, NodeId> = HashMap::new();
-        for (node, normals) in &around {
+        self.raise_faces_with(sides, back, &around, |_, at, normals| {
             let step = mitre(normals, height);
+            [0, 1, 2].map(|k| at[k] + step[k])
+        })
+    }
+
+    /// [`raise_faces`](Self::raise_faces) with the risen nodes put where
+    /// `place` says: from the node, where it is and the unit normals of
+    /// the faces round it, to where its copy goes.
+    fn raise_faces_with(
+        &mut self,
+        sides: &[(FaceId, [NodeId; 4])],
+        back: bool,
+        around: &BTreeMap<NodeId, Vec<[f64; 3]>>,
+        place: impl Fn(NodeId, [f64; 3], &[[f64; 3]]) -> [f64; 3],
+    ) -> Result<Vec<CellId>, BlockingError> {
+        let mut risen: HashMap<NodeId, NodeId> = HashMap::new();
+        for (node, normals) in around {
             let at = self.nodes.get(*node).expect("live").at;
+            let to = place(*node, at, normals);
             let born = self.nodes.handed_out();
             let up = self.nodes.insert(Node {
-                at: [0, 1, 2].map(|k| at[k] + step[k]),
+                at: to,
                 // A node raised off the model follows nothing: it is not on
                 // the boundary any more.
                 on: None,
@@ -3453,6 +3469,93 @@ impl Blocking {
             .map(|id| (*id, self.faces.get(*id).expect("live").nodes))
             .collect();
         self.raise_faces(&sides, height, back)
+    }
+
+    /// Lay a layer of blocks on a front: one block per face of it, between
+    /// the face and where its nodes go.
+    ///
+    /// The front is faces on the outside of the model — a patch's, or a
+    /// block's where nothing is on the other side — and `to` says where
+    /// each node of it goes, from where it is. Each face is laid on the
+    /// side its nodes go to, so a patch wound either way is laid the same,
+    /// and the nodes the faces share stay shared: one new node for each.
+    ///
+    /// Returns the outer faces of the layer, which are the next front.
+    pub fn lay_layer(
+        &mut self,
+        front: &[CellId],
+        to: impl Fn(CellId, [f64; 3]) -> Option<[f64; 3]>,
+    ) -> Result<Vec<CellId>, BlockingError> {
+        if front.is_empty() {
+            return Err(BlockingError::EmptyPatch);
+        }
+        let mut sides: Vec<(FaceId, [NodeId; 4])> = Vec::new();
+        for name in front {
+            let id = self
+                .face_at(*name)
+                .ok_or(BlockingError::NoSuchFace(*name))?;
+            if sides.iter().any(|(f, _)| *f == id) {
+                continue;
+            }
+            let face = self.faces.get(id).expect("live");
+            let winding = match face.sides {
+                [Some(_), Some(_)] => return Err(BlockingError::NotOnTheSurface(*name)),
+                // A block's face, wound outward from it: the only way it
+                // can go.
+                [Some(side), None] | [None, Some(side)] => {
+                    let block = self.block_name(side.block);
+                    self.free_side(*name, block)?.1
+                }
+                [None, None] => face.nodes,
+            };
+            sides.push((id, winding));
+        }
+        // Where each node goes, asked once.
+        let mut going: BTreeMap<NodeId, [f64; 3]> = BTreeMap::new();
+        for (_, winding) in &sides {
+            for node in winding {
+                if going.contains_key(node) {
+                    continue;
+                }
+                let at = self.nodes.get(*node).expect("live").at;
+                let name = self.node_name(*node);
+                let there = to(name, at).ok_or(BlockingError::NoWayOut(name))?;
+                going.insert(*node, there);
+            }
+        }
+        // Each face wound so that its normal points where its nodes go.
+        for (_, winding) in sides.iter_mut() {
+            let points = winding.map(|n| self.nodes.get(n).expect("live").at);
+            let normal = quad_normal(points);
+            let mut way = [0.0; 3];
+            for (n, p) in winding.iter().zip(points) {
+                let q = going[n];
+                for k in 0..3 {
+                    way[k] += q[k] - p[k];
+                }
+            }
+            if (0..3).map(|k| normal[k] * way[k]).sum::<f64>() < 0.0 {
+                *winding = [winding[0], winding[3], winding[2], winding[1]];
+            }
+        }
+        let around: BTreeMap<NodeId, Vec<[f64; 3]>> =
+            going.keys().map(|n| (*n, Vec::new())).collect();
+        let mark = self.corner_mark();
+        let blocks = self.raise_faces_with(&sides, false, &around, |node, at, _| {
+            going.get(&node).copied().unwrap_or(at)
+        })?;
+        // The next front: each new block's face made of new nodes only.
+        let risen: HashSet<CellId> = self.nodes_since(mark).into_iter().collect();
+        let mut outer = Vec::with_capacity(blocks.len());
+        for block in blocks {
+            let top = self
+                .faces_of(block)
+                .into_iter()
+                .find(|side| side.nodes.iter().all(|n| risen.contains(n)))
+                .ok_or(BlockingError::LostFace)?;
+            outer.push(top.face);
+        }
+        Ok(outer)
     }
 
     pub fn extrude_faces(

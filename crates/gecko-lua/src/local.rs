@@ -63,6 +63,9 @@ impl Kernel for Local {
             "face_patches" => session.face_patches_json(),
             "block_volumes" => session.block_volumes_json(),
             "curved_quality" => session.curved_quality_json(),
+            "fields_vtk" => {
+                serde_json::to_string(&session.fields_vtk()).unwrap_or_else(|_| "null".into())
+            }
             "curved_vtk" => {
                 serde_json::to_string(&session.curved_vtk()).unwrap_or_else(|_| "null".into())
             }

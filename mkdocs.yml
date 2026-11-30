@@ -64,12 +64,14 @@ nav:
       - Smoothing: user-guide/smoothing.md
       - Meshing: user-guide/meshing.md
       - Curved blocks: user-guide/curved.md
+      - Blocking around a vehicle: user-guide/aero.md
       - Scripting: user-guide/scripting.md
       - Scripts run by programs: user-guide/programs.md
   - Developer Guide:
       - Architecture: developer-guide/architecture.md
       - The cellular structure: developer-guide/cellular.md
       - Polyhedral blocks and T-junctions: developer-guide/polyhedral.md
+      - Blocking by advancing front: developer-guide/aero.md
       - Building: developer-guide/building.md
       - Testing: developer-guide/testing.md
       - Releasing: developer-guide/releasing.md

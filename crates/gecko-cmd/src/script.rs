@@ -304,6 +304,20 @@ pub fn line(command: &Command) -> String {
         // off it and the second is not a change to the model — but the
         // match is over the whole set on purpose, so that a command added
         // later cannot slip through without a line.
+        Command::AeroBlock {
+            vehicle,
+            far,
+            layers,
+            first,
+            resolution,
+            smoothing,
+        } => format!(
+            "gecko.aero_block{{ vehicle = {}, far = {}, layers = {layers}, first = {}, \
+             resolution = {resolution}, smoothing = {smoothing} }}",
+            tags(vehicle),
+            tags(far),
+            number(*first)
+        ),
         Command::Undo => "gecko.undo()".to_string(),
         // Never journaled: a stepwise smoothing is written as the rounds
         // it ran, once it is over.
@@ -369,6 +383,17 @@ fn option(key: &str, value: f64, default: f64) -> String {
     } else {
         format!("{key} = {}", number(value))
     }
+}
+
+/// A list of tags as Lua writes one: `{1, 2}`.
+fn tags(tags: &[i32]) -> String {
+    format!(
+        "{{{}}}",
+        tags.iter()
+            .map(|t| t.to_string())
+            .collect::<Vec<_>>()
+            .join(", ")
+    )
 }
 
 fn braces(inner: String) -> String {

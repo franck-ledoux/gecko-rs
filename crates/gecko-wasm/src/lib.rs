@@ -229,6 +229,12 @@ impl WasmSession {
     }
 
     /// The curved blocks as VTK Lagrange hexahedra, or nothing at degree 1.
+    /// The fields the last `aero_block` was steered by, as VTK.
+    #[wasm_bindgen(js_name = fieldsVtk)]
+    pub fn fields_vtk(&self) -> Option<String> {
+        self.inner.fields_vtk()
+    }
+
     #[wasm_bindgen(js_name = curvedVtk)]
     pub fn curved_vtk(&self) -> Option<String> {
         self.inner.curved_vtk()

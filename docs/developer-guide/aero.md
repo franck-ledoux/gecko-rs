@@ -1,0 +1,94 @@
+# Blocking a fluid domain by advancing front
+
+A design note, written before the code and meant to be argued with. It
+brings into gecko the algorithm of Claire Roche's thesis — *Hexahedral
+curved block-structured mesh generation for atmospheric re-entry*
+(Université Paris-Saclay, 2024) — and of the paper that follows it,
+*Automatic curved block structure and hexahedral mesh generation for
+hypersonic CFD* (C. Roche, J. Breil, S. Calderan, T. Hocquellet,
+F. Ledoux, CMAME 461, 2026). Its reference implementation is the `aero`
+module of [GMDS](https://github.com/LIHPC-Computational-Geometry/gmds),
+which is what this note was written from.
+
+## What it does
+
+Given a vehicle, the quadrangles of its block structure, and the far-field
+surface round it, it fills the fluid between them with hexahedral blocks,
+**layer by layer**, from the vehicle outwards:
+
+1. two distances over the domain — from the vehicle, `d_int`, and from
+   the far field, `d_out` — and the field that runs from 0 on the one to
+   1 on the other:
+
+   ```text
+   φ = d_int / (d_int + d_out)
+   ```
+
+1. a direction to extrude along: the gradient of φ, or of `d_int` near the
+   vehicle;
+
+1. a layer at a time: every node of the front follows the direction until
+   it reaches the layer's level, and the blocks of the layer are laid
+   between the front and where its nodes went. The first layer stops at a
+   distance `δ` from the vehicle, the thickness of the boundary layer; the
+   others at even steps of φ up to 1, the far field;
+
+1. where the front folds — a corner, an end, a reversal — patterns that
+   insert or merge blocks, so that the blocks stay square as the front
+   grows from the vehicle's shape to the far field's;
+
+1. the blocks smoothed, curved onto the vehicle, and meshed with the cells
+   graded towards the wall.
+
+## What gecko does differently
+
+**The fields live on a grid, not on a tetrahedral mesh.** gecko has no
+volume mesh of the fluid, and making one is a mesher of its own. A uniform
+grid over the far field's box carries the three fields, read anywhere by
+trilinear interpolation:
+
+- **the distances are exact at the grid's nodes**, by closest-point
+  queries against the surfaces' triangles through a bounding-volume
+  hierarchy — the faceted geometry has none, and projecting by looking at
+  every triangle is fine for a block's nodes and hopeless for a million
+  points. For one vehicle, the segment from a point to its nearest point
+  on it never crosses it, so `d_int` is the distance through the fluid
+  exactly; `d_out` can differ from it in the vehicle's shadow, which bends
+  the field a little and changes nothing else;
+- **the grid is where the direction is smoothed.** The gradient of an
+  exact distance jumps across the medial axis — in a concave region,
+  where the streamlines matter most. GMDS gets its smoothing from a
+  least-squares gradient on tetrahedra; here a few steps of diffusion on
+  the vector field do the same, and say how much;
+- **the first layer does without it.** `δ` is thin, and that close to the
+  wall the direction to the nearest point of the vehicle — its normal — is
+  the best there is.
+
+**The vehicle's quadrangles are whatever the blocking has on it**: the
+faces of a patch laid on the vehicle, or the faces of blocks already
+there that lie on it. **The far field is a surface of the loaded
+geometry**, named by its tags, as the vehicle is.
+
+## The plan
+
+1. **The fields** — *done.* The grid, the exact distances, φ, its gradient and its
+   smoothing, and streamlines by fourth-order Runge–Kutta to a level of φ.
+   Seen in the page as level sets. Tested on a sphere inside a sphere,
+   where φ is known: `(r − a) / (b − a)`.
+1. **Layers without patterns** — *done*, as `gecko.aero_block`. One block per face of the front, the
+   layers at their levels, the last one on the far field and classified on
+   it, then smoothing. A convex vehicle — a sphere, a capsule — is blocked
+   end to end.
+1. **The front classified, and the edge patterns** — corner, end,
+   reversal — from the angle between the two faces of each edge of the
+   front, oriented along the field: corner in \[45°, 135°), reversal in
+   \[135°, 225°), end in \[225°, 315°), side otherwise, and side wherever
+   insertions are not allowed.
+1. **The node patterns**, and the choice of which paths of singular edges
+   to keep.
+1. **The mesh**: the cells graded towards the wall from the size of the
+   first one, a degree of the curved blocks chosen per block, and CGNS.
+
+Nothing in it needs polyhedra or T-junctions: every pattern lays
+conforming hexahedra, so this and [the polyhedral work](polyhedral.md)
+do not wait for each other.

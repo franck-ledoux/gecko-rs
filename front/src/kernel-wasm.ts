@@ -82,6 +82,8 @@ export class WasmKernel implements Kernel {
             return this.session.blockVolumesJson();
           case "curved_quality":
             return this.session.curvedQualityJson();
+          case "fields_vtk":
+            return JSON.stringify(this.session.fieldsVtk() ?? null);
           case "curved_vtk":
             return JSON.stringify(this.session.curvedVtk() ?? null);
           case "sheet":

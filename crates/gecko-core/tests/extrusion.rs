@@ -323,3 +323,95 @@ fn the_risen_nodes_are_named_the_same_every_time() {
         );
     }
 }
+
+#[test]
+fn a_layer_is_laid_on_a_front_where_its_nodes_go() {
+    // The six faces of a cube as the front, every node going out to twice
+    // its distance from the centre: a shell of six blocks round it, the
+    // eight new nodes shared between them, and its six outer faces the
+    // next front — laid on again the same way.
+    let mut b = cube();
+    let out = |_: CellId, p: [f64; 3]| Some(p.map(|x| 0.5 + (x - 0.5) * 2.0));
+    let front: Vec<CellId> = b.block_faces().iter().map(|s| s.face).collect();
+    assert_eq!(front.len(), 6);
+    let next = b.lay_layer(&front, out).expect("a layer");
+    assert_eq!((b.nb_nodes(), b.nb_blocks()), (16, 7));
+    assert_eq!(next.len(), 6, "the shell's outer faces");
+    b.validate().expect("a valid structure");
+    // The outer faces are at the doubled cube, nothing of the old one.
+    for face in &next {
+        let side = b
+            .block_faces()
+            .into_iter()
+            .find(|s| s.face == *face)
+            .expect("the face");
+        for n in side.nodes {
+            let p = b.position(n).unwrap();
+            assert!(
+                p.iter()
+                    .all(|x| (x + 0.5).abs() < 1e-12 || (x - 1.5).abs() < 1e-12),
+                "{p:?}"
+            );
+        }
+    }
+    let after = b.lay_layer(&next, out).expect("a second layer");
+    assert_eq!((b.nb_nodes(), b.nb_blocks(), after.len()), (24, 13, 6));
+    b.validate().expect("a valid structure");
+
+    // Every block the right way out: a positive volume.
+    for hex in b.hexes() {
+        let p = hex.corners.map(|n| b.position(n).unwrap());
+        assert!(
+            gecko_core::smoothing::handedness(&p) > 0.0,
+            "block {} inside out",
+            hex.block
+        );
+    }
+
+    // A node with nowhere to go is refused, and says which.
+    let mut c = cube();
+    let front: Vec<CellId> = c.block_faces().iter().map(|s| s.face).collect();
+    let refused = c.lay_layer(&front, |_, _| None);
+    assert!(
+        matches!(refused, Err(BlockingError::NoWayOut(_))),
+        "{:?}",
+        refused.err()
+    );
+}
+
+#[test]
+fn a_patch_is_laid_on_whichever_way_it_is_wound() {
+    // Two quadrangles of a patch, one wound up and one down — as the
+    // triangles of a surface leave them — and every node going up: both
+    // blocks are laid above, the right way out.
+    let mut b = Blocking::new().expect("a map");
+    let up = b
+        .add_face([
+            [0.0, 0.0, 0.0],
+            [1.0, 0.0, 0.0],
+            [1.0, 1.0, 0.0],
+            [0.0, 1.0, 0.0],
+        ])
+        .unwrap();
+    let down = b
+        .add_face([
+            [1.0, 0.0, 0.0],
+            [1.0, 1.0, 0.0],
+            [2.0, 1.0, 0.0],
+            [2.0, 0.0, 0.0],
+        ])
+        .unwrap();
+    let next = b
+        .lay_layer(&[up, down], |_, p| Some([p[0], p[1], p[2] + 1.0]))
+        .expect("a layer");
+    assert_eq!((b.nb_blocks(), next.len()), (2, 2));
+    for hex in b.hexes() {
+        let p = hex.corners.map(|n| b.position(n).unwrap());
+        assert!(
+            gecko_core::smoothing::handedness(&p) > 0.0,
+            "block {} inside out",
+            hex.block
+        );
+    }
+    b.validate().expect("a valid structure");
+}

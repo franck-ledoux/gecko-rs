@@ -1,0 +1,74 @@
+# Blocking around a vehicle
+
+`gecko.aero_block` fills the fluid between a vehicle and the far field round
+it with blocks, **layer by layer**, from the vehicle outwards. It is the
+advancing-front method of Claire Roche's thesis; how it is built here, and
+what is still to come, is in [the design note](../developer-guide/aero.md).
+
+```lua
+gecko.load_geometry("capsule.msh")      -- the vehicle, and the far field round it
+-- ... faces on the vehicle: a patch laid on it, or the outside of a blocking
+gecko.aero_block{ vehicle = {1}, far = {2}, layers = 4, first = 0.05 }
+```
+
+## What it needs
+
+- **A geometry with both surfaces in it**: the vehicle, and the far field
+  — a sphere, a box, an ellipsoid round it. Each is named by its surface
+  tags; a merge of several surfaces is named by its own tag.
+- **Quadrangles on the vehicle**, which are where the blocks start: every
+  face on the outside of the model that is classified on the vehicle. Two
+  ways to have them:
+  - **a patch** laid on the vehicle — faces with no block either side;
+  - **the outside of a blocking** put on it — a box round the vehicle, cut
+    into a grid and its outer faces classified on the vehicle with
+    `{ down = true }`. Those blocks are inside the vehicle, not in the
+    fluid, and **they are taken away** once the layers are laid: while they
+    stay, the faces on the vehicle have a block on each side and are taken
+    for the inside of the model. The message says how many went; undo puts
+    them back.
+
+## The options
+
+| Option       | Default | What it is                                                                 |
+| ------------ | ------- | -------------------------------------------------------------------------- |
+| `vehicle`    | —       | the vehicle's surface tags                                                 |
+| `far`        | —       | the far field's surface tags                                               |
+| `layers`     | 4       | layers of blocks, at least two: the first, and the one on the far field    |
+| `first`      | —       | how thick the first layer is, in the geometry's units                      |
+| `resolution` | 64      | nodes of the field's grid along the far field's longest side               |
+| `smoothing`  | 4       | rounds of smoothing on the direction the layers are laid along; 0 for none |
+
+## What it does
+
+1. **Two distances** at every node of a grid over the far field's box —
+   from the vehicle, and from the far field — exact, from the triangles;
+   and the share of the way between them, `φ`, 0 on the vehicle and 1 on
+   the far field. The grid tells the fluid from the inside of the vehicle
+   and from beyond the far field on its own; no surface is asked which way
+   it faces.
+1. **The first layer**, `first` out from the vehicle along the faces'
+   normals, then put at that distance from it exactly.
+1. **The others**, each node following the direction of `φ` — smoothed —
+   to the layer's level: even steps of `φ` from where the first layer got
+   to, the last one on the far field and classified on it.
+
+The fields it was steered by can be looked at in ParaView:
+
+```lua
+gecko.export_fields("fields.vtk")   -- inner, outer, phi, the direction, and what each node is
+```
+
+## What it does not do yet
+
+- **No insertions.** Every layer has as many blocks as the faces on the
+  vehicle, so the blocks grow with the far field: fine round a sphere or a
+  capsule, stretched round anything with corners or long and thin. The
+  patterns that insert and merge blocks where the front folds come next.
+- **No curving.** The faces on the vehicle are flat and the vehicle is
+  not: where it bulges between two nodes by more than the first layer is
+  thick, the mesh puts the face onto the vehicle and the cells of the first
+  layer fold. The message says when, and by how much — a finer front, or a
+  thicker first layer, until the blocks are curved.
+- **No grading** towards the wall: the cells are spaced evenly across each
+  block.

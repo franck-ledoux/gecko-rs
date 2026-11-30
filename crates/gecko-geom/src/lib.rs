@@ -24,6 +24,7 @@ pub mod bounds;
 pub mod cad;
 pub mod composite;
 pub mod describe;
+pub mod field;
 pub mod gcad;
 pub mod model;
 pub mod msh;

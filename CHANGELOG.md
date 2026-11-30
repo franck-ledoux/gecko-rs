@@ -3,6 +3,15 @@
 Versions are what a reader can download, and this is what they get. Dates are
 the day a tag was cut.
 
+## Unreleased
+
+- **Blocking around a vehicle**: `gecko.aero_block{ vehicle, far, layers,
+  first }` fills the fluid between a vehicle and a far-field surface with
+  layers of blocks, from the faces on the vehicle outwards — the
+  advancing-front method of Claire Roche's thesis, first part: the layers
+  without insertions. The fields it is steered by live on a grid, and
+  `gecko.export_fields` writes them for ParaView.
+
 ## 0.3.3
 
 - **Smoothing the mesh**: `⇧R`, or `gecko.smooth_mesh{ rounds, share }`.

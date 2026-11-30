@@ -271,6 +271,21 @@ fn default_budget() -> usize {
     2000
 }
 
+/// Layers of blocks from the vehicle to the far field, when nobody says.
+fn default_layers() -> u32 {
+    4
+}
+
+/// Nodes of the field's grid along the far field's longest side.
+fn default_resolution() -> u32 {
+    64
+}
+
+/// Rounds of diffusion on the direction the layers are laid along.
+fn default_flow_smoothing() -> u32 {
+    4
+}
+
 fn default_share() -> f64 {
     SMOOTH_SHARE
 }
@@ -636,6 +651,25 @@ pub enum Command {
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         stepwise: bool,
     },
+    /// Fill the fluid between a vehicle and the far field round it with
+    /// blocks, a layer at a time, from the faces on the vehicle outwards:
+    /// see `docs/developer-guide/aero.md`.
+    ///
+    /// `vehicle` and `far` are surfaces of the geometry, by tag; the front
+    /// is every face on the outside of the model that is on the vehicle.
+    /// The first layer is `first` thick; the others are laid at even steps
+    /// of the share of the way to the far field, the last one on it.
+    AeroBlock {
+        vehicle: Vec<i32>,
+        far: Vec<i32>,
+        #[serde(default = "default_layers")]
+        layers: u32,
+        first: f64,
+        #[serde(default = "default_resolution")]
+        resolution: u32,
+        #[serde(default = "default_flow_smoothing")]
+        smoothing: u32,
+    },
     /// Smooth the next `budget` nodes of a stepwise mesh smoothing.
     SmoothMeshStep {
         #[serde(default = "default_budget")]
@@ -971,6 +1005,8 @@ pub struct Session {
     mesh_generation: u32,
     /// A mesh smoothing under way, taken a slice at a time.
     smoothing_mesh: Option<Stepping>,
+    /// The fields the last `aero_block` was steered by, to be looked at.
+    fields: Option<gecko_geom::field::Fields>,
     /// The box round the geometry, and which geometry it was worked out
     /// for — the Arc's address. See [`settle_origin`][Self::settle_origin].
     geometry_box: Option<(usize, [f64; 3], [f64; 3])>,
@@ -1055,6 +1091,7 @@ impl Session {
             mesh: None,
             mesh_generation: 0,
             smoothing_mesh: None,
+            fields: None,
             tolerance: SNAP_SHARE,
             degree: 1,
             shapes: shaped::Shapes::default(),
@@ -1648,6 +1685,304 @@ impl Session {
         while self.smoothing_mesh.is_some() {
             self.step_mesh_smoothing(usize::MAX);
         }
+    }
+
+    /// See [`Command::AeroBlock`].
+    fn aero_block(
+        &mut self,
+        vehicle: &[i32],
+        far: &[i32],
+        layers: u32,
+        first: f64,
+        resolution: u32,
+        smoothing: u32,
+    ) -> Result<Outcome, SessionError> {
+        use gecko_geom::field::{Asked, Fields, Soup};
+        if layers < 2 {
+            return Err(SessionError::BadCommand(
+                "at least two layers: the first, and the one on the far field".to_string(),
+            ));
+        }
+        if !first.is_finite() || first <= 0.0 {
+            return Err(SessionError::BadCommand(format!(
+                "the first layer has to be some thickness, not {first}"
+            )));
+        }
+        let Some(geometry) = self.geometry.clone() else {
+            return Err(SessionError::BadCommand(
+                "there is no geometry: the vehicle and the far field are surfaces of it"
+                    .to_string(),
+            ));
+        };
+        // A merge named is its members: the triangles are theirs.
+        let members = |tags: &[i32]| -> Vec<i32> {
+            tags.iter()
+                .flat_map(|t| match self.composites.members(*t) {
+                    Some((2, m)) => m.to_vec(),
+                    _ => vec![*t],
+                })
+                .collect()
+        };
+        let (on_vehicle, on_far) = (members(vehicle), members(far));
+        let soup = |tags: &[i32]| -> Vec<[[f64; 3]; 3]> {
+            let nodes = geometry.nodes();
+            geometry
+                .surfaces()
+                .iter()
+                .filter(|s| tags.contains(&s.tag))
+                .flat_map(|s| s.triangles.iter().map(|t| t.map(|n| nodes[n as usize])))
+                .collect()
+        };
+        let (inner, outer) = (Soup::new(soup(&on_vehicle)), Soup::new(soup(&on_far)));
+        for (soup, what, tags) in [(&inner, "vehicle", vehicle), (&outer, "far field", far)] {
+            if soup.is_empty() {
+                return Err(SessionError::BadCommand(format!(
+                    "the {what} has no triangles: surfaces {tags:?} are not in the geometry"
+                )));
+            }
+        }
+
+        // The front: every face on the outside of the model that is on the
+        // vehicle — a patch's, or a block's with nothing beyond it.
+        // `block_faces` lists a patch's faces too, against the patch: they
+        // are drawn the same way. They are not a block's.
+        let patches: BTreeSet<CellId> = self.blocking.patches().into_iter().collect();
+        let mut sides: BTreeMap<CellId, usize> = BTreeMap::new();
+        for side in self.blocking.block_faces() {
+            if !patches.contains(&side.face) {
+                *sides.entry(side.face).or_default() += 1;
+            }
+        }
+        let outside = sides
+            .iter()
+            .filter(|(_, n)| **n == 1)
+            .map(|(f, _)| *f)
+            .chain(patches.iter().copied());
+        let model = Model::new(&geometry, &self.composites);
+        let on_the_vehicle = |on: On| {
+            on.dim == 2
+                && (vehicle.contains(&on.tag)
+                    || on_vehicle.contains(&on.tag)
+                    || self
+                        .composites
+                        .members(on.tag)
+                        .is_some_and(|(_, m)| m.iter().all(|t| on_vehicle.contains(t))))
+        };
+        let mut front: Vec<CellId> = outside
+            .filter(|f| self.blocking.face_class(*f).is_some_and(on_the_vehicle))
+            .collect();
+        front.sort();
+        front.dedup();
+        if front.is_empty() {
+            return Err(SessionError::BadCommand(format!(
+                "no face is on the vehicle (surfaces {vehicle:?}): lay faces on it first, or \
+                 put the outside of a blocking on it"
+            )));
+        }
+
+        let fields = Fields::new(
+            &inner,
+            &outer,
+            &Asked {
+                resolution: resolution.clamp(8, 512) as usize,
+                smoothing,
+            },
+        )
+        .expect("two surfaces with triangles");
+
+        // --- the first layer: out from the wall to the distance `first` ----
+        //
+        // Along the faces' normals round each node, turned away from the
+        // vehicle, and then onto the distance exactly: that close to the
+        // wall the direction to the nearest point of it is the best there
+        // is, and the grid is too coarse to say anything.
+        let mut out: BTreeMap<CellId, [f64; 3]> = BTreeMap::new();
+        let mut normals: BTreeMap<CellId, Vec<[f64; 3]>> = BTreeMap::new();
+        // How far the vehicle bulges from the flat faces of the front: the
+        // mesh puts a face's inside onto the vehicle, and a first layer
+        // thinner than that folds over until the blocks are curved.
+        let mut bulge = 0.0f64;
+        for face in &front {
+            let side = self
+                .blocking
+                .face_cells(*face)
+                .ok_or(BlockingError::NoSuchFace(*face))?;
+            let corners = side.0;
+            let p = corners.map(|n| self.blocking.position(n).expect("a node of a face"));
+            let n = gecko_core::cells::quad_normal(p);
+            let len = (n[0] * n[0] + n[1] * n[1] + n[2] * n[2]).sqrt();
+            if len < 1e-300 {
+                continue;
+            }
+            let mut n = n.map(|x| x / len);
+            let c = [0, 1, 2].map(|k| (p[0][k] + p[1][k] + p[2][k] + p[3][k]) / 4.0);
+            bulge = bulge.max(inner.closest(c).map_or(0.0, |x| x.1));
+            // Towards whichever side the fluid is nearer on, marching out
+            // half a cell at a time — a block's face as much as a patch's:
+            // a block on the vehicle is not always inside it.
+            let mut ahead = None;
+            for i in 1..=32 {
+                let d = fields.step * f64::from(i) * 0.5;
+                let fluid = |s: f64| fields.is_fluid([0, 1, 2].map(|k| c[k] + n[k] * d * s));
+                if fluid(1.0) {
+                    ahead = Some(true);
+                    break;
+                }
+                if fluid(-1.0) {
+                    ahead = Some(false);
+                    break;
+                }
+            }
+            let Some(outward) = ahead else {
+                return Err(SessionError::BadCommand(format!(
+                    "face {face} is on the vehicle and nowhere near the fluid"
+                )));
+            };
+            if !outward {
+                n = n.map(|x| -x);
+            }
+            for node in corners {
+                normals.entry(node).or_default().push(n);
+            }
+        }
+        for (node, ns) in &normals {
+            let at = self.blocking.position(*node).expect("a node of the front");
+            let mut way = [0.0; 3];
+            for n in ns {
+                for k in 0..3 {
+                    way[k] += n[k];
+                }
+            }
+            let len = (way[0] * way[0] + way[1] * way[1] + way[2] * way[2]).sqrt();
+            if len < 1e-300 {
+                continue;
+            }
+            let mut p = [0, 1, 2].map(|k| at[k] + way[k] / len * first);
+            for _ in 0..4 {
+                let Some((q, d)) = inner.closest(p) else {
+                    break;
+                };
+                if d < 1e-300 {
+                    break;
+                }
+                p = [0, 1, 2].map(|k| q[k] + (p[k] - q[k]) / d * first);
+            }
+            out.insert(*node, p);
+        }
+        let before: Vec<CellId> = self.blocking.hexes().iter().map(|h| h.block).collect();
+        let mut made: Vec<CellId> = Vec::new();
+        let mark = self.blocking.corner_mark();
+        let mut front = self
+            .blocking
+            .lay_layer(&front, |n, _| out.get(&n).copied())?;
+        made.extend(self.blocking.nodes_since(mark));
+
+        // --- the others: along the field, at even steps of `phi` ------------
+        let level_of = |p: [f64; 3]| fields.phi_at(p).unwrap_or(0.0);
+        let front_nodes = |b: &Blocking, faces: &[CellId]| -> Vec<CellId> {
+            let mut nodes: Vec<CellId> = faces
+                .iter()
+                .filter_map(|f| b.face_cells(*f))
+                .flat_map(|(c, _)| c)
+                .collect();
+            nodes.sort();
+            nodes.dedup();
+            nodes
+        };
+        let reached = front_nodes(&self.blocking, &front)
+            .iter()
+            .filter_map(|n| self.blocking.position(*n))
+            .map(level_of)
+            .fold(0.0f64, f64::max);
+        // The last level is short of the far field itself, where the grid
+        // has only the wall's nodes; the last layer is put onto it after.
+        const LAST: f64 = 0.97;
+        let step = (LAST - reached) / f64::from(layers - 1);
+        for layer in 2..=layers {
+            let level = reached + step * f64::from(layer - 1);
+            let mark = self.blocking.corner_mark();
+            front = self
+                .blocking
+                .lay_layer(&front, |_, p| fields.follow(p, level))?;
+            made.extend(self.blocking.nodes_since(mark));
+        }
+
+        // --- the last layer onto the far field, and on it ------------------
+        let last = front_nodes(&self.blocking, &front);
+        for node in &last {
+            let at = self.blocking.position(*node).expect("a node of the front");
+            let best = on_far
+                .iter()
+                .filter_map(|t| model.project(2, *t, at).map(|q| (*t, q)))
+                .min_by(|a, b| {
+                    let d = |q: [f64; 3]| (0..3).map(|k| (q[k] - at[k]).powi(2)).sum::<f64>();
+                    d(a.1).total_cmp(&d(b.1))
+                });
+            if let Some((tag, q)) = best {
+                self.blocking
+                    .set_node_class(*node, Some(On { dim: 2, tag }))?;
+                self.blocking.set_position(*node, q)?;
+            }
+        }
+        // The blocks that were there, inside the vehicle — a box put round
+        // it to lay its faces on — are not fluid, and while they stay the
+        // faces on the vehicle have a block on each side and are taken for
+        // the inside of the model.
+        let inside: Vec<CellId> = before
+            .iter()
+            .copied()
+            .filter(|b| {
+                let corners: Vec<[f64; 3]> = self
+                    .blocking
+                    .faces_of(*b)
+                    .iter()
+                    .flat_map(|s| s.nodes)
+                    .filter_map(|n| self.blocking.position(n))
+                    .collect();
+                if corners.is_empty() {
+                    return false;
+                }
+                let k = corners.len() as f64;
+                let middle = [0, 1, 2].map(|a| corners.iter().map(|p| p[a]).sum::<f64>() / k);
+                !fields.is_fluid(middle)
+                    && inner.closest(middle).map(|c| c.1) < outer.closest(middle).map(|c| c.1)
+            })
+            .collect();
+        for block in &inside {
+            self.blocking.remove_block(*block)?;
+        }
+        // Everything else it made follows nothing, however near the vehicle
+        // the first layer is: not to be taken for nodes dropped on it.
+        self.left_free = made.into_iter().filter(|n| !last.contains(n)).collect();
+
+        let size = fields.size;
+        self.fields = Some(fields);
+        Ok(Outcome {
+            script: None,
+            message: format!(
+                "{layers} layers of blocks from the vehicle to the far field{} — {} nodes, {} \
+                 blocks; the field on a grid of {}×{}×{}",
+                match inside.len() {
+                    0 => String::new(),
+                    1 => ", and the block inside the vehicle taken away".to_string(),
+                    n => format!(", and the {n} blocks inside the vehicle taken away"),
+                },
+                self.blocking.nb_nodes(),
+                self.blocking.nb_blocks(),
+                size[0],
+                size[1],
+                size[2],
+            ) + &if bulge > first {
+                format!(
+                    ". The vehicle bulges up to {bulge:.3} from the faces on it, more than the \
+                     first layer's {first}: its cells fold until the blocks are curved — a finer \
+                     front, or a thicker first layer"
+                )
+            } else {
+                String::new()
+            },
+            view_changed: true,
+        })
     }
 
     /// A stepwise mesh smoothing that has ended, journaled as the rounds it
@@ -2865,6 +3200,14 @@ impl Session {
                     view_changed: false,
                 })
             }
+            Command::AeroBlock {
+                vehicle,
+                far,
+                layers,
+                first,
+                resolution,
+                smoothing,
+            } => self.aero_block(&vehicle, &far, layers, first, resolution, smoothing),
             Command::SmoothMesh { rounds, share, .. } => {
                 let Session {
                     blocking,
@@ -4452,6 +4795,12 @@ impl Session {
 
     /// The blocks as VTK Lagrange hexahedra of the blocking's degree, or
     /// nothing at degree 1. See [`curved::lagrange_vtk`].
+    /// The fields the last `aero_block` was steered by, as VTK; nothing
+    /// before one has run.
+    pub fn fields_vtk(&self) -> Option<String> {
+        self.fields.as_ref().map(|f| f.to_vtk())
+    }
+
     pub fn curved_vtk(&self) -> Option<String> {
         if self.degree <= 1 {
             return None;

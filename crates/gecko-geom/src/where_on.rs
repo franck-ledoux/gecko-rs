@@ -413,7 +413,7 @@ fn barycentric(q: [f64; 3], t: [[f64; 3]; 3]) -> Option<[f64; 3]> {
 /// corners, or alongside one of the three edges — which gets the answer in
 /// one pass of comparisons rather than by projecting onto the plane and
 /// hoping the foot lands inside.
-fn on_triangle(p: [f64; 3], t: [[f64; 3]; 3]) -> [f64; 3] {
+pub(crate) fn on_triangle(p: [f64; 3], t: [[f64; 3]; 3]) -> [f64; 3] {
     let (a, b, c) = (t[0], t[1], t[2]);
     let (ab, ac, ap) = (minus(b, a), minus(c, a), minus(p, a));
     let (d1, d2) = (dot(ab, ap), dot(ac, ap));

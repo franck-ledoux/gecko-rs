@@ -233,6 +233,21 @@ pub fn open(lua: &Lua, kernel: Rc<dyn Kernel>) -> mlua::Result<()> {
         let o = options(lua, &a, 0)?;
         Ok(with(json!({ "op": "smooth" }), &o, &["rounds", "share"]))
     })?;
+    command(lua, &gecko, &kernel, "aero_block", |lua, a| {
+        let o = options(lua, &a, 0)?;
+        Ok(with(
+            json!({ "op": "aero_block" }),
+            &o,
+            &[
+                "vehicle",
+                "far",
+                "layers",
+                "first",
+                "resolution",
+                "smoothing",
+            ],
+        ))
+    })?;
     command(lua, &gecko, &kernel, "smooth_mesh", |lua, a| {
         let o = options(lua, &a, 0)?;
         Ok(with(
@@ -578,6 +593,22 @@ pub fn open(lua: &Lua, kernel: Rc<dyn Kernel>) -> mlua::Result<()> {
                     .map_err(mlua::Error::external)?;
                 let text = file.as_str().ok_or_else(|| {
                     mlua::Error::external("the blocks are of degree 1: gecko.set_degree(p) first")
+                })?;
+                host.write(&path, text).map_err(mlua::Error::external)?;
+                Ok(format!("{} bytes written to {path}", text.len()))
+            })?,
+        )?;
+    }
+    {
+        // The fields the last `aero_block` was steered by, for ParaView.
+        let host = Rc::clone(&kernel);
+        gecko.set(
+            "export_fields",
+            lua.create_function(move |_, path: String| {
+                let file: Json = serde_json::from_str(&host.query("fields_vtk", ""))
+                    .map_err(mlua::Error::external)?;
+                let text = file.as_str().ok_or_else(|| {
+                    mlua::Error::external("there are no fields: gecko.aero_block{...} first")
                 })?;
                 host.write(&path, text).map_err(mlua::Error::external)?;
                 Ok(format!("{} bytes written to {path}", text.len()))
