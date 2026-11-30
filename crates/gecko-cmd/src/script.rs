@@ -69,7 +69,7 @@ pub fn line(command: &Command) -> String {
             "gecko.smooth{{ rounds = {rounds}, share = {} }}",
             number(*share)
         ),
-        Command::SmoothMesh { rounds, share } => format!(
+        Command::SmoothMesh { rounds, share, .. } => format!(
             "gecko.smooth_mesh{{ rounds = {rounds}, share = {} }}",
             number(*share)
         ),
@@ -305,6 +305,9 @@ pub fn line(command: &Command) -> String {
         // match is over the whole set on purpose, so that a command added
         // later cannot slip through without a line.
         Command::Undo => "gecko.undo()".to_string(),
+        // Never journaled: a stepwise smoothing is written as the rounds
+        // it ran, once it is over.
+        Command::SmoothMeshStep { .. } | Command::SmoothMeshStop => String::new(),
         Command::SetHistory { steps } => format!("gecko.set_history({steps})"),
     }
 }

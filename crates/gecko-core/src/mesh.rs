@@ -628,6 +628,19 @@ impl Blocking {
         share: f64,
         project: impl Fn(On, [f64; 3]) -> Option<[f64; 3]>,
     ) -> f64 {
+        let mut smoothing = self.mesh_smoothing(mesh, rounds, share);
+        while !smoothing.advance(&mut mesh.points, usize::MAX, &project) {}
+        smoothing.furthest()
+    }
+
+    /// [`smooth_mesh`](Self::smooth_mesh), to be taken a slice at a time:
+    /// what moves and how, set up, and nothing moved yet.
+    pub fn mesh_smoothing(
+        &self,
+        mesh: &Mesh,
+        rounds: u32,
+        share: f64,
+    ) -> crate::smoothing::MeshSmoothing {
         // Right-handed, every one: the mesher numbers each hexahedron the
         // way a scaled Jacobian reads it, so that a positive one is a sound
         // cell whatever way round its block's corners were numbered.
@@ -647,7 +660,7 @@ impl Blocking {
             .filter(|&n| !mesh.frozen[n] && (mesh.on[n].is_some() || !outside[n]))
             .map(|n| (n, mesh.on[n]))
             .collect();
-        crate::smoothing::relax_locally(&mut mesh.points, &hexes, &movable, rounds, share, project)
+        crate::smoothing::MeshSmoothing::new(&mesh.points, hexes, &movable, rounds, share)
     }
 
     /// One face of the blocking, as a lattice.

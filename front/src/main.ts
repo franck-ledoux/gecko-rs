@@ -47,6 +47,26 @@ import { colorForId, FAMILY } from "./palette";
 /** The colors the control nets are drawn in, one a kind of cell. */
 const NET_COLORS = { edges: "#ffb000", faces: "#36c9c6", blocks: "#d86bff" };
 import { actionFor, helpRows, type Action } from "./shortcuts";
+
+/** How long one slice of a smoothing of the mesh should hold the page, in
+ *  milliseconds: short enough for the page to stay smooth to orbit. */
+const SLICE_MS = 40;
+
+/**
+ * Let the page have a turn: paint, take a key, move the camera.
+ *
+ * A message to itself rather than a frame or a timer: a tab out of sight
+ * gets a frame a second at most and its timers stretched to match, and a
+ * smoothing left running behind another tab would crawl. A message is
+ * answered as soon as the page has nothing else to do.
+ */
+function yieldToPage(): Promise<void> {
+  return new Promise((done) => {
+    const channel = new MessageChannel();
+    channel.port1.onmessage = () => done();
+    channel.port2.postMessage(null);
+  });
+}
 import { capture, fileName, save, saveBlob, shotName } from "./capture";
 import { Interpreter, type Answer } from "./lua";
 import * as files from "./files";
@@ -2435,25 +2455,76 @@ async function boot() {
    * towards a cube, the nodes on the model sliding along it. Same two
    * sliders as smoothing the blocks.
    *
+   * In slices, a frame apart: a mesh of thirty thousand nodes takes half a
+   * minute or more, and the page stays the user's meanwhile — the readout
+   * says how far it has got, the mesh is drawn again after every round,
+   * and Esc stops it at the end of the round under way. Each slice is
+   * sized to take a few hundredths of a second, whatever the machine.
+   *
    * The blocking stays as it is, so meshing again starts over; undo puts
    * the mesh back as it was.
    */
+  let smoothingMesh = false;
   async function smoothMesh() {
+    if (smoothingMesh) return;
     if (kernel.stats().mesh.nodes === undefined) {
       say("there is no mesh to smooth — E meshes the blocks");
       return;
     }
-    say("smoothing the mesh…");
-    // A frame for the readout to be painted in: the smoothing holds the
-    // page for as long as it takes.
-    await new Promise((done) => requestAnimationFrame(() => done(null)));
-    const reply = await send({
+    let reply = await send({
       op: "smooth_mesh",
       rounds: prefs.smooth.rounds,
       share: prefs.smooth.share,
+      stepwise: true,
     });
-    message = reply.message;
+    if (!reply.ok) {
+      message = reply.message;
+      await refresh();
+      return;
+    }
+    smoothingMesh = true;
+    say(`${reply.message} — Esc stops it`);
+    let budget = 200;
+    let generation = kernel.stats().mesh.generation;
+    try {
+      for (;;) {
+        await yieldToPage();
+        const started = performance.now();
+        reply = await send({ op: "smooth_mesh_step", budget });
+        const took = Math.max(performance.now() - started, 1);
+        // Towards a slice of SLICE_MS, but no more than twice the last:
+        // nodes on the model cost several times what nodes inside do, and
+        // a budget sized on a run of the cheap ones held the page for half
+        // a second when it reached the dear ones.
+        budget = Math.round(
+          Math.min(
+            Math.max((budget * SLICE_MS) / took, 20),
+            budget * 2,
+            100000,
+          ),
+        );
+        const mesh = kernel.stats().mesh;
+        if (!mesh.smoothing) break;
+        say(`${reply.message} — Esc stops it after this round`);
+        if (mesh.generation !== generation) {
+          generation = mesh.generation;
+          await refresh();
+          say(`${reply.message} — Esc stops it after this round`);
+        }
+      }
+    } finally {
+      smoothingMesh = false;
+    }
+    // Said only when this is what ended it: another command ends it too,
+    // and that one has said its own piece.
+    if (reply.script) message = reply.message;
     await refresh();
+  }
+
+  /** Stop the smoothing of the mesh under way, at the end of its round. */
+  function stopSmoothingMesh() {
+    void send({ op: "smooth_mesh_stop" });
+    say("the smoothing stops at the end of this round…");
   }
 
   /**
@@ -3641,7 +3712,12 @@ async function boot() {
     // One "never mind", and the layer is the outer of the two things to
     // let go of: inside one, this is the way out, and outside one it is
     // the selection that goes.
-    clear: () => (layer ? leaveLayer() : clearSelection()),
+    clear: () =>
+      smoothingMesh
+        ? stopSmoothingMesh()
+        : layer
+          ? leaveLayer()
+          : clearSelection(),
     layer: enterLayer,
     "layer-on": () => stepLayer(1),
     "layer-back": () => stepLayer(-1),

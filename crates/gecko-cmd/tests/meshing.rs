@@ -546,3 +546,118 @@ fn every_metric_is_named_and_every_bar_of_its_histogram_can_be_drawn_alone() {
     let unnamed: serde_json::Value = serde_json::from_str(&s.quality_json_named("")).unwrap();
     assert_eq!(unnamed, quality(&s, Metric::ScaledJacobian));
 }
+
+/// A cube with one corner pulled out, meshed: something for a smoothing of
+/// the mesh to do inside it.
+fn pulled_and_meshed() -> Session {
+    let mut corners = UNIT_CUBE;
+    corners[6] = [1.6, 1.6, 1.6];
+    let mut s = Session::new().unwrap();
+    s.apply(Command::AddBlock { corners }).unwrap();
+    s.apply(Command::Mesh { segments: 6 }).unwrap();
+    s
+}
+
+#[test]
+fn a_mesh_smoothed_a_slice_at_a_time_ends_where_one_in_one_go_does() {
+    // The page takes a smoothing of the mesh a slice at a time, to draw
+    // between slices; the terminal takes it in one go. The nodes go in the
+    // same order however the slices fall, so the two meshes are the same
+    // to the last bit.
+    let mut whole = pulled_and_meshed();
+    whole
+        .apply(Command::SmoothMesh {
+            rounds: 4,
+            share: 0.5,
+            stepwise: false,
+        })
+        .unwrap();
+
+    let mut sliced = pulled_and_meshed();
+    let before = sliced.mesh_vtk().unwrap();
+    sliced
+        .apply(Command::SmoothMesh {
+            rounds: 4,
+            share: 0.5,
+            stepwise: true,
+        })
+        .unwrap();
+    // Set up and not run, and not a line of the script yet.
+    assert_eq!(sliced.mesh_vtk().unwrap(), before);
+    assert!(!sliced.script().contains("smooth_mesh"));
+    let mut slices = 0;
+    let last = loop {
+        let out = sliced
+            .apply(Command::SmoothMeshStep { budget: 17 })
+            .unwrap();
+        slices += 1;
+        if out.script.is_some() {
+            break out;
+        }
+        assert!(
+            mesh(&sliced)["smoothing"]["rounds"] == 4,
+            "progress is in the stats"
+        );
+    };
+    assert!(slices > 4, "taken in {slices} slices");
+    assert!(
+        mesh(&sliced).get("smoothing").is_none(),
+        "nothing under way once it is over"
+    );
+    assert!(
+        last.message.starts_with("mesh smoothed"),
+        "{}",
+        last.message
+    );
+    assert_eq!(sliced.mesh_vtk(), whole.mesh_vtk());
+    // One line, saying what the terminal would have been told.
+    assert_eq!(sliced.script(), whole.script());
+
+    // One step of undo, back to the mesh it started from.
+    sliced.apply(Command::Undo).unwrap();
+    assert_eq!(sliced.mesh_vtk().unwrap(), before);
+}
+
+#[test]
+fn a_stepwise_smoothing_ends_with_its_round_when_anything_else_comes() {
+    // Stopped, or interrupted by another command, it finishes the round it
+    // is in: a round left half done is one no script could say.
+    let mut s = pulled_and_meshed();
+    s.apply(Command::SmoothMesh {
+        rounds: 10,
+        share: 0.5,
+        stepwise: true,
+    })
+    .unwrap();
+    s.apply(Command::SmoothMeshStep { budget: 5 }).unwrap();
+    s.apply(Command::ClearMesh).unwrap();
+    assert!(mesh(&s).get("nodes").is_none(), "the mesh is still there");
+    assert!(
+        s.script()
+            .contains("gecko.smooth_mesh{ rounds = 1, share = 0.5 }"),
+        "{}",
+        s.script()
+    );
+
+    let mut t = pulled_and_meshed();
+    t.apply(Command::SmoothMesh {
+        rounds: 10,
+        share: 0.5,
+        stepwise: true,
+    })
+    .unwrap();
+    t.apply(Command::SmoothMeshStep { budget: 5 }).unwrap();
+    t.apply(Command::SmoothMeshStop).unwrap();
+    loop {
+        if t.apply(Command::SmoothMeshStep { budget: 5 })
+            .unwrap()
+            .script
+            .is_some()
+        {
+            break;
+        }
+    }
+    assert!(t
+        .script()
+        .contains("gecko.smooth_mesh{ rounds = 1, share = 0.5 }"));
+}

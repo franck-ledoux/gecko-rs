@@ -8386,3 +8386,43 @@ test("shift-R smooths the mesh, and undo puts it back", async ({ page }) => {
   expect(await mean()).toBeCloseTo(meshed, 12);
   expect(errors).toEqual([]);
 });
+
+test("a mesh smoothing runs in the background, and Esc stops it", async ({
+  page,
+}) => {
+  // Big enough to take a few seconds: the readout says how far it has got
+  // while it runs, and Esc stops it at the end of the round under way —
+  // fewer rounds than asked for, and the script says how many.
+  const errors = await boot(page);
+  await page.locator("#cube").click();
+  await page.waitForFunction(
+    () => (window as any).__gecko.counts().nodes === 8,
+  );
+  await page.evaluate(() => {
+    const g = (window as any).__gecko;
+    const corner = g
+      .query("nodes")
+      .find((n: any) => n.pos.every((x: number) => x > 0.5));
+    g.apply({ op: "move_node", node: corner.id, to: [1.6, 1.6, 1.6] });
+    g.apply({ op: "mesh", segments: 24 });
+  });
+  await page.evaluate(() => (window as any).__gecko.refresh());
+  await page.keyboard.press("Shift+R");
+  await expect(page.locator("#status")).toContainText(
+    "smoothing the mesh — round",
+  );
+  await page.keyboard.press("Escape");
+  await expect(page.locator("#status")).toContainText("mesh smoothed", {
+    timeout: 60000,
+  });
+  const said = (await page.locator("#status").textContent())!;
+  const rounds = Number(said.match(/smoothed (\d+) time/)![1]);
+  expect(rounds).toBeGreaterThanOrEqual(1);
+  expect(rounds).toBeLessThan(5);
+  expect(
+    await page.evaluate(
+      () => (window as any).__gecko.query("stats").mesh.smoothing,
+    ),
+  ).toBeUndefined();
+  expect(errors).toEqual([]);
+});

@@ -9,7 +9,9 @@ the day a tag was cut.
   Every node of the mesh towards where each hexahedron is as near a cube
   as it can be — block corners and lines included, the nodes on the model
   sliding along it, frozen corners and the outside that follows nothing
-  held. The blocking is not touched, and undo puts the mesh back.
+  held. The blocking is not touched, and undo puts the mesh back. The
+  page runs it in the background, saying how far it has got and drawing
+  the mesh after every round; `Esc` stops it at the end of a round.
 - An edge or a face inside the blocking is on nothing. A chord across a
   cylinder, where two cuts meet inside it, has both ends on the wall and
   was put on it; pulled onto the wall, the blocks either side of it folded

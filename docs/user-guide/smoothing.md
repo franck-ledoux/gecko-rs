@@ -146,8 +146,21 @@ taken when they improve and none of them falls below the floor that was
 not already there. Node after node, in the order they are numbered — the
 same answer every time, but not symmetric the way the blocking's is.
 
-It takes a while: a mesh of thirty thousand nodes is about a second and a
-half a round in the terminal, more in the page, which waits while it runs.
+It takes a while — a mesh of thirty thousand nodes is about a second and
+a half a round — so the page runs it **in the background**, a slice of
+nodes at a time:
+
+- the readout says how far it has got: `smoothing the mesh — round 3 of 21, 40%`;
+- the mesh is drawn again at the end of every round;
+- the model can be turned and looked at meanwhile;
+- **`Esc` stops it** at the end of the round under way, and anything else
+  you do ends it there too.
+
+A smoothing stopped is written in the script as the rounds it ran, so the
+script replays to the same mesh — which is why it stops at the end of a
+round and not in the middle of one. The terminal and `gecko.smooth_mesh`
+run it in one go, and end where the page does.
+
 A cell made bad by the blocking — a block folded over, a corner on the
 wrong entity — is mended there, not here.
 

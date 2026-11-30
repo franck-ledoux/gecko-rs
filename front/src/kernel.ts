@@ -56,7 +56,14 @@ export interface Stats {
   /** The mesh, if one has been built since the last edit. `generation`
    *  counts builds **and** the edits that threw one away, so a client
    *  holding the picture learns when it has gone. */
-  mesh: { generation: number; nodes?: number; hexes?: number };
+  mesh: {
+    generation: number;
+    nodes?: number;
+    hexes?: number;
+    /** A smoothing of the mesh under way: rounds finished, how many, and
+     *  how far through the one under way, 0 to 1. */
+    smoothing?: { round: number; rounds: number; through: number };
+  };
   /** The degree every block is built at: 1, its edges straight, and up. */
   degree: number;
 }

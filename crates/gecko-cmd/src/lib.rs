@@ -265,6 +265,12 @@ fn default_rounds() -> u32 {
     SMOOTH_ROUNDS
 }
 
+/// Nodes per slice of a stepwise mesh smoothing: a tenth of a second or so
+/// in a page.
+fn default_budget() -> usize {
+    2000
+}
+
 fn default_share() -> f64 {
     SMOOTH_SHARE
 }
@@ -623,7 +629,20 @@ pub enum Command {
         rounds: u32,
         #[serde(default = "default_share")]
         share: f64,
+        /// Set up and not run: [`Command::SmoothMeshStep`] runs it a slice
+        /// at a time, so that a page can draw between slices and say how
+        /// far it has got. Journaled and made a step of undo once it ends,
+        /// as the rounds it ran — which is what the script says.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        stepwise: bool,
     },
+    /// Smooth the next `budget` nodes of a stepwise mesh smoothing.
+    SmoothMeshStep {
+        #[serde(default = "default_budget")]
+        budget: usize,
+    },
+    /// End a stepwise mesh smoothing at the end of the round under way.
+    SmoothMeshStop,
     /// Read a geometry from a gmsh surface mesh, replacing whatever was
     /// loaded before.
     ///
@@ -950,6 +969,8 @@ pub struct Session {
     /// bargain as `geometry_generation`.
     mesh: Option<Mesh>,
     mesh_generation: u32,
+    /// A mesh smoothing under way, taken a slice at a time.
+    smoothing_mesh: Option<Stepping>,
     /// The box round the geometry, and which geometry it was worked out
     /// for — the Arc's address. See [`settle_origin`][Self::settle_origin].
     geometry_box: Option<(usize, [f64; 3], [f64; 3])>,
@@ -986,6 +1007,13 @@ pub struct Session {
 /// read-only once loaded, and loading one is the only thing that can replace
 /// it. Five undo steps therefore cost five block structures and no
 /// triangles at all.
+struct Stepping {
+    smoothing: gecko_core::smoothing::MeshSmoothing,
+    /// The session before it began, the mesh with it: what undo goes back to.
+    before: State,
+    share: f64,
+}
+
 struct State {
     blocking: Blocking,
     /// The mesh a smoothing of it replaced, and nothing for any other
@@ -1026,6 +1054,7 @@ impl Session {
             steps: HISTORY_STEPS,
             mesh: None,
             mesh_generation: 0,
+            smoothing_mesh: None,
             tolerance: SNAP_SHARE,
             degree: 1,
             shapes: shaped::Shapes::default(),
@@ -1063,6 +1092,29 @@ impl Session {
         // The two that are about the history rather than about the model.
         // Neither leaves a state behind: an undo that remembered what it
         // undid would be a toggle, and a setting is not a step.
+        // A stepwise smoothing of the mesh: its start and its slices are
+        // not steps of their own. Anything else ends one under way first,
+        // with the round it is in, so that it is journaled and undone as
+        // the rounds it ran.
+        match command {
+            Command::SmoothMesh {
+                rounds,
+                share,
+                stepwise: true,
+            } => return self.begin_mesh_smoothing(rounds, share),
+            Command::SmoothMeshStep { budget } => return Ok(self.step_mesh_smoothing(budget)),
+            Command::SmoothMeshStop => {
+                if let Some(running) = &mut self.smoothing_mesh {
+                    running.smoothing.stop();
+                }
+                return Ok(Outcome {
+                    script: None,
+                    message: "stopping at the end of this round".to_string(),
+                    view_changed: false,
+                });
+            }
+            _ => self.finish_mesh_smoothing(),
+        }
         match command {
             Command::Undo => return self.undo(),
             Command::SetHistory { steps } => return Ok(self.set_history(steps)),
@@ -1511,6 +1563,130 @@ impl Session {
     fn drop_mesh(&mut self) {
         if self.mesh.take().is_some() {
             self.mesh_generation += 1;
+        }
+    }
+
+    /// Set a stepwise mesh smoothing up. One already under way ends first.
+    fn begin_mesh_smoothing(&mut self, rounds: u32, share: f64) -> Result<Outcome, SessionError> {
+        self.finish_mesh_smoothing();
+        let Some(mesh) = &self.mesh else {
+            return Err(SessionError::BadCommand(
+                "there is no mesh to smooth: mesh the blocking first".to_string(),
+            ));
+        };
+        let smoothing = self.blocking.mesh_smoothing(mesh, rounds, share);
+        let mut before = self.capture()?;
+        before.mesh = Some(mesh.clone());
+        self.smoothing_mesh = Some(Stepping {
+            smoothing,
+            before,
+            share,
+        });
+        Ok(Outcome {
+            script: None,
+            message: format!("smoothing the mesh — round 1 of {rounds}"),
+            view_changed: false,
+        })
+    }
+
+    /// The next slice of the mesh smoothing under way, and how far it has
+    /// got; the whole of what it did, once it is over.
+    fn step_mesh_smoothing(&mut self, budget: usize) -> Outcome {
+        let Session {
+            blocking: _,
+            geometry,
+            composites,
+            mesh,
+            smoothing_mesh,
+            ..
+        } = self;
+        let (Some(running), Some(mesh)) = (smoothing_mesh.as_mut(), mesh.as_mut()) else {
+            // A smoothing of a mesh that is not there any more is over.
+            *smoothing_mesh = None;
+            return Outcome {
+                script: None,
+                message: "no smoothing under way".to_string(),
+                view_changed: false,
+            };
+        };
+        let model = geometry.as_deref().map(|g| Model::new(g, composites));
+        let (round, _) = running.smoothing.rounds();
+        let done = running
+            .smoothing
+            .advance(&mut mesh.points, budget.max(1), |on, at| {
+                model.as_ref().and_then(|m| m.project(on.dim, on.tag, at))
+            });
+        // Drawn again at the end of every round, not of every slice: the
+        // skin of a big mesh is a lot to send for a slice's worth of change.
+        if running.smoothing.rounds().0 != round {
+            self.mesh_generation += 1;
+        }
+        if done {
+            return self.record_mesh_smoothing();
+        }
+        let running = self.smoothing_mesh.as_ref().expect("under way");
+        let (round, rounds) = running.smoothing.rounds();
+        Outcome {
+            script: None,
+            message: format!(
+                "smoothing the mesh — round {} of {rounds}, {:.0}%",
+                round + 1,
+                running.smoothing.through() * 100.0
+            ),
+            view_changed: false,
+        }
+    }
+
+    /// End a mesh smoothing under way, with the round it is in.
+    fn finish_mesh_smoothing(&mut self) {
+        let Some(running) = &mut self.smoothing_mesh else {
+            return;
+        };
+        running.smoothing.stop();
+        // Ended by the round it is in, which the stop asked for, and then
+        // recorded: the last step is the one that takes it away.
+        while self.smoothing_mesh.is_some() {
+            self.step_mesh_smoothing(usize::MAX);
+        }
+    }
+
+    /// A stepwise mesh smoothing that has ended, journaled as the rounds it
+    /// ran and made a step of undo.
+    fn record_mesh_smoothing(&mut self) -> Outcome {
+        let Some(running) = self.smoothing_mesh.take() else {
+            return Outcome {
+                script: None,
+                message: "no smoothing under way".to_string(),
+                view_changed: false,
+            };
+        };
+        let (rounds, _) = running.smoothing.rounds();
+        let written = Command::SmoothMesh {
+            rounds,
+            share: running.share,
+            stepwise: false,
+        };
+        let line = script::line(&written);
+        self.journal.push(written);
+        if self.steps > 0 {
+            self.push(running.before);
+        }
+        self.mesh_generation += 1;
+        let furthest = running.smoothing.furthest();
+        let quality = self.mesh.as_ref().map(quality_line).unwrap_or_default();
+        Outcome {
+            script: Some(line),
+            message: if furthest == 0.0 {
+                format!("mesh already settled; {quality}")
+            } else {
+                format!(
+                    "mesh smoothed {rounds} time{} by {:.0}% — the furthest any node went was \
+                     {furthest:.4}; {quality}",
+                    if rounds == 1 { "" } else { "s" },
+                    running.share * 100.0,
+                )
+            },
+            view_changed: false,
         }
     }
 
@@ -2689,7 +2865,7 @@ impl Session {
                     view_changed: false,
                 })
             }
-            Command::SmoothMesh { rounds, share } => {
+            Command::SmoothMesh { rounds, share, .. } => {
                 let Session {
                     blocking,
                     geometry,
@@ -2850,6 +3026,9 @@ impl Session {
             Command::Undo | Command::SetHistory { .. } => Err(SessionError::BadCommand(
                 "undo and set_history are handled before this".to_string(),
             )),
+            Command::SmoothMeshStep { .. } | Command::SmoothMeshStop => Err(
+                SessionError::BadCommand("a smoothing's steps are handled before this".to_string()),
+            ),
             Command::GlueFaces { first, second } => {
                 let (first, second) = (CellId::from_raw(first), CellId::from_raw(second));
                 // The geometry has to be lent to the glue rather than asked
@@ -4313,11 +4492,23 @@ impl Session {
     /// one just built.
     fn mesh_json(&self) -> serde_json::Value {
         match &self.mesh {
-            Some(mesh) => serde_json::json!({
-                "generation": self.mesh_generation,
-                "nodes": mesh.points.len(),
-                "hexes": mesh.hexes.len(),
-            }),
+            Some(mesh) => {
+                let mut json = serde_json::json!({
+                    "generation": self.mesh_generation,
+                    "nodes": mesh.points.len(),
+                    "hexes": mesh.hexes.len(),
+                });
+                // How far a stepwise smoothing of it has got.
+                if let Some(running) = &self.smoothing_mesh {
+                    let (round, rounds) = running.smoothing.rounds();
+                    json["smoothing"] = serde_json::json!({
+                        "round": round,
+                        "rounds": rounds,
+                        "through": running.smoothing.through(),
+                    });
+                }
+                json
+            }
             None => serde_json::json!({ "generation": self.mesh_generation }),
         }
     }
