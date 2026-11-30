@@ -179,6 +179,19 @@ of which are just as near.
 Then it is **pulled onto** what it was classified on. Saying a node is on a
 corner and leaving it a millimeter away would be a label rather than a fact.
 
+## Inside the blocking
+
+An edge or a face **inside** the blocking is on nothing, whatever its ends
+are on: a face with a block on each side, and an edge every face round
+which is one. They are in the material, and every entity of the geometry
+is on its boundary.
+
+The ends cannot tell. A block sliced off-centre along a cylinder has a
+chord across the inside where the cuts meet, with both ends on the wall —
+and an edge with two ends on the wall goes on the wall. Pulled onto it,
+the two blocks either side fold over the same part of the wall, and the
+mesh inside them turns inside out.
+
 ## How an edge is classified
 
 Never by proximity. An edge goes on the **lowest-dimensional entity

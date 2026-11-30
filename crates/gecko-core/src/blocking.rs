@@ -2569,6 +2569,22 @@ impl Blocking {
     }
 
     pub fn reclassify(&mut self, settle: impl Fn(Settling<'_>) -> Option<On>) {
+        // Inside the blocking is inside the model: a face with a block on
+        // each side, and an edge every face round which is one, are in the
+        // material, and every entity of the geometry is on its boundary.
+        // Their ends say nothing about that — a chord across a cylinder
+        // has both ends on the wall, and pulled onto it, the two blocks
+        // either side of it fold over the same part of the wall.
+        let inner = |face: &Face| face.sides.iter().flatten().count() == 2;
+        let mut outside: HashSet<EdgeId> = HashSet::new();
+        let mut bounding: HashSet<EdgeId> = HashSet::new();
+        for (_, face) in self.faces.iter() {
+            bounding.extend(face.edges);
+            if !inner(face) {
+                outside.extend(face.edges);
+            }
+        }
+
         // Edges from their two ends, then faces from their four edges — in
         // that order, because each level consumes the one below it. Decided
         // first and written after, so that a face reads the edges as this
@@ -2577,7 +2593,7 @@ impl Blocking {
             .edges
             .iter()
             .map(|(id, edge)| {
-                if edge.free {
+                if edge.free || (bounding.contains(&id) && !outside.contains(&id)) {
                     return (id, None);
                 }
                 let [a, b] = edge.ends.map(|n| self.nodes.get(n).expect("live"));
@@ -2621,7 +2637,7 @@ impl Blocking {
             .faces
             .iter()
             .map(|(id, face)| {
-                if face.free {
+                if face.free || inner(face) {
                     return (id, None);
                 }
                 let sides: Vec<Option<On>> = face

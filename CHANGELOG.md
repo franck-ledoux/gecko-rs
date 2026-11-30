@@ -3,6 +3,14 @@
 Versions are what a reader can download, and this is what they get. Dates are
 the day a tag was cut.
 
+## Unreleased
+
+- An edge or a face inside the blocking is on nothing. A chord across a
+  cylinder, where two cuts meet inside it, has both ends on the wall and
+  was put on it; pulled onto the wall, the blocks either side of it folded
+  over the same part of it, thousands of cells inside out, and a degree
+  raised made their inner faces wrong.
+
 ## 0.3.2
 
 - The control-net switches moved from the settings panel to the display
