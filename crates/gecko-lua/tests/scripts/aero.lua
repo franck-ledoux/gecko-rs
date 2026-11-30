@@ -130,3 +130,48 @@ for _, n in ipairs(gecko.nodes()) do
 end
 gecko.mesh({ segments = 2 })
 assert(gecko.quality().inverted == 0, "cells inside out")
+
+-- A cylinder, whose rims fold the front by a right angle all the way
+-- round: `drum.msh` is a cylinder of radius one and height two, surface 1,
+-- in a sphere of radius 6, surface 2. The box round it cut four times
+-- along each axis, its outside put on it: the box's top and bottom edges
+-- go onto the rims, sixteen edges a rim.
+gecko.reset()
+gecko.load_geometry(FIXTURES .. "/drum.msh")
+gecko.box_geometry({ surfaces = { 1 }, margin = 0 })
+for axis = 1, 3 do
+  halve(axis)
+  halve(axis)
+end
+outside = {}
+for _, f in ipairs(gecko.faces()) do
+  local c = f.center
+  if math.abs(math.abs(c[1]) - 1) < 1e-9 or math.abs(math.abs(c[2]) - 1) < 1e-9 or math.abs(math.abs(c[3]) - 1) < 1e-9 then
+    outside[#outside + 1] = f.id
+  end
+end
+assert(#outside == 96, #outside .. " faces outside")
+gecko.classify_face(outside, 2, 1, { down = true })
+
+-- Without the patterns: a block a face, layer after layer.
+said = gecko.aero_block({ vehicle = { 1 }, far = { 2 }, layers = 4, first = 0.05, insertions = false })
+assert(not said:find("folds"), said)
+assert(gecko.stats().blocks == 4 * 96, "four shells of 96 blocks: " .. gecko.stats().blocks)
+gecko.undo()
+
+-- With them: on the second layer, a block on each of the 32 edges of the
+-- rims, which puts two more faces on the front for each — so 64 more
+-- blocks on each of the two layers after.
+said = gecko.aero_block({ vehicle = { 1 }, far = { 2 }, layers = 4, first = 0.05 })
+local _, corners = said:gsub("a corner round a loop of 16 edges", "")
+assert(corners == 2, said)
+assert(gecko.stats().blocks == 96 + (96 + 32) + 2 * (96 + 64), "blocks: " .. gecko.stats().blocks)
+for _, b in ipairs(gecko.blocking().blocks) do
+  assert(b.jacobian > 0.1, "block " .. b.id .. " has a corner of " .. b.jacobian)
+end
+-- The far field still takes the whole of the last layer.
+for _, f in ipairs(gecko.faces()) do
+  if radius(f.center) > 5.5 then
+    assert(f.on and f.on.tag == 2, "a face of the far field on " .. tostring(f.on and f.on.tag))
+  end
+end

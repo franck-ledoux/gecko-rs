@@ -245,6 +245,7 @@ pub fn open(lua: &Lua, kernel: Rc<dyn Kernel>) -> mlua::Result<()> {
                 "first",
                 "resolution",
                 "smoothing",
+                "insertions",
             ],
         ))
     })?;

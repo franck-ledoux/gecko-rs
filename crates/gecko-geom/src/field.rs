@@ -574,6 +574,69 @@ impl Fields {
         None
     }
 
+    /// From `p`, along the direction, as far as the grid knows it: to where
+    /// the way leaves it or stops climbing. For a node going to the far
+    /// field, which is put onto it after: within a cell of the wall the
+    /// field is read off the wall's own nodes and may give out short of
+    /// any level asked for. Nothing if it does not get anywhere.
+    pub fn follow_far(&self, p: [f64; 3]) -> Option<[f64; 3]> {
+        let h = self.step / 2.0;
+        let mut at = p;
+        let mut phi = self.phi_at(at)?;
+        let mut moved = false;
+        let most = 4 * (self.size[0] + self.size[1] + self.size[2]);
+        for _ in 0..most {
+            let Some(next) = self.rk4(at, h) else { break };
+            let Some(there) = self.phi_at(next) else {
+                break;
+            };
+            if there <= phi {
+                break;
+            }
+            at = next;
+            phi = there;
+            moved = true;
+        }
+        moved.then_some(at)
+    }
+
+    /// From `p`, straight along `way`, to where `phi` is `level` — where a
+    /// pattern puts the nodes it adds, each along a direction of its own
+    /// rather than the field's. Steps of half a cell, the last cut by
+    /// bisection; nothing if the ray leaves the fluid, or stops climbing,
+    /// before it gets there.
+    pub fn reach(&self, p: [f64; 3], way: [f64; 3], level: f64) -> Option<[f64; 3]> {
+        let way = unit(way)?;
+        let h = self.step / 2.0;
+        let mut at = p;
+        let mut phi = self.phi_at(at)?;
+        if phi >= level {
+            return Some(at);
+        }
+        let most = 4 * (self.size[0] + self.size[1] + self.size[2]);
+        for _ in 0..most {
+            let next = add(at, way, h);
+            let there = self.phi_at(next)?;
+            if there >= level {
+                let (mut a, mut b) = (0.0, 1.0);
+                for _ in 0..40 {
+                    let m = 0.5 * (a + b);
+                    match self.phi_at(lerp(at, next, m)) {
+                        Some(v) if v < level => a = m,
+                        _ => b = m,
+                    }
+                }
+                return Some(lerp(at, next, b));
+            }
+            if there <= phi {
+                return None;
+            }
+            at = next;
+            phi = there;
+        }
+        None
+    }
+
     fn rk4(&self, p: [f64; 3], h: f64) -> Option<[f64; 3]> {
         let k1 = self.flow_at(p)?;
         let k2 = self.flow_at(add(p, k1, h / 2.0))?;

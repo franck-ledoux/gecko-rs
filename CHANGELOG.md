@@ -5,12 +5,14 @@ the day a tag was cut.
 
 ## Unreleased
 
-- **Blocking around a vehicle**: `gecko.aero_block{ vehicle, far, layers,
-  first }` fills the fluid between a vehicle and a far-field surface with
+- **Blocking around a vehicle**: `gecko.aero_block{ vehicle, far, layers, first }` fills the fluid between a vehicle and a far-field surface with
   layers of blocks, from the faces on the vehicle outwards — the
-  advancing-front method of Claire Roche's thesis, first part: the layers
-  without insertions. The fields it is steered by live on a grid, and
-  `gecko.export_fields` writes them for ParaView.
+  advancing-front method of Claire Roche's thesis. The fields it is
+  steered by live on a grid, and `gecko.export_fields` writes them for
+  ParaView. Where the front folds round a closed loop — the rim of a
+  cylinder, a groove, the edge of a plate — the second layer inserts or
+  merges blocks: a corner, an end or a reversal; where folds meet at a node
+  it does not yet.
 
 ## 0.3.3
 
@@ -328,8 +330,7 @@ the day a tag was cut.
   between its own triangles, so a coarsely faceted cylinder is no crease.
 - **A merge is drawn and picked as one entity**, in one color, named by its
   pieces; the seams and corners it swallowed are not drawn.
-- **A face is laid down on what it covers.** `classify_face(…, { down =
-  true })`, and `A` on picked faces, takes the face's corners onto the rim
+- **A face is laid down on what it covers.** `classify_face(…, { down = true })`, and `A` on picked faces, takes the face's corners onto the rim
   of the surfaces and its sides along it, in the same gesture.
 
 ## 0.2.5
@@ -344,8 +345,7 @@ Blocks are picked as blocks.
 - **A pillowing round a set of blocks.** The pillow surface is their
   boundary and the layer goes towards them, checked as any other. Their
   faces on the outer boundary are part of it unless *pillowing blocks takes
-  their outer faces* is unticked. `gecko.pillow_blocks(blocks, { outer =
-  … })` from a script; `gecko.remove_blocks(blocks)` takes several away.
+  their outer faces* is unticked. `gecko.pillow_blocks(blocks, { outer = … })` from a script; `gecko.remove_blocks(blocks)` takes several away.
 - **A pillow surface of faces has its sides found.** The page says the side
   of the first face only, the one it was clicked from, and the kernel
   carries it across the rest; a closed surface given none takes its inside.

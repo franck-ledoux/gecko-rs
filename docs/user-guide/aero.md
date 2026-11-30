@@ -38,6 +38,7 @@ gecko.aero_block{ vehicle = {1}, far = {2}, layers = 4, first = 0.05 }
 | `first`      | —       | how thick the first layer is, in the geometry's units                      |
 | `resolution` | 64      | nodes of the field's grid along the far field's longest side               |
 | `smoothing`  | 4       | rounds of smoothing on the direction the layers are laid along; 0 for none |
+| `insertions` | true    | blocks inserted or merged where the front folds, on the second layer       |
 
 ## What it does
 
@@ -53,6 +54,22 @@ gecko.aero_block{ vehicle = {1}, far = {2}, layers = 4, first = 0.05 }
    to the layer's level: even steps of `φ` from where the first layer got
    to, the last one on the far field and classified on it.
 
+Where the front **folds** — round the rim of a cylinder, along a groove,
+round the edge of a plate — blocks laid one per face either open a gap or
+crush into each other. With `insertions`, the second layer lays patterns
+there instead:
+
+- a **corner**, a convex fold of 45° to 135°: a block standing on each
+  edge of the fold, in the gap;
+- an **end**, a concave one: the two faces at each edge merged into one
+  block;
+- a **reversal**, a fold of 135° or more, the front turning right back:
+  two blocks round each edge.
+
+The message says which, and how long each loop is. Only **closed loops**
+of one kind are laid yet: a fold that meets others at a node — the corner
+of a box — waits for the node patterns, and is laid one block per face.
+
 The fields it was steered by can be looked at in ParaView:
 
 ```lua
@@ -61,10 +78,9 @@ gecko.export_fields("fields.vtk")   -- inner, outer, phi, the direction, and wha
 
 ## What it does not do yet
 
-- **No insertions.** Every layer has as many blocks as the faces on the
-  vehicle, so the blocks grow with the far field: fine round a sphere or a
-  capsule, stretched round anything with corners or long and thin. The
-  patterns that insert and merge blocks where the front folds come next.
+- **Insertions on loops only.** Where folds meet at a node there is
+  nothing to lay yet, and the blocks grow with the far field: fine round a
+  sphere, a capsule or a cylinder, stretched round anything with corners.
 - **No curving.** The faces on the vehicle are flat and the vehicle is
   not: where it bulges between two nodes by more than the first layer is
   thick, the mesh puts the face onto the vehicle and the cells of the first

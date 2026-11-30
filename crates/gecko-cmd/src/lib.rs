@@ -30,7 +30,9 @@ use crate::groups::{GroupError, Groups};
 use gecko_core::ids::CellId;
 /// The measures a mesh's quality is read in, by the names a script uses.
 pub use gecko_core::Metric;
-use gecko_core::{cube_corners, Blocking, BlockingError, Mesh, On, Smoothing, SEGMENTS};
+use gecko_core::{
+    cube_corners, Blocking, BlockingError, Fold, Mesh, On, Smoothing, Toward, SEGMENTS,
+};
 use gecko_geom::model::GeometryError;
 use gecko_geom::{BoundsError, Composites, Geometry, Model};
 use serde::{Deserialize, Serialize};
@@ -282,6 +284,33 @@ fn default_resolution() -> u32 {
 }
 
 /// Rounds of diffusion on the direction the layers are laid along.
+/// What the patterns of a blocking round a vehicle did, for its message.
+fn looped(loops: &[(Fold, usize)]) -> String {
+    if loops.is_empty() {
+        return String::new();
+    }
+    let said: Vec<String> = loops
+        .iter()
+        .map(|(fold, edges)| {
+            let what = match fold {
+                Fold::Corner => "a corner",
+                Fold::End => "an end",
+                Fold::Reversal => "a reversal",
+                Fold::Side => "a side",
+            };
+            format!("{what} round a loop of {edges} edges")
+        })
+        .collect();
+    format!(
+        "; blocks inserted or merged where the front folds: {}",
+        said.join(", ")
+    )
+}
+
+fn default_insertions() -> bool {
+    true
+}
+
 fn default_flow_smoothing() -> u32 {
     4
 }
@@ -658,7 +687,9 @@ pub enum Command {
     /// `vehicle` and `far` are surfaces of the geometry, by tag; the front
     /// is every face on the outside of the model that is on the vehicle.
     /// The first layer is `first` thick; the others are laid at even steps
-    /// of the share of the way to the far field, the last one on it.
+    /// of the share of the way to the far field, the last one on it. With
+    /// `insertions`, the second layer — when it is not the last — lays the
+    /// patterns of the loops where the front folds.
     AeroBlock {
         vehicle: Vec<i32>,
         far: Vec<i32>,
@@ -669,6 +700,8 @@ pub enum Command {
         resolution: u32,
         #[serde(default = "default_flow_smoothing")]
         smoothing: u32,
+        #[serde(default = "default_insertions")]
+        insertions: bool,
     },
     /// Smooth the next `budget` nodes of a stepwise mesh smoothing.
     SmoothMeshStep {
@@ -1688,6 +1721,7 @@ impl Session {
     }
 
     /// See [`Command::AeroBlock`].
+    #[allow(clippy::too_many_arguments)]
     fn aero_block(
         &mut self,
         vehicle: &[i32],
@@ -1696,6 +1730,7 @@ impl Session {
         first: f64,
         resolution: u32,
         smoothing: u32,
+        insertions: bool,
     ) -> Result<Outcome, SessionError> {
         use gecko_geom::field::{Asked, Fields, Soup};
         if layers < 2 {
@@ -1898,12 +1933,31 @@ impl Session {
         // has only the wall's nodes; the last layer is put onto it after.
         const LAST: f64 = 0.97;
         let step = (LAST - reached) / f64::from(layers - 1);
+        // The patterns go on the second layer, as in the thesis: the first
+        // is too thin to fold into, and the last has the far field to lie
+        // on.
+        let mut loops: Vec<(Fold, usize)> = Vec::new();
         for layer in 2..=layers {
             let level = reached + step * f64::from(layer - 1);
             let mark = self.blocking.corner_mark();
-            front = self
-                .blocking
-                .lay_layer(&front, |_, p| fields.follow(p, level))?;
+            let reach = |p: [f64; 3], way: [f64; 3]| fields.reach(p, way, level);
+            let folding = insertions && layer == 2 && layer < layers;
+            // The last layer is put onto the far field after: where the
+            // field gives out within a cell of it, as far as it goes will do.
+            let laid = self.blocking.lay_folding_layer(
+                &front,
+                |_, p| {
+                    let there = fields.follow(p, level);
+                    if layer == layers {
+                        there.or_else(|| fields.follow_far(p))
+                    } else {
+                        there
+                    }
+                },
+                folding.then_some(&reach as Toward<'_>),
+            )?;
+            front = laid.outer;
+            loops.extend(laid.loops);
             made.extend(self.blocking.nodes_since(mark));
         }
 
@@ -1972,15 +2026,16 @@ impl Session {
                 size[0],
                 size[1],
                 size[2],
-            ) + &if bulge > first {
-                format!(
+            ) + &looped(&loops)
+                + &if bulge > first {
+                    format!(
                     ". The vehicle bulges up to {bulge:.3} from the faces on it, more than the \
                      first layer's {first}: its cells fold until the blocks are curved — a finer \
                      front, or a thicker first layer"
                 )
-            } else {
-                String::new()
-            },
+                } else {
+                    String::new()
+                },
             view_changed: true,
         })
     }
@@ -3207,7 +3262,10 @@ impl Session {
                 first,
                 resolution,
                 smoothing,
-            } => self.aero_block(&vehicle, &far, layers, first, resolution, smoothing),
+                insertions,
+            } => self.aero_block(
+                &vehicle, &far, layers, first, resolution, smoothing, insertions,
+            ),
             Command::SmoothMesh { rounds, share, .. } => {
                 let Session {
                     blocking,

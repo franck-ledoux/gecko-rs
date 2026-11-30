@@ -175,3 +175,46 @@ fn a_streamline_goes_straight_out_to_its_level() {
         }
     }
 }
+
+#[test]
+fn a_ray_goes_its_own_way_to_the_level() {
+    // Not along the field: across it, at 45° to the radius, and stopping
+    // where phi reaches the level all the same.
+    let f = fields(48, 4);
+    let from = [1.3, 0.0, 0.0];
+    let way = [1.0, 1.0, 0.0];
+    let to = f.reach(from, way, 0.5).expect("a way out");
+    let want = A + 0.5 * (B - A);
+    assert!(
+        (radius(to) - want).abs() < 0.05 * (B - A),
+        "radius {}",
+        radius(to)
+    );
+    // On the ray, not on the radius through the start.
+    assert!(
+        (to[1] - (to[0] - 1.3)).abs() < 1e-9,
+        "off the ray at {to:?}"
+    );
+    assert!(to[2].abs() < 1e-9, "off the ray at {to:?}");
+    // A way with no length is no way.
+    assert!(f.reach(from, [0.0; 3], 0.5).is_none());
+}
+
+#[test]
+fn as_far_as_the_field_goes_is_by_the_far_field() {
+    // Within a cell of the far field the grid reads the wall's own nodes,
+    // either side of it: as far as the streamline gets is by the far field
+    // — on whichever side — and on the radius. It is put onto the far
+    // field after.
+    let f = fields(48, 4);
+    let dir = [0.0, 0.6, 0.8];
+    let to = f.follow_far(dir.map(|x| x * 1.3)).expect("somewhere");
+    let cell = 2.0 * B / 47.0;
+    assert!(
+        (radius(to) - B).abs() < 2.0 * cell,
+        "stopped at radius {}",
+        radius(to)
+    );
+    let cos = (0..3).map(|k| to[k] / radius(to) * dir[k]).sum::<f64>();
+    assert!(cos > 0.995, "turned by {} degrees", cos.acos().to_degrees());
+}

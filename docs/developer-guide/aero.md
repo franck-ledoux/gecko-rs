@@ -73,19 +73,41 @@ geometry**, named by its tags, as the vehicle is.
 
 1. **The fields** — *done.* The grid, the exact distances, φ, its gradient and its
    smoothing, and streamlines by fourth-order Runge–Kutta to a level of φ.
-   Seen in the page as level sets. Tested on a sphere inside a sphere,
-   where φ is known: `(r − a) / (b − a)`.
+   Written for ParaView by `gecko.export_fields`; not drawn in the page
+   yet. Tested on a sphere inside a sphere, where φ is known:
+   `(r − a) / (b − a)`.
+
 1. **Layers without patterns** — *done*, as `gecko.aero_block`. One block per face of the front, the
    layers at their levels, the last one on the far field and classified on
    it, then smoothing. A convex vehicle — a sphere, a capsule — is blocked
    end to end.
-1. **The front classified, and the edge patterns** — corner, end,
-   reversal — from the angle between the two faces of each edge of the
-   front, oriented along the field: corner in \[45°, 135°), reversal in
-   \[135°, 225°), end in \[225°, 315°), side otherwise, and side wherever
-   insertions are not allowed.
+
+1. **The front classified, and the edge patterns** — *done for loops.*
+   Each edge of the front is named by the angle between the normals of
+   its two faces, oriented the way its nodes go: corner in \[45°, 135°)
+   where the fold is convex, end there where it is concave, reversal from
+   135°, side otherwise. An edge gets its pattern only on a closed **loop**
+   of edges of its kind — a node of it with exactly two folded edges, both
+   of the kind — of more than four edges, and, for an end, four faces round
+   each node; a path that stops at a node where folds meet waits for the
+   node patterns. On a loop:
+
+   - a **corner** splits each node in three — one out along the faces on
+     each side, one between — and lays a block on each edge, standing on
+     it: the front grows by two rows;
+   - an **end** lays one block on the two faces at each edge, and the
+     nodes beside the loop go where the loop's own nodes were going: the
+     front loses two rows;
+   - a **reversal** splits each node in five and lays two blocks on each
+     edge, round the fold: four rows.
+
+   As in GMDS, only the second layer has patterns, and only when it is not
+   the last. Every node a pattern adds is put on the layer's level along a
+   straight line of its own (`Fields::reach`), not along the field.
+
 1. **The node patterns**, and the choice of which paths of singular edges
    to keep.
+
 1. **The mesh**: the cells graded towards the wall from the size of the
    first one, a degree of the curved blocks chosen per block, and CGNS.
 

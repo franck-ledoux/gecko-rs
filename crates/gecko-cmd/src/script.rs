@@ -311,12 +311,18 @@ pub fn line(command: &Command) -> String {
             first,
             resolution,
             smoothing,
+            insertions,
         } => format!(
             "gecko.aero_block{{ vehicle = {}, far = {}, layers = {layers}, first = {}, \
-             resolution = {resolution}, smoothing = {smoothing} }}",
+             resolution = {resolution}, smoothing = {smoothing}{} }}",
             tags(vehicle),
             tags(far),
-            number(*first)
+            number(*first),
+            if *insertions {
+                ""
+            } else {
+                ", insertions = false"
+            }
         ),
         Command::Undo => "gecko.undo()".to_string(),
         // Never journaled: a stepwise smoothing is written as the rounds
