@@ -163,14 +163,62 @@ fn an_edge_the_front_turns_right_back_on_gets_two_blocks_round_it() {
     sound(&b, &laid.outer);
 }
 
+/// A box of blocks from `cuts[0]` to the last cut along each axis, cut
+/// into a grid at the others.
+fn grid(cuts: &[f64]) -> Blocking {
+    let (low, high) = (cuts[0], *cuts.last().unwrap());
+    let mut b = Blocking::new().unwrap();
+    b.add_block(cube_corners([low; 3], high - low)).unwrap();
+    for axis in 0..3 {
+        for w in cuts.windows(2).take(cuts.len() - 2) {
+            let (from, at) = (w[0], w[1]);
+            let edge = b
+                .edges()
+                .find(|(_, p, q, _)| {
+                    let (p, q) = (b.position(*p).unwrap(), b.position(*q).unwrap());
+                    let near = |x: f64, y: f64| (x - y).abs() < 1e-9;
+                    (0..3).all(|k| k == axis || near(p[k], q[k]))
+                        && near(p[axis].min(q[axis]), from)
+                        && near(p[axis].max(q[axis]), high)
+                })
+                .map(|(e, p, q, _)| (e, b.position(p).unwrap(), b.position(q).unwrap()))
+                .expect("an edge to cut");
+            // The share of the way from the edge's first end.
+            let (edge, p, q) = edge;
+            b.split_sheet(edge, (at - p[axis]) / (q[axis] - p[axis]))
+                .unwrap();
+        }
+    }
+    b
+}
+
+/// The faces with a block on one side only.
+fn outside(b: &Blocking) -> Vec<CellId> {
+    let mut count: std::collections::BTreeMap<CellId, usize> = Default::default();
+    for block in b.blocks() {
+        for side in b.faces_of(block) {
+            *count.entry(side.face).or_default() += 1;
+        }
+    }
+    count
+        .into_iter()
+        .filter(|(_, n)| *n == 1)
+        .map(|(f, _)| f)
+        .collect()
+}
+
 #[test]
-fn folds_that_meet_three_at_a_node_are_left_to_the_node_patterns() {
-    // A cube's edges are all corners, but they meet three at a time at its
-    // corners: paths, not loops, which wait for the node patterns.
+fn where_three_corners_meet_a_block_fills_the_corner() {
+    // A cube's edges are all corners, and they meet three at a time at its
+    // corners: a block on each face, on each edge and on each corner — the
+    // cube grown into three by three by three.
     let mut b = Blocking::new().unwrap();
     let block = b.add_block(cube_corners([0.0; 3], 1.0)).unwrap();
     let front: Vec<CellId> = b.faces_of(block).iter().map(|s| s.face).collect();
-    let toward = |p: [f64; 3], _: [f64; 3]| Some(p);
+    let toward = |p: [f64; 3], way: [f64; 3]| {
+        let u = unit(way);
+        Some([0, 1, 2].map(|k| p[k] + 0.4 * u[k]))
+    };
     let laid = b
         .lay_folding_layer(
             &front,
@@ -179,7 +227,147 @@ fn folds_that_meet_three_at_a_node_are_left_to_the_node_patterns() {
         )
         .expect("a layer");
     assert!(laid.loops.is_empty(), "{:?}", laid.loops);
-    assert_eq!(b.nb_blocks(), 1 + 6);
+    assert_eq!(laid.meets, vec![(Fold::Corner, 12, 8)]);
+    assert_eq!(b.nb_blocks(), 1 + 6 + 12 + 8);
+    assert_eq!(laid.outer.len(), 6 * 9);
+    sound(&b, &laid.outer);
+}
+
+#[test]
+fn a_box_cut_in_a_grid_has_paths_of_corners_between_its_corners() {
+    let mut b = grid(&[-1.5, -0.5, 0.5, 1.5]);
+    let front = outside(&b);
+    assert_eq!(front.len(), 6 * 9);
+    let toward = |p: [f64; 3], way: [f64; 3]| {
+        let u = unit(way);
+        Some([0, 1, 2].map(|k| p[k] + 0.5 * u[k]))
+    };
+    let laid = b
+        .lay_folding_layer(&front, |_, p| Some(p.map(|x| 1.4 * x)), Some(&toward))
+        .expect("a layer");
+    assert_eq!(laid.meets, vec![(Fold::Corner, 12 * 3, 8)]);
+    // Three blocks along each edge of the box, one at each corner.
+    assert_eq!(b.nb_blocks(), 27 + front.len() + 12 * 3 + 8);
+    assert_eq!(laid.outer.len(), 6 * 5 * 5);
+    sound(&b, &laid.outer);
+}
+
+#[test]
+fn where_three_ends_meet_their_three_faces_make_one_block() {
+    // The fluid inside a hollow in a box: its edges are ends, meeting
+    // three at a time at its corners, and every node goes halfway to the
+    // middle.
+    let mut b = grid(&[-2.5, -1.5, -0.5, 0.5, 1.5, 2.5]);
+    for block in b.blocks() {
+        let p = b.hexes().into_iter().find(|h| h.block == block).unwrap();
+        let inside = p
+            .corners
+            .iter()
+            .all(|n| b.position(*n).unwrap().iter().all(|x| x.abs() <= 1.5));
+        if inside {
+            b.remove_block(block).unwrap();
+        }
+    }
+    assert_eq!(b.nb_blocks(), 125 - 27);
+    let front: Vec<CellId> = outside(&b)
+        .into_iter()
+        .filter(|f| {
+            let (nodes, _) = b.face_cells(*f).unwrap();
+            nodes
+                .iter()
+                .all(|n| b.position(*n).unwrap().iter().all(|x| x.abs() <= 1.5))
+        })
+        .collect();
+    assert_eq!(front.len(), 6 * 9);
+    let toward = |p: [f64; 3], _: [f64; 3]| Some(p);
+    let laid = b
+        .lay_folding_layer(&front, |_, p| Some(p.map(|x| 0.5 * x)), Some(&toward))
+        .expect("a layer");
+    assert_eq!(laid.meets, vec![(Fold::End, 12 * 3, 8)]);
+    // A block on each face in the middle of a side, one on the middle
+    // edge of each edge of the hollow, one at each corner: the six faces
+    // left are a box half the size.
+    assert_eq!(b.nb_blocks(), 125 - 27 + 6 + 12 + 8);
+    assert_eq!(laid.outer.len(), 6);
+    sound(&b, &laid.outer);
+}
+
+#[test]
+fn a_hollow_too_small_for_its_ends_is_laid_a_block_a_face() {
+    // A hollow of one block: its six faces would each be eaten at all
+    // four of its corners, so nothing is merged.
+    let mut b = grid(&[-1.5, -0.5, 0.5, 1.5]);
+    let middle = b
+        .hexes()
+        .into_iter()
+        .find(|h| {
+            h.corners
+                .iter()
+                .all(|n| b.position(*n).unwrap().iter().all(|x| x.abs() <= 0.5))
+        })
+        .unwrap()
+        .block;
+    b.remove_block(middle).unwrap();
+    let front: Vec<CellId> = outside(&b)
+        .into_iter()
+        .filter(|f| {
+            let (nodes, _) = b.face_cells(*f).unwrap();
+            nodes
+                .iter()
+                .all(|n| b.position(*n).unwrap().iter().all(|x| x.abs() <= 0.5))
+        })
+        .collect();
+    assert_eq!(front.len(), 6);
+    let toward = |p: [f64; 3], _: [f64; 3]| Some(p);
+    let laid = b
+        .lay_folding_layer(&front, |_, p| Some(p.map(|x| 0.5 * x)), Some(&toward))
+        .expect("a layer");
+    assert!(laid.meets.is_empty(), "{:?}", laid.meets);
+    assert_eq!(b.nb_blocks(), 26 + 6);
+    sound(&b, &laid.outer);
+}
+
+#[test]
+fn folds_of_different_kinds_that_meet_are_left_alone() {
+    // An L of three blocks: the edge inside the L is an end, and it meets
+    // corners at both its nodes.
+    let mut b = grid(&[0.0, 1.0, 2.0]);
+    let gone = b
+        .hexes()
+        .into_iter()
+        .find(|h| {
+            h.corners.iter().all(|n| {
+                let p = b.position(*n).unwrap();
+                p[0] >= 1.0 && p[1] >= 1.0
+            })
+        })
+        .unwrap()
+        .block;
+    b.remove_block(gone).unwrap();
+    // Half the grid: the blocks in the upper layer go too.
+    for h in b.hexes() {
+        if h.corners.iter().all(|n| b.position(*n).unwrap()[2] >= 1.0) {
+            b.remove_block(h.block).unwrap();
+        }
+    }
+    assert_eq!(b.nb_blocks(), 3);
+    let front = outside(&b);
+    let toward = |p: [f64; 3], _: [f64; 3]| Some(p);
+    let laid = b
+        .lay_folding_layer(
+            &front,
+            |_, p| {
+                Some([
+                    p[0] + 0.2 * (p[0] - 0.8),
+                    p[1] + 0.2 * (p[1] - 0.8),
+                    p[2] + 0.2 * (p[2] - 0.5),
+                ])
+            },
+            Some(&toward),
+        )
+        .expect("a layer");
+    assert!(laid.loops.is_empty() && laid.meets.is_empty(), "{laid:?}");
+    assert_eq!(b.nb_blocks(), 3 + front.len());
     sound(&b, &laid.outer);
 }
 

@@ -66,9 +66,17 @@ there instead:
 - a **reversal**, a fold of 135° or more, the front turning right back:
   two blocks round each edge.
 
-The message says which, and how long each loop is. Only **closed loops**
-of one kind are laid yet: a fold that meets others at a node — the corner
-of a box — waits for the node patterns, and is laid one block per face.
+Where three folds of one kind meet at a node it lays one more:
+
+- three corners — a box's corner seen from outside: a block filling the
+  corner, between the blocks of its three edges;
+- three ends — a box's corner seen from inside: the three faces there
+  made one block.
+
+The message says which, how many edges, and how many such nodes. Folds
+of **different kinds** meeting at a node — the inside edge of an L,
+between two corners — are not laid yet: those are laid one block per
+face, and so is every fold connected to them.
 
 The fields it was steered by can be looked at in ParaView:
 
@@ -78,9 +86,10 @@ gecko.export_fields("fields.vtk")   -- inner, outer, phi, the direction, and wha
 
 ## What it does not do yet
 
-- **Insertions on loops only.** Where folds meet at a node there is
-  nothing to lay yet, and the blocks grow with the far field: fine round a
-  sphere, a capsule or a cylinder, stretched round anything with corners.
+- **No insertions where folds of different kinds meet.** Round a box or
+  a cylinder the patterns are laid; round an L, a step or a fin, the folds
+  meet corners with ends, nothing is laid there, and the blocks are
+  stretched as the front grows.
 - **No curving.** The faces on the vehicle are flat and the vehicle is
   not: where it bulges between two nodes by more than the first layer is
   thick, the mesh puts the face onto the vehicle and the cells of the first

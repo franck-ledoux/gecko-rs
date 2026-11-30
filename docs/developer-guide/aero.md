@@ -105,8 +105,27 @@ geometry**, named by its tags, as the vehicle is.
    the last. Every node a pattern adds is put on the layer's level along a
    straight line of its own (`Fields::reach`), not along the field.
 
-1. **The node patterns**, and the choice of which paths of singular edges
-   to keep.
+1. **The node patterns** — *done where three folds of one kind meet.*
+   The folded edges are taken a connected set at a time, and a set is
+   laid when every node of it is on two of its edges — a path — or on
+   three, all its edges are of one kind, and the front is plain round
+   each node: as many sides round it as folded edges through it, one
+   face a side where three meet. Then:
+
+   - where three **corners** meet — a box's corner seen from outside —
+     the node is split in seven: one out along each of its three sides,
+     one between each two, and one between all three, the apex; a block
+     stands on each edge as on a loop, and one more fills the corner
+     between the three edges' blocks. The front gains three faces there;
+   - where three **ends** meet — a box's corner seen from inside — its
+     three faces and the node where that node goes make one block, and the
+     nodes next to it on the paths, with the nodes beside them, go there
+     too: the paths' blocks then meet it face to face. A path of ends
+     needs three edges at least between two such nodes.
+
+   A set with nodes where folds of different kinds meet — the inside edge
+   of an L, between two corners — or with reversals meeting is left alone,
+   and laid a block a face; GMDS has patterns for those.
 
 1. **The mesh**: the cells graded towards the wall from the size of the
    first one, a degree of the curved blocks chosen per block, and CGNS.

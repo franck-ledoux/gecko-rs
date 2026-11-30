@@ -11,8 +11,9 @@ the day a tag was cut.
   steered by live on a grid, and `gecko.export_fields` writes them for
   ParaView. Where the front folds round a closed loop — the rim of a
   cylinder, a groove, the edge of a plate — the second layer inserts or
-  merges blocks: a corner, an end or a reversal; where folds meet at a node
-  it does not yet.
+  merges blocks: a corner, an end or a reversal. Where three folds of one
+  kind meet — a box's corner, from outside or from inside — it does too;
+  where folds of different kinds meet, not yet.
 
 ## 0.3.3
 

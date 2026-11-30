@@ -283,34 +283,39 @@ fn default_resolution() -> u32 {
     64
 }
 
-/// Rounds of diffusion on the direction the layers are laid along.
 /// What the patterns of a blocking round a vehicle did, for its message.
-fn looped(loops: &[(Fold, usize)]) -> String {
-    if loops.is_empty() {
-        return String::new();
-    }
+fn looped(loops: &[(Fold, usize)], meets: &[(Fold, usize, usize)]) -> String {
+    let name = |fold: &Fold| match fold {
+        Fold::Corner => ("a corner", "corners"),
+        Fold::End => ("an end", "ends"),
+        Fold::Reversal => ("a reversal", "reversals"),
+        Fold::Side => ("a side", "sides"),
+    };
     let said: Vec<String> = loops
         .iter()
-        .map(|(fold, edges)| {
-            let what = match fold {
-                Fold::Corner => "a corner",
-                Fold::End => "an end",
-                Fold::Reversal => "a reversal",
-                Fold::Side => "a side",
-            };
-            format!("{what} round a loop of {edges} edges")
-        })
+        .map(|(fold, edges)| format!("{} round a loop of {edges} edges", name(fold).0))
+        .chain(meets.iter().map(|(fold, edges, nodes)| {
+            format!(
+                "{} along {edges} edges, meeting three at a time at {nodes} nodes",
+                name(fold).1
+            )
+        }))
         .collect();
+    if said.is_empty() {
+        return String::new();
+    }
     format!(
         "; blocks inserted or merged where the front folds: {}",
         said.join(", ")
     )
 }
 
+/// Patterns where the front folds, unless told otherwise.
 fn default_insertions() -> bool {
     true
 }
 
+/// Rounds of diffusion on the direction the layers are laid along.
 fn default_flow_smoothing() -> u32 {
     4
 }
@@ -1937,6 +1942,7 @@ impl Session {
         // is too thin to fold into, and the last has the far field to lie
         // on.
         let mut loops: Vec<(Fold, usize)> = Vec::new();
+        let mut meets: Vec<(Fold, usize, usize)> = Vec::new();
         for layer in 2..=layers {
             let level = reached + step * f64::from(layer - 1);
             let mark = self.blocking.corner_mark();
@@ -1958,6 +1964,7 @@ impl Session {
             )?;
             front = laid.outer;
             loops.extend(laid.loops);
+            meets.extend(laid.meets);
             made.extend(self.blocking.nodes_since(mark));
         }
 
@@ -2026,7 +2033,7 @@ impl Session {
                 size[0],
                 size[1],
                 size[2],
-            ) + &looped(&loops)
+            ) + &looped(&loops, &meets)
                 + &if bulge > first {
                     format!(
                     ". The vehicle bulges up to {bulge:.3} from the faces on it, more than the \

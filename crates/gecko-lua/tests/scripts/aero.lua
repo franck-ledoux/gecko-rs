@@ -175,3 +175,37 @@ for _, f in ipairs(gecko.faces()) do
     assert(f.on and f.on.tag == 2, "a face of the far field on " .. tostring(f.on and f.on.tag))
   end
 end
+
+-- A box: `crate.msh` is a cube of side two, surface 1, in a sphere of
+-- radius 6, surface 2. The box round it, cut the same, is on it face for
+-- face, and every edge of it is a corner: paths of corners, four edges
+-- long, meeting three at a time at its eight corners.
+gecko.reset()
+gecko.load_geometry(FIXTURES .. "/crate.msh")
+gecko.box_geometry({ surfaces = { 1 }, margin = 0 })
+for axis = 1, 3 do
+  halve(axis)
+  halve(axis)
+end
+outside = {}
+for _, f in ipairs(gecko.faces()) do
+  local c = f.center
+  if math.abs(math.abs(c[1]) - 1) < 1e-9 or math.abs(math.abs(c[2]) - 1) < 1e-9 or math.abs(math.abs(c[3]) - 1) < 1e-9 then
+    outside[#outside + 1] = f.id
+  end
+end
+gecko.classify_face(outside, 2, 1, { down = true })
+said = gecko.aero_block({ vehicle = { 1 }, far = { 2 }, layers = 4, first = 0.05 })
+assert(said:find("corners along 48 edges, meeting three at a time at 8 nodes", 1, true), said)
+-- A block on each of the 48 edges and the 8 corners, on the second layer:
+-- the front then has two more faces an edge and three a corner.
+local grown = 96 + 2 * 48 + 3 * 8
+assert(gecko.stats().blocks == 96 + (96 + 48 + 8) + 2 * grown, "blocks: " .. gecko.stats().blocks)
+for _, b in ipairs(gecko.blocking().blocks) do
+  assert(b.jacobian > 0.1, "block " .. b.id .. " has a corner of " .. b.jacobian)
+end
+for _, f in ipairs(gecko.faces()) do
+  if radius(f.center) > 5.5 then
+    assert(f.on and f.on.tag == 2, "a face of the far field on " .. tostring(f.on and f.on.tag))
+  end
+end
