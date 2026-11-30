@@ -3,7 +3,7 @@
 Versions are what a reader can download, and this is what they get. Dates are
 the day a tag was cut.
 
-## Unreleased
+## 0.3.2
 
 - The control-net switches moved from the settings panel to the display
   drawer, in a **Control nets** section of their own.
