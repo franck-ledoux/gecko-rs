@@ -65,6 +65,67 @@ free, but the topology is the small part; the frames above are needed
 either way, because the structured algorithms need a hexahedron to work
 on, and on a map they would be written again from nothing.
 
+## A dart interface over the cells
+
+A combinatorial map is still the model this structure is closest to, and
+with no hurry to change, storing one may well be worth it — on four
+conditions: a map of our own with plain `u32` betas and attributes per
+cell rather than per dart; **stable cell ids** kept by every operation,
+because scripts, undo, groups and the curved shapes all name cells; a
+migration behind the same `Blocking` interface, checked by differential
+tests between the two engines, as the move to cells was; and the frames
+above, which a map does not give either.
+
+The way to keep that door open without paying for it now: **darts
+computed, not stored.**
+
+**A dart** is an edge of a face as one block sees it: the face, which of
+its two sides, and the place in its cycle read from that side.
+
+```rust
+pub struct Dart {
+    face: FaceId,
+    side: u8, // 0 or 1: whose view of the face
+    at: u16,  // the place in the face's cycle, as that side reads it
+}
+```
+
+A hex block has twenty-four of them, six faces of four — the darts a
+3-map gives it. A face of a patch, with no block either side, has its
+side-0 darts and nothing beyond them.
+
+**The three betas**, each derived from what is stored:
+
+| beta | goes to                                                           | costs                               |
+| ---- | ----------------------------------------------------------------- | ----------------------------------- |
+| β1   | the next edge round the same face, the same side                  | O(1)                                |
+| β2   | the other face **of the same block** at that edge, the other way  | a look through the block's faces    |
+| β3   | the same edge on the other side of the face — the block next door | O(1); free where that side is empty |
+
+and the orbits are the usual ones: a face ⟨β1, β3⟩, a block ⟨β1, β2⟩, an
+edge ⟨β2, β3⟩, a node ⟨βi∘βj, i < j⟩.
+
+**What it gives.** Algorithms can be written as dart walks from the
+start: a sheet is the darts parallel to an edge, crossed from block to
+block by β3 and turned within one by β1 β1; a chord is the walk through
+opposite faces. The orientation question — which way a shared face is
+wound for each block — is answered once, inside β3, instead of in every
+operation. And a T-junction costs nothing here: its faces are ordinary
+quadrangles, each shared by two blocks.
+
+**What it does not cost.** No memory: nothing is stored that is not
+stored already, bar what the derived cache keeps to make β2 quick. No
+renaming: a dart is made of cell ids, which do not change, so the
+attributes stay on the cells and nothing has to follow a representative
+dart round the map. Edits stay cell operations; `sew3`, if it is wanted
+as a name, is `glue_faces`.
+
+**What it leaves for later.** A stored map makes every beta a read and
+sewing a primitive edit. If, after phase 3, most of the code is written
+as dart walks, storing the darts becomes a change **inside** the
+structure, behind an interface already shaped for them — and the
+differential tests are what say the two agree.
+
 ## Meshing
 
 - **A framed block is meshed structured**, as now. A hanging node adds one
@@ -107,7 +168,8 @@ message that names the cell, never a silent skip.
 ## The plan
 
 1. **The structure generalised, nothing else.** Variable faces and
-   blocks, frames, `validate()`, snapshot and footprint. Every existing
+   blocks, frames, the dart interface, `validate()`, snapshot and
+   footprint. Every existing
    test and script passes unchanged, and the footprint of a hex model
    stays where it is. *1.5–2 weeks.*
 1. **Polygons and polyhedra you can make and see.** `add_polyhedron`,
