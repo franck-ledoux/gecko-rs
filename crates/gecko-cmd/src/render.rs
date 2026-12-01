@@ -20,7 +20,7 @@
 //! whole of the anti-aliasing. Nothing here is fast for its own sake: a
 //! picture of a thirty-thousand-cell mesh takes a fraction of a second.
 
-use gecko_core::{Blocking, Mesh};
+use gecko_core::{Blocking, CellId, Mesh};
 use gecko_geom::{Composites, Geometry, Model, CORNER, CURVE, SURFACE};
 use serde_json::Value;
 
@@ -42,6 +42,10 @@ pub struct Options {
     pub mesh_color: Coloring,
     /// Cells whose scaled Jacobian is below this, drawn over everything.
     pub below: Option<f64>,
+    /// A plane `n · x = d`, as `[n, d]`: what is on the side `n` points to
+    /// is left out — blocks, cells and triangles, by their middles — and
+    /// what is left is drawn whole, its insides where the cut opened them.
+    pub cut: Option<[f64; 4]>,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -182,6 +186,27 @@ impl Options {
             show,
             mesh_color,
             below: number("below"),
+            cut: match asked.get("cut") {
+                None | Some(Value::Null) => None,
+                Some(Value::Array(items))
+                    if items.len() == 4 && items.iter().all(Value::is_number) =>
+                {
+                    let c: Vec<f64> = items.iter().filter_map(Value::as_f64).collect();
+                    if norm([c[0], c[1], c[2]]) == 0.0 {
+                        return Err(
+                            "cut {nx, ny, nz, d}: the normal is a direction, and nought is none"
+                                .into(),
+                        );
+                    }
+                    Some([c[0], c[1], c[2], c[3]])
+                }
+                Some(_) => {
+                    return Err(
+                        "cut is four numbers {nx, ny, nz, d}: what is beyond n · x = d is left out"
+                            .into(),
+                    )
+                }
+            },
         })
     }
 }
@@ -213,7 +238,17 @@ pub fn render(scene: &Scene, options: &Options) -> Picture {
     let mut canvas = Canvas::new(w, h);
     let show = options.show;
     let model = scene.geometry.map(|g| Model::new(g, scene.composites));
-    let blocks = (show.blocks || show.labels).then(|| ViewBuffer::of(scene.blocking, None));
+    // Kept by a cut: whatever has its middle on the near side of it.
+    let kept = |points: &[[f64; 3]]| match options.cut {
+        None => true,
+        Some([a, b, c, d]) => {
+            let k = points.len() as f64;
+            let m = [0, 1, 2].map(|i| points.iter().map(|p| p[i]).sum::<f64>() / k);
+            a * m[0] + b * m[1] + c * m[2] <= d
+        }
+    };
+    let blocks = (options.cut.is_none() && (show.blocks || show.labels))
+        .then(|| ViewBuffer::of(scene.blocking, None));
 
     // --- what is where, in the world --------------------------------------
     let mut opaque: Vec<Tri> = Vec::new();
@@ -235,6 +270,9 @@ pub fn render(scene: &Scene, options: &Options) -> Picture {
                         p: t.map(|n| nodes[n as usize]),
                         color,
                     };
+                    if !kept(&tri.p) {
+                        continue;
+                    }
                     if faded {
                         ghost.push(tri)
                     } else {
@@ -329,13 +367,67 @@ pub fn render(scene: &Scene, options: &Options) -> Picture {
         }
     }
 
+    // Cut, the blocks are drawn as what is left of them: each kept block's
+    // faces that no other kept block has, flat, with their edges.
+    if options.cut.is_some() && (show.blocks || show.labels) {
+        let hexes = scene.blocking.hexes();
+        let at = |n: CellId| scene.blocking.position(n).unwrap_or([0.0; 3]);
+        let left: Vec<&gecko_core::cells::Hex> =
+            hexes.iter().filter(|h| kept(&h.corners.map(at))).collect();
+        let mut count: std::collections::HashMap<CellId, usize> = Default::default();
+        for hex in &left {
+            for face in hex.faces {
+                *count.entry(face).or_default() += 1;
+            }
+        }
+        for hex in &left {
+            let p = hex.corners.map(at);
+            for (slot, corners) in gecko_core::HEX_FACES.iter().enumerate() {
+                if count[&hex.faces[slot]] != 1 {
+                    continue;
+                }
+                let q = corners.map(|c| p[c]);
+                if show.blocks && !show.mesh {
+                    let color = palette(hex.block.get().unwrap_or(0) as i32);
+                    opaque.push(Tri {
+                        p: [q[0], q[1], q[2]],
+                        color,
+                    });
+                    opaque.push(Tri {
+                        p: [q[0], q[2], q[3]],
+                        color,
+                    });
+                }
+                if show.blocks {
+                    for k in 0..4 {
+                        lines.push(Line {
+                            a: q[k],
+                            b: q[(k + 1) % 4],
+                            color: [10, 10, 10],
+                            width: 2.5,
+                            alpha: 1.0,
+                        });
+                    }
+                }
+                frame.extend_from_slice(&q);
+            }
+            if show.labels {
+                labels.push((
+                    scale(&p.iter().fold([0.0; 3], |s, x| plus(s, *x)), 0.125),
+                    format!("B{}", hex.block),
+                ));
+            }
+        }
+    }
+
     let mut flagged = 0;
     let mut overlay: Vec<Tri> = Vec::new();
     let mut overlay_lines: Vec<Line> = Vec::new();
     if let Some(mesh) = scene.mesh {
         let quality = mesh.quality();
         if show.mesh {
-            let (quads, cells) = mesh.skin_cells();
+            let (quads, cells) =
+                mesh.skin_cells_of(|h| kept(&mesh.hexes[h].map(|n| mesh.points[n as usize])));
             for (q, h) in quads.iter().zip(&cells) {
                 let p = q.map(|n| mesh.points[n as usize]);
                 let color = match options.mesh_color {
@@ -371,7 +463,9 @@ pub fn render(scene: &Scene, options: &Options) -> Picture {
                 [2, 3, 7, 6],
                 [3, 0, 4, 7],
             ];
-            for (h, q) in quality.iter().enumerate().filter(|(_, q)| **q < threshold) {
+            for (h, q) in quality.iter().enumerate().filter(|(h, q)| {
+                **q < threshold && kept(&mesh.hexes[*h].map(|n| mesh.points[n as usize]))
+            }) {
                 flagged += 1;
                 let corners = mesh.hexes[h].map(|n| mesh.points[n as usize]);
                 let color = if *q < 0.0 { [120, 0, 0] } else { [225, 30, 30] };
@@ -1034,6 +1128,61 @@ mod tests {
     }
 
     #[test]
+    fn a_cut_leaves_out_what_is_beyond_it_and_frames_the_rest() {
+        // Two cubes three apart along x, the plane x = 2 between them.
+        let mut blocking = Blocking::new().unwrap();
+        blocking
+            .add_block(gecko_core::cube_corners([0.0; 3], 1.0))
+            .unwrap();
+        blocking
+            .add_block(gecko_core::cube_corners([3.0, 0.0, 0.0], 1.0))
+            .unwrap();
+        let colors: Vec<[u8; 3]> = blocking
+            .blocks()
+            .iter()
+            .map(|b| palette(b.get().unwrap() as i32))
+            .collect();
+        let composites = Composites::new();
+        let scene = Scene {
+            blocking: &blocking,
+            geometry: None,
+            composites: &composites,
+            mesh: None,
+        };
+        let show = Show {
+            blocks: true,
+            ..Show::default()
+        };
+        let near =
+            |a: [u8; 3], b: [u8; 3]| (0..3).all(|k| (i32::from(a[k]) - i32::from(b[k])).abs() <= 2);
+        let seen = |p: &Picture, color: [u8; 3]| {
+            (0..200).any(|x| (0..100).any(|y| near(pixel(p, x, y), color)))
+        };
+        let both = render(
+            &scene,
+            &Options::parse(
+                &json!({ "view": "front", "width": 200, "height": 100 }),
+                show,
+            )
+            .unwrap(),
+        );
+        assert!(seen(&both, colors[0]) && seen(&both, colors[1]));
+        let cut = Options::parse(
+            &json!({ "view": "front", "width": 200, "height": 100, "cut": [1, 0, 0, 2] }),
+            show,
+        )
+        .unwrap();
+        let one = render(&scene, &cut);
+        // The first cube, framed alone: the middle of the picture is it.
+        assert!(
+            near(pixel(&one, 100, 50), colors[0]),
+            "{:?}",
+            pixel(&one, 100, 50)
+        );
+        assert!(!seen(&one, colors[1]));
+    }
+
+    #[test]
     fn a_bad_option_says_what_would_do() {
         let none = Show::default();
         assert!(Options::parse(&json!({ "view": "sideways" }), none)
@@ -1051,6 +1200,12 @@ mod tests {
         assert!(Options::parse(&json!({ "color": "pink" }), none)
             .unwrap_err()
             .contains("quality"));
+        assert!(Options::parse(&json!({ "cut": [1, 0, 0] }), none)
+            .unwrap_err()
+            .contains("four numbers"));
+        assert!(Options::parse(&json!({ "cut": [0, 0, 0, 1] }), none)
+            .unwrap_err()
+            .contains("nought"));
     }
 
     #[test]

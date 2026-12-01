@@ -67,6 +67,8 @@ nav:
       - Blocking around a vehicle: user-guide/aero.md
       - Scripting: user-guide/scripting.md
       - Scripts run by programs: user-guide/programs.md
+  - Tutorials:
+      - Blocking round a vehicle: tutorials/aero/index.md
   - Developer Guide:
       - Architecture: developer-guide/architecture.md
       - The cellular structure: developer-guide/cellular.md

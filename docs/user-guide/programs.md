@@ -148,6 +148,14 @@ one; the **blocks** over a faded geometry when there are blocks; and the
 | `color`            | the mesh by `"quality"` or by `"block"`                                                                               | `"quality"`             |
 | `below`            | cells whose scaled Jacobian is below this, drawn red over everything, wherever they are                               | none                    |
 | `center`, `radius` | frame on this ball rather than on everything drawn — a close-up                                                       | everything              |
+| `cut`              | `{nx, ny, nz, d}`: what has its middle beyond the plane `n · x = d`, on the side `n` points to, left out — a section  | nothing                 |
+
+A **cut** leaves out the blocks, the cells and the triangles of the
+geometry whose middles are beyond the plane, and draws what is left whole:
+the inside of the blocking and of the mesh where the cut opened them, each
+block or cell entire rather than sliced. `cut = {0, -1, 0, 0}` with
+`view = "front"` leaves out the half towards the camera — the section at
+`y = 0`, seen square on.
 
 Labels read `S` for a surface, `C` for a curve, `P` for a corner and `B` for
 a block, then the tag: the same numbers `gecko.geometry()` and

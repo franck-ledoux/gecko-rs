@@ -3,7 +3,9 @@
 `gecko.aero_block` fills the fluid between a vehicle and the far field round
 it with blocks, **layer by layer**, from the vehicle outwards. It is the
 advancing-front method of Claire Roche's thesis; how it is built here, and
-what is still to come, is in [the design note](../developer-guide/aero.md).
+what is still to come, is in [the design note](../developer-guide/aero.md),
+and [the tutorial](../tutorials/aero/index.md) goes through it on a
+sphere, a cylinder and a box, with pictures.
 
 ```lua
 gecko.load_geometry("capsule.msh")      -- the vehicle, and the far field round it
@@ -16,13 +18,21 @@ gecko.aero_block{ vehicle = {1}, far = {2}, layers = 4, first = 0.05 }
 - **A geometry with both surfaces in it**: the vehicle, and the far field
   — a sphere, a box, an ellipsoid round it. Each is named by its surface
   tags; a merge of several surfaces is named by its own tag.
+- **Sharp edges as curves.** A faceted surface is read as something
+  smooth, and an edge inside one surface is rounded off — by as much as a
+  first layer is thick, and the cells along it turn inside out. Each side
+  of a sharp edge a surface of its own, the edge a curve, a corner where
+  three meet a point.
 - **Quadrangles on the vehicle**, which are where the blocks start: every
   face on the outside of the model that is classified on the vehicle. Two
   ways to have them:
   - **a patch** laid on the vehicle — faces with no block either side;
   - **the outside of a blocking** put on it — a box round the vehicle, cut
-    into a grid and its outer faces classified on the vehicle with
-    `{ down = true }`. Those blocks are inside the vehicle, not in the
+    into a grid and its outside put on the vehicle: its outer faces laid
+    down on it with `{ down = true }` when the vehicle is one smooth
+    surface, or node by node onto its corners, curves and surfaces when it
+    has sharp edges — as [the tutorial](../tutorials/aero/index.md) does.
+    Those blocks are inside the vehicle, not in the
     fluid, and **they are taken away** once the layers are laid: while they
     stay, the faces on the vehicle have a block on each side and are taken
     for the inside of the model. The message says how many went; undo puts
@@ -82,7 +92,11 @@ face, and so is every fold connected to them.
 **The cells near the wall.** A boundary layer wants cells far thinner at
 the wall than anywhere else: `wall` is how thick the first one is, and
 the cells across the first layer grow from it by the one ratio that fills
-the layer.
+the layer. Each layer beyond starts with a cell as long as the last one
+under it, and grows by its own ratio to its top: no jump in size from one
+layer to the next. How many cells a layer has is its sheet's —
+`gecko.set_segments` on one of its edges, or the mesh's `segments` — and
+the grading follows whatever it is when the mesh is made.
 
 ```lua
 gecko.aero_block{ vehicle = {1}, far = {2}, layers = 4, first = 0.1, wall = 0.002 }
@@ -106,8 +120,3 @@ gecko.export_fields("fields.vtk")   -- inner, outer, phi, the direction, and wha
   thick, the mesh puts the face onto the vehicle and the cells of the first
   layer fold. The message says when, and by how much — a finer front, or a
   thicker first layer, until the blocks are curved.
-- **Graded across the first layer only.** With `wall`, the cells across
-  the first layer start that thin and grow by one ratio to its top; the
-  layers beyond are spaced evenly, so the cells jump in size there. How
-  many cells the first layer has is its sheet's: `gecko.set_segments` on
-  one of its edges.

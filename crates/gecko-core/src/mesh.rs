@@ -101,6 +101,12 @@ impl Mesh {
     /// by its place in [`Mesh::hexes`], so that anything measured per
     /// hexahedron can be shown on the skin.
     pub fn skin_cells(&self) -> (Vec<[u32; 4]>, Vec<usize>) {
+        self.skin_cells_of(|_| true)
+    }
+
+    /// The skin of some of the hexahedra only — those `keep` says, by their
+    /// place in [`Mesh::hexes`]: what a cut through the mesh shows.
+    pub fn skin_cells_of(&self, keep: impl Fn(usize) -> bool) -> (Vec<[u32; 4]>, Vec<usize>) {
         // Four corners of each face of a hexahedron, wound outward.
         const FACES: [[usize; 4]; 6] = [
             [0, 3, 2, 1],
@@ -114,6 +120,9 @@ impl Mesh {
         // either side however it is wound.
         let mut seen: HashMap<[u32; 4], (usize, usize)> = HashMap::new();
         for (h, hex) in self.hexes.iter().enumerate() {
+            if !keep(h) {
+                continue;
+            }
             for (f, corners) in FACES.iter().enumerate() {
                 let mut key = corners.map(|c| hex[c]);
                 key.sort_unstable();
@@ -125,6 +134,9 @@ impl Mesh {
         // Walked in order rather than over the map, so the answer does not
         // depend on the order a hash map happened to hand things back in.
         for (h, hex) in self.hexes.iter().enumerate() {
+            if !keep(h) {
+                continue;
+            }
             for (f, corners) in FACES.iter().enumerate() {
                 let mut key = corners.map(|c| hex[c]);
                 key.sort_unstable();
@@ -326,6 +338,52 @@ pub fn geometric(n: u32, first: f64) -> Vec<f64> {
     out
 }
 
+/// The graded edges of a blocking, as the mesher reads them.
+#[derive(Default)]
+struct Lines {
+    /// Each one's start, length, cells, and how its first cell is told.
+    edges: HashMap<CellId, (CellId, f64, u32, crate::blocking::Grading)>,
+    /// The graded edges that end at each node, growing towards it.
+    ending_at: HashMap<CellId, Vec<CellId>>,
+}
+
+impl Lines {
+    /// How long an edge's first cell is: as it says, or as the last cells
+    /// of the edges ending where it starts — whose own first cells are
+    /// worked out the same way, down the line. None for an edge that
+    /// continues nothing, which is then spaced evenly; and for a loop of
+    /// edges each continuing the next, which has no start.
+    fn first_cell(&self, edge: CellId, memo: &mut HashMap<CellId, Option<f64>>) -> Option<f64> {
+        if let Some(known) = memo.get(&edge) {
+            return *known;
+        }
+        let &(start, _, _, grading) = self.edges.get(&edge)?;
+        // Nothing yet, so that a loop back to this edge finds nothing.
+        memo.insert(edge, None);
+        let first = match grading {
+            crate::blocking::Grading::First(first) => Some(first),
+            crate::blocking::Grading::Continue => {
+                let lasts: Vec<f64> = self
+                    .ending_at
+                    .get(&start)
+                    .into_iter()
+                    .flatten()
+                    .filter(|below| **below != edge)
+                    .filter_map(|below| {
+                        let first = self.first_cell(*below, memo)?;
+                        let (_, length, n, _) = self.edges[below];
+                        let s = geometric(n, first / length);
+                        Some(length * (1.0 - s[n.max(1) as usize - 1]))
+                    })
+                    .collect();
+                (!lasts.is_empty()).then(|| lasts.iter().sum::<f64>() / lasts.len() as f64)
+            }
+        };
+        memo.insert(edge, first);
+        first
+    }
+}
+
 fn lerp(a: [f64; 3], b: [f64; 3], t: f64) -> [f64; 3] {
     [0, 1, 2].map(|k| a[k] + (b[k] - a[k]) * t)
 }
@@ -389,18 +447,32 @@ impl Blocking {
             .iter()
             .map(|(edge, [from, _], ..)| (*edge, *from))
             .collect();
-        // The graded edges' shares, from the first of their two ends: the
-        // first cell's length is along the chord.
+        // The graded edges: where each starts, how long it is along its
+        // chord, how many cells, and how its first is told; and which end
+        // where each node is.
+        let mut lines: Lines = Lines::default();
+        for (edge, [from, to], ..) in &along {
+            let Some((start, grading)) = self.edge_grading(*edge) else {
+                continue;
+            };
+            let (p, q) = (at[from], at[to]);
+            let length = (0..3).map(|k| (q[k] - p[k]).powi(2)).sum::<f64>().sqrt();
+            if length <= 0.0 {
+                continue;
+            }
+            let end = if start == *from { *to } else { *from };
+            lines.ending_at.entry(end).or_default().push(*edge);
+            lines
+                .edges
+                .insert(*edge, (start, length, cuts(*edge), grading));
+        }
+        // Their shares, from the first of their two ends.
+        let mut memo = HashMap::new();
         let graded: HashMap<CellId, Vec<f64>> = along
             .iter()
-            .filter_map(|(edge, [from, to], ..)| {
-                let (start, first) = self.edge_grading(*edge)?;
-                let (p, q) = (at[from], at[to]);
-                let length = (0..3).map(|k| (q[k] - p[k]).powi(2)).sum::<f64>().sqrt();
-                if length <= 0.0 {
-                    return None;
-                }
-                let n = cuts(*edge);
+            .filter_map(|(edge, [from, _], ..)| {
+                let first = lines.first_cell(*edge, &mut memo)?;
+                let (start, length, n, _) = lines.edges[edge];
                 let g = geometric(n, first / length);
                 Some((
                     *edge,

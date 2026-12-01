@@ -3,7 +3,7 @@
 //! following them.
 
 use gecko_core::mesh::geometric;
-use gecko_core::{cube_corners, Blocking, CellId};
+use gecko_core::{cube_corners, Blocking, CellId, Grading};
 
 #[test]
 fn the_shares_start_with_the_first_cell_and_grow_by_one_ratio() {
@@ -49,8 +49,11 @@ fn graded_cube(first: f64, from_top: bool) -> (Blocking, CellId) {
             q
         };
         let high = if low == p { q } else { p };
-        b.set_edge_grading(e, Some((if from_top { high } else { low }, first)))
-            .unwrap();
+        b.set_edge_grading(
+            e,
+            Some((if from_top { high } else { low }, Grading::First(first))),
+        )
+        .unwrap();
     }
     (b, block)
 }
@@ -99,8 +102,12 @@ fn a_grading_is_refused_from_a_node_off_the_edge_and_taken_back() {
         .map(|(n, _)| n)
         .find(|n| *n != p && *n != q)
         .unwrap();
-    assert!(b.set_edge_grading(edge, Some((other, 0.1))).is_err());
-    assert!(b.set_edge_grading(edge, Some((p, 0.0))).is_err());
+    assert!(b
+        .set_edge_grading(edge, Some((other, Grading::First(0.1))))
+        .is_err());
+    assert!(b
+        .set_edge_grading(edge, Some((p, Grading::First(0.0))))
+        .is_err());
     for (e, ..) in b.edges().collect::<Vec<_>>() {
         b.set_edge_grading(e, None).unwrap();
     }
@@ -178,6 +185,129 @@ fn over_a_curved_bottom_the_first_cells_stay_thin_across_faces_and_blocks() {
                     p[c]
                 );
             }
+        }
+    }
+}
+
+/// A column of three unit blocks, one on another, and its four edges up
+/// cut at each level: three edges a line, bottom to top.
+fn column() -> (Blocking, Vec<Vec<(CellId, CellId)>>) {
+    let mut b = Blocking::new().unwrap();
+    let mut corners = cube_corners([0.0; 3], 1.0);
+    for c in &mut corners[4..] {
+        c[2] = 3.0;
+    }
+    b.add_block(corners).unwrap();
+    for h in [1.0, 2.0] {
+        let (edge, p, q) = b
+            .edges()
+            .find_map(|(e, p, q, _)| {
+                let (x, y) = (b.position(p).unwrap(), b.position(q).unwrap());
+                (x[0] == y[0] && x[1] == y[1] && x[2].min(y[2]) < h && x[2].max(y[2]) > h)
+                    .then_some((e, x, y))
+            })
+            .unwrap();
+        b.split_sheet(edge, (h - p[2]) / (q[2] - p[2])).unwrap();
+    }
+    assert_eq!(b.nb_blocks(), 3);
+    // Each level's edges up, with the node each starts at.
+    let mut levels = vec![Vec::new(); 3];
+    for (e, p, q, _) in b.edges() {
+        let (x, y) = (b.position(p).unwrap(), b.position(q).unwrap());
+        if x[0] == y[0] && x[1] == y[1] {
+            let (low, z) = if x[2] < y[2] { (p, x[2]) } else { (q, y[2]) };
+            levels[z.round() as usize].push((e, low));
+        }
+    }
+    (b, levels)
+}
+
+/// The gaps between the heights the mesh's points are on, bottom to top.
+fn gaps(b: &Blocking, segments: u32) -> Vec<f64> {
+    let mesh = b.mesh(segments, |_, _| None);
+    let mut z: Vec<f64> = mesh.points.iter().map(|p| p[2]).collect();
+    z.sort_by(f64::total_cmp);
+    z.dedup_by(|a, b| (*a - *b).abs() < 1e-9);
+    z.windows(2).map(|w| w[1] - w[0]).collect()
+}
+
+#[test]
+fn edges_that_continue_the_grading_grow_on_from_the_one_below() {
+    let (mut b, levels) = column();
+    for (e, low) in &levels[0] {
+        b.set_edge_grading(*e, Some((*low, Grading::First(0.01))))
+            .unwrap();
+    }
+    for level in &levels[1..] {
+        for (e, low) in level {
+            b.set_edge_grading(*e, Some((*low, Grading::Continue)))
+                .unwrap();
+        }
+    }
+    // The middle block cut finer: the line goes on all the same.
+    b.set_sheet_segments(levels[1][0].0, 5).unwrap();
+    let g = gaps(&b, 10);
+    assert_eq!(g.len(), 25);
+    assert!((g[0] - 0.01).abs() < 1e-9);
+    // Across each level, a cell as long as the one under it.
+    for at in [10, 15] {
+        assert!(
+            (g[at] - g[at - 1]).abs() < 1e-9,
+            "{} after {} at cell {at}",
+            g[at],
+            g[at - 1]
+        );
+    }
+    // And growing within each block.
+    for w in g[..10].windows(2) {
+        assert!(w[1] > w[0]);
+    }
+}
+
+#[test]
+fn an_edge_that_continues_nothing_is_even() {
+    // The bottom ones continue what ends where they start — nothing — and
+    // so do the others, all the way up: every cell the same.
+    let (mut b, levels) = column();
+    for level in &levels {
+        for (e, low) in level {
+            b.set_edge_grading(*e, Some((*low, Grading::Continue)))
+                .unwrap();
+        }
+    }
+    for gap in gaps(&b, 10) {
+        assert!((gap - 0.1).abs() < 1e-9, "{gap}");
+    }
+}
+
+#[test]
+fn a_loop_of_edges_each_going_on_from_the_last_is_even() {
+    // Round the bottom of a cube, each edge from where the one before it
+    // ends: none of them starts anywhere, and the mesher does not go round
+    // for ever looking.
+    let mut b = Blocking::new().unwrap();
+    b.add_block(cube_corners([0.0; 3], 1.0)).unwrap();
+    let ring = [[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]];
+    let node = |b: &Blocking, xy: [f64; 2]| {
+        b.nodes()
+            .find(|(_, p)| p[0] == xy[0] && p[1] == xy[1] && p[2] == 0.0)
+            .unwrap()
+            .0
+    };
+    for k in 0..4 {
+        let (from, to) = (node(&b, ring[k]), node(&b, ring[(k + 1) % 4]));
+        let edge = b
+            .edges()
+            .find(|(_, p, q, _)| (*p == from && *q == to) || (*p == to && *q == from))
+            .unwrap()
+            .0;
+        b.set_edge_grading(edge, Some((from, Grading::Continue)))
+            .unwrap();
+    }
+    let mesh = b.mesh(4, |_, _| None);
+    for p in &mesh.points {
+        for x in &p[..2] {
+            assert!(((x * 4.0).round() - x * 4.0).abs() < 1e-9, "{p:?}");
         }
     }
 }

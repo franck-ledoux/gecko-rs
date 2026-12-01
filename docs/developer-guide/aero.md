@@ -135,13 +135,22 @@ geometry**, named by its tags, as the vehicle is.
    four edges of a block — rather than taken even: over a curved wall an
    even share puts the first row of points a tenth of the bow off it, and
    the first cell, a thousandth thick, inside out. A blocking with no
-   graded edge is meshed exactly as before. `aero_block` grades the first
-   layer's edges off the vehicle with `wall`.
+   graded edge is meshed exactly as before.
 
-   Still to come: grading on through the layers beyond the first, so that
-   the cells do not jump in size at its top; and a degree of the curved
-   blocks chosen per block. The mesh is written with gecko's VTK writers,
-   not CGNS: no HDF5 to depend on, and the page writes it as well.
+   An edge's first cell is either a length, or **continued**: as long as
+   the last cells of the graded edges ending where it starts, on average.
+   It is worked out when the mesh is made, down the line, because how many
+   cells each edge has is only known then. An edge that continues nothing
+   — or a loop of edges each continuing the next — is spaced evenly.
+   `aero_block` with `wall` grades the first layer's edges off the vehicle
+   from a first cell that long, and every later layer's edges up from the
+   one below as continued: one progression from the wall to the far field,
+   whatever each layer is cut into. The edges a pattern adds between its
+   own nodes are not graded.
+
+   The blocks all keep a high degree: no degree is chosen per block. The
+   mesh is written with gecko's VTK writers, not CGNS: no HDF5 to depend
+   on, and the page writes it as well.
 
 Nothing in it needs polyhedra or T-junctions: every pattern lays
 conforming hexahedra, so this and [the polyhedral work](polyhedral.md)

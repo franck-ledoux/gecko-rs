@@ -67,6 +67,17 @@ pub struct Node {
     pub born: u32,
 }
 
+/// How the cells along an edge are graded from the end it starts at.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Grading {
+    /// The first cell this long, along the chord.
+    First(f64),
+    /// The first cell as long as the last ones of the graded edges that end
+    /// where this one starts — on average, if there are several: a line of
+    /// edges graded as one, however many cells each is cut into.
+    Continue,
+}
+
 #[derive(Clone, Debug)]
 pub struct Edge {
     pub ends: [NodeId; 2],
@@ -78,7 +89,7 @@ pub struct Edge {
     /// The cells along it graded: from which end, and how long the first
     /// one is there, each next one longer by the same ratio. None for
     /// cells all the same length.
-    pub grading: Option<(NodeId, f64)>,
+    pub grading: Option<(NodeId, Grading)>,
 }
 
 /// A face, wound as **side 0** sees it, outward. Side 1 reads the same list
@@ -4176,28 +4187,30 @@ impl Blocking {
         Ok(())
     }
 
-    /// How the cells along an edge are graded: from which end, and how long
-    /// the first cell there is. None for cells all the same length.
-    pub fn edge_grading(&self, edge: CellId) -> Option<(CellId, f64)> {
-        let (from, first) = self.edge(edge).ok()?.grading?;
-        Some((self.node_name(from), first))
+    /// How the cells along an edge are graded: from which end, and how its
+    /// first cell there is told. None for cells all the same length.
+    pub fn edge_grading(&self, edge: CellId) -> Option<(CellId, Grading)> {
+        let (from, grading) = self.edge(edge).ok()?.grading?;
+        Some((self.node_name(from), grading))
     }
 
     /// Grade the cells along an edge from one of its ends: the first one
-    /// there `first` long, along the chord, and each next one longer — or
-    /// shorter — by the ratio that makes them fill the edge. `None` puts the
-    /// cells back to all the same length.
+    /// there as `grading` says, and each next one longer — or shorter — by
+    /// the ratio that makes them fill the edge. `None` puts the cells back
+    /// to all the same length.
     pub fn set_edge_grading(
         &mut self,
         edge: CellId,
-        grading: Option<(CellId, f64)>,
+        grading: Option<(CellId, Grading)>,
     ) -> Result<(), BlockingError> {
         let id = self.edge_at(edge).ok_or(BlockingError::NoSuchEdge(edge))?;
         let grading = match grading {
             None => None,
             Some((from, first)) => {
-                if !first.is_finite() || first <= 0.0 {
-                    return Err(BlockingError::BadParameter(first));
+                if let Grading::First(first) = first {
+                    if !first.is_finite() || first <= 0.0 {
+                        return Err(BlockingError::BadParameter(first));
+                    }
                 }
                 let node = self.node_at(from).ok_or(BlockingError::NoSuchNode(from))?;
                 if !self.edges.get(id).expect("live").ends.contains(&node) {

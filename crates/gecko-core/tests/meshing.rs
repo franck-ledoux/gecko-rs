@@ -242,3 +242,30 @@ fn a_cell_on_a_curve_takes_the_mesh_with_it() {
         "nothing left the straight line",
     );
 }
+
+#[test]
+fn the_skin_of_some_cells_is_what_bounds_them() {
+    // A cube cut in two each way, and only the four cells with x < 0.5:
+    // their skin is a box of one cell by two by two — the cut face
+    // included, which the whole mesh's skin does not have.
+    let mesh = cube().mesh(2, |_, _| None);
+    let middle = |h: usize| {
+        mesh.hexes[h]
+            .iter()
+            .map(|n| mesh.points[*n as usize][0])
+            .sum::<f64>()
+            / 8.0
+    };
+    let (quads, cells) = mesh.skin_cells_of(|h| middle(h) < 0.5);
+    assert_eq!(quads.len(), 2 * 4 + 4 * 2);
+    assert!(cells.iter().all(|h| middle(*h) < 0.5));
+    let on_the_cut = quads
+        .iter()
+        .filter(|q| {
+            q.iter()
+                .all(|n| (mesh.points[*n as usize][0] - 0.5).abs() < 1e-12)
+        })
+        .count();
+    assert_eq!(on_the_cut, 4);
+    assert_eq!(mesh.skin_cells().0.len(), 6 * 4);
+}

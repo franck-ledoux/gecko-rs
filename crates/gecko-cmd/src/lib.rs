@@ -31,7 +31,7 @@ use gecko_core::ids::CellId;
 /// The measures a mesh's quality is read in, by the names a script uses.
 pub use gecko_core::Metric;
 use gecko_core::{
-    cube_corners, Blocking, BlockingError, Fold, Mesh, On, Smoothing, Toward, SEGMENTS,
+    cube_corners, Blocking, BlockingError, Fold, Grading, Mesh, On, Smoothing, Toward, SEGMENTS,
 };
 use gecko_geom::model::GeometryError;
 use gecko_geom::{BoundsError, Composites, Geometry, Model};
@@ -1946,7 +1946,8 @@ impl Session {
                 })
                 .collect();
             for (edge, from) in off {
-                self.blocking.set_edge_grading(edge, Some((from, wall)))?;
+                self.blocking
+                    .set_edge_grading(edge, Some((from, Grading::First(wall))))?;
             }
         }
 
@@ -1978,6 +1979,7 @@ impl Session {
         let mut meets: Vec<(Fold, usize, usize)> = Vec::new();
         for layer in 2..=layers {
             let level = reached + step * f64::from(layer - 1);
+            let below: BTreeSet<CellId> = front_nodes(&self.blocking, &front).into_iter().collect();
             let mark = self.blocking.corner_mark();
             let reach = |p: [f64; 3], way: [f64; 3]| fields.reach(p, way, level);
             let folding = insertions && layer == 2 && layer < layers;
@@ -1996,6 +1998,29 @@ impl Session {
                 folding.then_some(&reach as Toward<'_>),
             )?;
             front = laid.outer;
+            // Graded from the wall, the layer's edges up from the one below
+            // go on from where its cells left off: one progression of cells
+            // from the wall to the far field.
+            if wall.is_some() {
+                let risen: BTreeSet<CellId> = self.blocking.nodes_since(mark).into_iter().collect();
+                let up: Vec<(CellId, CellId)> = self
+                    .blocking
+                    .edges()
+                    .filter_map(|(edge, p, q, _)| {
+                        if below.contains(&p) && risen.contains(&q) {
+                            Some((edge, p))
+                        } else if below.contains(&q) && risen.contains(&p) {
+                            Some((edge, q))
+                        } else {
+                            None
+                        }
+                    })
+                    .collect();
+                for (edge, from) in up {
+                    self.blocking
+                        .set_edge_grading(edge, Some((from, Grading::Continue)))?;
+                }
+            }
             loops.extend(laid.loops);
             meets.extend(laid.meets);
             made.extend(self.blocking.nodes_since(mark));

@@ -14,9 +14,16 @@ the day a tag was cut.
   merges blocks: a corner, an end or a reversal. Where three folds of one
   kind meet — a box's corner, from outside or from inside — it does too;
   where folds of different kinds meet, not yet. With `wall`, the cells
-  across the first layer are graded from a first cell that thin.
+  are graded from a first cell that thin at the vehicle, on through every
+  layer to the far field.
+- **A section in a picture**: `gecko.render(…, { cut = {nx, ny, nz, d} })`
+  leaves out what is beyond the plane and draws the rest whole, its
+  insides where the cut opened them.
+- **A tutorial**, blocking round a sphere, a cylinder and a box, with the
+  scripts that draw its pictures.
 - **Graded edges**: an edge's cells can grow from one end by one ratio,
-  from a first cell of a given length; the faces and blocks across graded
+  from a first cell of a given length or from the last cells of the
+  graded edges ending where it starts; the faces and blocks across graded
   edges follow them, over curved walls too.
 
 ## 0.3.3

@@ -138,6 +138,29 @@ said = gecko.aero_block({ vehicle = { 1 }, far = { 2 }, layers = 3, first = 0.1,
 gecko.mesh({ segments = 4 })
 assert(gecko.quality().inverted == 0, gecko.quality().inverted .. " cells inside out")
 assert(hugging() == 2 * on_it, hugging() .. " points hug the vehicle, not " .. 2 * on_it)
+
+-- And on through the layers beyond: down the line of points out along the
+-- diagonal from the box's corner — four cells a layer — the first cell of
+-- each layer as long as the last one under it, where layers spaced evenly
+-- beyond the first would make a jump of ten times.
+local function line()
+  local out = {}
+  for _, p in ipairs(points()) do
+    local t = (p[1] + p[2] + p[3]) / 3
+    local off = math.sqrt((p[1] - t) ^ 2 + (p[2] - t) ^ 2 + (p[3] - t) ^ 2)
+    if t > 0.5 and off < 1e-3 then
+      out[#out + 1] = radius(p)
+    end
+  end
+  table.sort(out)
+  return out
+end
+local r = line()
+assert(#r == 13, #r .. " points along the diagonal")
+for _, top in ipairs({ 5, 9 }) do
+  local grows = (r[top + 1] - r[top]) / (r[top] - r[top - 1])
+  assert(math.abs(grows - 1) < 0.1, "a cell " .. grows .. " times the one under it, at " .. r[top])
+end
 ok, why = pcall(gecko.aero_block, { vehicle = { 1 }, far = { 2 }, layers = 3, first = 0.1, wall = 0.1 })
 assert(not ok and tostring(why):find("thinner than the first layer"), tostring(why))
 
@@ -174,29 +197,55 @@ gecko.mesh({ segments = 2 })
 assert(gecko.quality().inverted == 0, "cells inside out")
 
 -- A cylinder, whose rims fold the front by a right angle all the way
--- round: `drum.msh` is a cylinder of radius one and height two, surface 1,
--- in a sphere of radius 6, surface 2. The box round it cut four times
--- along each axis, its outside put on it: the box's top and bottom edges
--- go onto the rims, sixteen edges a rim.
+-- round: `drum.msh` is a cylinder of radius one and height two — its side
+-- surface 1, its top 2, its bottom 3, its rims curves 101 and 102 — in a
+-- sphere of radius 6, surface 4. The box round it cut four times along each
+-- axis, and each node of its outside put on what it covers: the box's top
+-- and bottom edges go onto the rims, sixteen edges a rim, and its faces
+-- follow their nodes.
+--
+-- The rims have to be curves of their own. A sharp edge inside one surface
+-- is rounded off when the facets are read — nothing marks it — and the
+-- mesh points near it go out onto the rounding, through a first layer as
+-- thin as this one.
 gecko.reset()
 gecko.load_geometry(FIXTURES .. "/drum.msh")
-gecko.box_geometry({ surfaces = { 1 }, margin = 0 })
+gecko.box_geometry({ surfaces = { 1, 2, 3 }, margin = 0 })
 for axis = 1, 3 do
   halve(axis)
   halve(axis)
 end
-outside = {}
-for _, f in ipairs(gecko.faces()) do
-  local c = f.center
-  if math.abs(math.abs(c[1]) - 1) < 1e-9 or math.abs(math.abs(c[2]) - 1) < 1e-9 or math.abs(math.abs(c[3]) - 1) < 1e-9 then
-    outside[#outside + 1] = f.id
+-- Each node of the box's outside onto what `place` says it covers.
+local function put_outside(place)
+  for _, n in ipairs(gecko.nodes()) do
+    local p = n.pos
+    if math.max(math.abs(p[1]), math.abs(p[2]), math.abs(p[3])) > 1 - 1e-9 then
+      local dim, tag = place(p)
+      gecko.classify_node({ n.id }, dim, tag)
+    end
   end
 end
-assert(#outside == 96, #outside .. " faces outside")
-gecko.classify_face(outside, 2, 1, { down = true })
+put_outside(function(p)
+  local cap = math.abs(math.abs(p[3]) - 1) < 1e-9
+  local rim = math.abs(math.abs(p[1]) - 1) < 1e-9 or math.abs(math.abs(p[2]) - 1) < 1e-9
+  if cap and rim then
+    return 1, p[3] > 0 and 102 or 101
+  end
+  if cap then
+    return 2, p[3] > 0 and 2 or 3
+  end
+  return 2, 1
+end)
+local onto = 0
+for _, f in ipairs(gecko.faces()) do
+  if f.on and f.on.dim == 2 then
+    onto = onto + 1
+  end
+end
+assert(onto == 96, onto .. " faces on the drum")
 
 -- Without the patterns: a block a face, layer after layer.
-said = gecko.aero_block({ vehicle = { 1 }, far = { 2 }, layers = 4, first = 0.05, insertions = false })
+said = gecko.aero_block({ vehicle = { 1, 2, 3 }, far = { 4 }, layers = 4, first = 0.05, insertions = false })
 assert(not said:find("folds"), said)
 assert(gecko.stats().blocks == 4 * 96, "four shells of 96 blocks: " .. gecko.stats().blocks)
 gecko.undo()
@@ -204,7 +253,7 @@ gecko.undo()
 -- With them: on the second layer, a block on each of the 32 edges of the
 -- rims, which puts two more faces on the front for each — so 64 more
 -- blocks on each of the two layers after.
-said = gecko.aero_block({ vehicle = { 1 }, far = { 2 }, layers = 4, first = 0.05 })
+said = gecko.aero_block({ vehicle = { 1, 2, 3 }, far = { 4 }, layers = 4, first = 0.05, wall = 0.002 })
 local _, corners = said:gsub("a corner round a loop of 16 edges", "")
 assert(corners == 2, said)
 assert(gecko.stats().blocks == 96 + (96 + 32) + 2 * (96 + 64), "blocks: " .. gecko.stats().blocks)
@@ -214,30 +263,48 @@ end
 -- The far field still takes the whole of the last layer.
 for _, f in ipairs(gecko.faces()) do
   if radius(f.center) > 5.5 then
-    assert(f.on and f.on.tag == 2, "a face of the far field on " .. tostring(f.on and f.on.tag))
+    assert(f.on and f.on.tag == 4, "a face of the far field on " .. tostring(f.on and f.on.tag))
   end
 end
+-- And the mesh, graded from the wall, has no cell inside out.
+gecko.mesh({ segments = 6 })
+assert(gecko.quality().inverted == 0, gecko.quality().inverted .. " cells inside out round the drum")
 
--- A box: `crate.msh` is a cube of side two, surface 1, in a sphere of
--- radius 6, surface 2. The box round it, cut the same, is on it face for
--- face, and every edge of it is a corner: paths of corners, four edges
--- long, meeting three at a time at its eight corners.
+-- A box: `crate.msh` is a cube of side two — its sides surfaces 1 to 6
+-- (x-, x+, y-, y+, z-, z+), its edges curves 101 to 112, its corners points
+-- 201 to 208 — in a sphere of radius 6, surface 7. The box round it, cut
+-- the same, is on it node for node, and every edge of it is a corner:
+-- paths of corners, four edges long, meeting three at a time at its eight
+-- corners.
 gecko.reset()
 gecko.load_geometry(FIXTURES .. "/crate.msh")
-gecko.box_geometry({ surfaces = { 1 }, margin = 0 })
+gecko.box_geometry({ surfaces = { 1, 2, 3, 4, 5, 6 }, margin = 0 })
 for axis = 1, 3 do
   halve(axis)
   halve(axis)
 end
-outside = {}
-for _, f in ipairs(gecko.faces()) do
-  local c = f.center
-  if math.abs(math.abs(c[1]) - 1) < 1e-9 or math.abs(math.abs(c[2]) - 1) < 1e-9 or math.abs(math.abs(c[3]) - 1) < 1e-9 then
-    outside[#outside + 1] = f.id
+-- How many of a node's coordinates are on the cube's sides says what it
+-- is on: three a corner, two an edge, one a side.
+put_outside(function(p)
+  local on = {}
+  for k = 1, 3 do
+    if math.abs(math.abs(p[k]) - 1) < 1e-9 then
+      on[#on + 1] = k
+    end
   end
-end
-gecko.classify_face(outside, 2, 1, { down = true })
-said = gecko.aero_block({ vehicle = { 1 }, far = { 2 }, layers = 4, first = 0.05 })
+  local function plus(k)
+    return p[k] > 0 and 1 or 0
+  end
+  if #on == 3 then
+    return 0, 201 + 4 * plus(1) + 2 * plus(2) + plus(3)
+  end
+  if #on == 2 then
+    local axis = 6 - on[1] - on[2]
+    return 1, 100 + 4 * (axis - 1) + 2 * plus(axis % 3 + 1) + plus((axis + 1) % 3 + 1) + 1
+  end
+  return 2, 2 * on[1] - (p[on[1]] < 0 and 1 or 0)
+end)
+said = gecko.aero_block({ vehicle = { 1, 2, 3, 4, 5, 6 }, far = { 7 }, layers = 4, first = 0.05, wall = 0.002 })
 assert(said:find("corners along 48 edges, meeting three at a time at 8 nodes", 1, true), said)
 -- A block on each of the 48 edges and the 8 corners, on the second layer:
 -- the front then has two more faces an edge and three a corner.
@@ -248,6 +315,8 @@ for _, b in ipairs(gecko.blocking().blocks) do
 end
 for _, f in ipairs(gecko.faces()) do
   if radius(f.center) > 5.5 then
-    assert(f.on and f.on.tag == 2, "a face of the far field on " .. tostring(f.on and f.on.tag))
+    assert(f.on and f.on.tag == 7, "a face of the far field on " .. tostring(f.on and f.on.tag))
   end
 end
+gecko.mesh({ segments = 6 })
+assert(gecko.quality().inverted == 0, gecko.quality().inverted .. " cells inside out round the box")
