@@ -235,7 +235,7 @@ fn gaps(b: &Blocking, segments: u32) -> Vec<f64> {
 fn edges_that_continue_the_grading_grow_on_from_the_one_below() {
     let (mut b, levels) = column();
     for (e, low) in &levels[0] {
-        b.set_edge_grading(*e, Some((*low, Grading::First(0.01))))
+        b.set_edge_grading(*e, Some((*low, Grading::First(0.05))))
             .unwrap();
     }
     for level in &levels[1..] {
@@ -244,11 +244,13 @@ fn edges_that_continue_the_grading_grow_on_from_the_one_below() {
                 .unwrap();
         }
     }
-    // The middle block cut finer: the line goes on all the same.
+    // Ten cells, five and two up the column: each block's cells go on
+    // growing from the last one under it, whatever their number.
     b.set_sheet_segments(levels[1][0].0, 5).unwrap();
+    b.set_sheet_segments(levels[2][0].0, 2).unwrap();
     let g = gaps(&b, 10);
-    assert_eq!(g.len(), 25);
-    assert!((g[0] - 0.01).abs() < 1e-9);
+    assert_eq!(g.len(), 17);
+    assert!((g[0] - 0.05).abs() < 1e-9);
     // Across each level, a cell as long as the one under it.
     for at in [10, 15] {
         assert!(
@@ -258,9 +260,9 @@ fn edges_that_continue_the_grading_grow_on_from_the_one_below() {
             g[at - 1]
         );
     }
-    // And growing within each block.
-    for w in g[..10].windows(2) {
-        assert!(w[1] > w[0]);
+    // And growing all the way.
+    for w in g.windows(2) {
+        assert!(w[1] > w[0] - 1e-9, "{g:?}");
     }
 }
 
@@ -309,5 +311,30 @@ fn a_loop_of_edges_each_going_on_from_the_last_is_even() {
         for x in &p[..2] {
             assert!(((x * 4.0).round() - x * 4.0).abs() < 1e-9, "{p:?}");
         }
+    }
+}
+
+#[test]
+fn going_on_from_a_cell_longer_than_the_edge_allows_is_even() {
+    // Two cells across the bottom block, the first 0.01: the second is
+    // 0.99. Going on from it, the middle block's ten cells would be one of
+    // 0.99 and nine crushed into the hundredth left; they are even instead.
+    let (mut b, levels) = column();
+    for (e, low) in &levels[0] {
+        b.set_edge_grading(*e, Some((*low, Grading::First(0.01))))
+            .unwrap();
+    }
+    for level in &levels[1..] {
+        for (e, low) in level {
+            b.set_edge_grading(*e, Some((*low, Grading::Continue)))
+                .unwrap();
+        }
+    }
+    b.set_sheet_segments(levels[0][0].0, 2).unwrap();
+    let g = gaps(&b, 10);
+    assert_eq!(g.len(), 22);
+    assert!((g[0] - 0.01).abs() < 1e-9 && (g[1] - 0.99).abs() < 1e-9);
+    for gap in &g[2..] {
+        assert!((gap - 0.1).abs() < 1e-9, "{gap} in {g:?}");
     }
 }

@@ -310,6 +310,37 @@ fn looped(loops: &[(Fold, usize)], meets: &[(Fold, usize, usize)]) -> String {
     )
 }
 
+/// The degree an aero blocking's layers are curved at: cubic, kept as
+/// differences, raised or lowered to whatever the blocks are built at.
+const LAYER_DEGREE: u32 = 3;
+
+/// One value for every layer of an aero blocking, or one a layer from the
+/// vehicle out — those it leaves out as if it were not given.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum PerLayer<T> {
+    All(T),
+    Each(Vec<T>),
+}
+
+impl<T: Copy> PerLayer<T> {
+    /// What layer `layer`, counted from 1 at the vehicle, is given.
+    pub fn of(&self, layer: u32) -> Option<T> {
+        match self {
+            PerLayer::All(x) => Some(*x),
+            PerLayer::Each(each) => each.get(layer as usize - 1).copied(),
+        }
+    }
+
+    /// Every value given.
+    pub fn values(&self) -> Vec<T> {
+        match self {
+            PerLayer::All(x) => vec![*x],
+            PerLayer::Each(each) => each.clone(),
+        }
+    }
+}
+
 /// Patterns where the front folds, unless told otherwise.
 fn default_insertions() -> bool {
     true
@@ -708,9 +739,17 @@ pub enum Command {
         #[serde(default = "default_insertions")]
         insertions: bool,
         /// How long the first cell off the vehicle is: the cells across the
-        /// first layer graded from it. None for cells all the same length.
+        /// first layer graded from it, and each layer after going on from
+        /// the last cell under it. None for cells all the same length.
+        ///
+        /// A list is the first cell of each layer from the vehicle out:
+        /// those past its end go on from the layer under them.
         #[serde(default)]
-        wall: Option<f64>,
+        wall: Option<PerLayer<f64>>,
+        /// How many cells across each layer, from the vehicle out — or one
+        /// number for all of them. None leaves it to the mesh's own.
+        #[serde(default)]
+        segments: Option<PerLayer<u32>>,
     },
     /// Smooth the next `budget` nodes of a stepwise mesh smoothing.
     SmoothMeshStep {
@@ -1740,7 +1779,8 @@ impl Session {
         resolution: u32,
         smoothing: u32,
         insertions: bool,
-        wall: Option<f64>,
+        wall: Option<PerLayer<f64>>,
+        segments: Option<PerLayer<u32>>,
     ) -> Result<Outcome, SessionError> {
         use gecko_geom::field::{Asked, Fields, Soup};
         if layers < 2 {
@@ -1753,12 +1793,41 @@ impl Session {
                 "the first layer has to be some thickness, not {first}"
             )));
         }
-        if let Some(wall) = wall {
-            if !wall.is_finite() || wall <= 0.0 || wall >= first {
+        if let Some(wall) = &wall {
+            let given = wall.values();
+            if given.is_empty() || given.len() > layers as usize {
+                return Err(SessionError::BadCommand(format!(
+                    "a first cell for each of the {layers} layers at most, and at least one: \
+                     not {}",
+                    given.len()
+                )));
+            }
+            if let Some(bad) = given.iter().find(|w| !w.is_finite() || **w <= 0.0) {
+                return Err(SessionError::BadCommand(format!(
+                    "a first cell has to be some thickness: not {bad}"
+                )));
+            }
+            if given[0] >= first {
                 return Err(SessionError::BadCommand(format!(
                     "the first cell off the wall has to be thinner than the first layer's \
-                     {first}, and some thickness: not {wall}"
+                     {first}: not {}",
+                    given[0]
                 )));
+            }
+        }
+        if let Some(segments) = &segments {
+            let given = segments.values();
+            if given.is_empty() || given.len() > layers as usize {
+                return Err(SessionError::BadCommand(format!(
+                    "a number of cells for each of the {layers} layers at most, and at least \
+                     one: not {}",
+                    given.len()
+                )));
+            }
+            if given.contains(&0) {
+                return Err(SessionError::BadCommand(
+                    "a layer is at least one cell across, not 0".to_string(),
+                ));
             }
         }
         let Some(geometry) = self.geometry.clone() else {
@@ -1929,27 +1998,35 @@ impl Session {
             .blocking
             .lay_layer(&front, |n, _| out.get(&n).copied())?;
         made.extend(self.blocking.nodes_since(mark));
-        // The first layer's edges off the vehicle, graded from it.
-        if let Some(wall) = wall {
-            let risen: BTreeSet<CellId> = made.iter().copied().collect();
-            let off: Vec<(CellId, CellId)> = self
-                .blocking
-                .edges()
+        // Each layer's edges up from the one under it, each with the node
+        // it starts from: what its cells are graded and counted along.
+        // And how long it is, from end to end.
+        let mut ups: Vec<Vec<(CellId, CellId, f64)>> = Vec::new();
+        let up_from = |b: &Blocking, below: &dyn Fn(CellId) -> bool, risen: &BTreeSet<CellId>| {
+            let chord = |p: CellId, q: CellId| match (b.position(p), b.position(q)) {
+                (Some(a), Some(c)) => (0..3).map(|k| (a[k] - c[k]).powi(2)).sum::<f64>().sqrt(),
+                _ => f64::INFINITY,
+            };
+            b.edges()
                 .filter_map(|(edge, p, q, _)| {
-                    if out.contains_key(&p) && risen.contains(&q) {
-                        Some((edge, p))
-                    } else if out.contains_key(&q) && risen.contains(&p) {
-                        Some((edge, q))
+                    if below(p) && risen.contains(&q) {
+                        Some((edge, p, chord(p, q)))
+                    } else if below(q) && risen.contains(&p) {
+                        Some((edge, q, chord(p, q)))
                     } else {
                         None
                     }
                 })
-                .collect();
-            for (edge, from) in off {
-                self.blocking
-                    .set_edge_grading(edge, Some((from, Grading::First(wall))))?;
-            }
+                .collect::<Vec<_>>()
+        };
+        {
+            let risen: BTreeSet<CellId> = made.iter().copied().collect();
+            ups.push(up_from(&self.blocking, &|n| out.contains_key(&n), &risen));
         }
+        // The vehicle's edges and faces as the curved blocks have them, the
+        // first layer's to be made like them: now, while nothing is on the
+        // far field, which would be fitted onto it for nothing.
+        let vehicle = self.vehicle_shapes();
 
         // --- the others: along the field, at even steps of `phi` ------------
         let level_of = |p: [f64; 3]| fields.phi_at(p).unwrap_or(0.0);
@@ -1976,9 +2053,12 @@ impl Session {
         // is too thin to fold into, and the last has the far field to lie
         // on.
         let mut loops: Vec<(Fold, usize)> = Vec::new();
+        // The level of `φ` each layer's top is on, from the second.
+        let mut levels = vec![0.0; layers as usize + 1];
         let mut meets: Vec<(Fold, usize, usize)> = Vec::new();
         for layer in 2..=layers {
             let level = reached + step * f64::from(layer - 1);
+            levels[layer as usize] = level;
             let below: BTreeSet<CellId> = front_nodes(&self.blocking, &front).into_iter().collect();
             let mark = self.blocking.corner_mark();
             let reach = |p: [f64; 3], way: [f64; 3]| fields.reach(p, way, level);
@@ -1998,32 +2078,44 @@ impl Session {
                 folding.then_some(&reach as Toward<'_>),
             )?;
             front = laid.outer;
-            // Graded from the wall, the layer's edges up from the one below
-            // go on from where its cells left off: one progression of cells
-            // from the wall to the far field.
-            if wall.is_some() {
+            {
                 let risen: BTreeSet<CellId> = self.blocking.nodes_since(mark).into_iter().collect();
-                let up: Vec<(CellId, CellId)> = self
-                    .blocking
-                    .edges()
-                    .filter_map(|(edge, p, q, _)| {
-                        if below.contains(&p) && risen.contains(&q) {
-                            Some((edge, p))
-                        } else if below.contains(&q) && risen.contains(&p) {
-                            Some((edge, q))
-                        } else {
-                            None
-                        }
-                    })
-                    .collect();
-                for (edge, from) in up {
-                    self.blocking
-                        .set_edge_grading(edge, Some((from, Grading::Continue)))?;
-                }
+                ups.push(up_from(&self.blocking, &|n| below.contains(&n), &risen));
             }
             loops.extend(laid.loops);
             meets.extend(laid.meets);
             made.extend(self.blocking.nodes_since(mark));
+        }
+
+        // --- how the cells go across each layer -----------------------------
+        // Counted first, as the grading is read against the count. Graded
+        // from the wall, a layer not told its own first cell goes on from
+        // where the cells under it left off: one progression of cells from
+        // the wall to the far field.
+        let mut thick: Vec<(u32, f64, f64)> = Vec::new();
+        for (k, up) in ups.iter().enumerate() {
+            let layer = k as u32 + 1;
+            if let Some(n) = segments.as_ref().and_then(|s| s.of(layer)) {
+                let n = n.clamp(1, MAX_SEGMENTS);
+                for (edge, _, _) in up {
+                    self.blocking.set_sheet_segments(*edge, n)?;
+                }
+            }
+            let Some(wall) = &wall else { continue };
+            let grading = match wall.of(layer) {
+                Some(w) if layer == 1 || matches!(wall, PerLayer::Each(_)) => Grading::First(w),
+                _ => Grading::Continue,
+            };
+            if let Grading::First(w) = grading {
+                let shortest = up.iter().map(|u| u.2).fold(f64::INFINITY, f64::min);
+                if w >= shortest {
+                    thick.push((layer, w, shortest));
+                }
+            }
+            for (edge, from, _) in up {
+                self.blocking
+                    .set_edge_grading(*edge, Some((*from, grading)))?;
+            }
         }
 
         // --- the last layer onto the far field, and on it ------------------
@@ -2074,6 +2166,46 @@ impl Session {
         // the first layer is: not to be taken for nodes dropped on it.
         self.left_free = made.into_iter().filter(|n| !last.contains(n)).collect();
 
+        // --- each layer's top curved as the one under it --------------------
+        let ends: HashMap<CellId, (CellId, CellId)> = self
+            .blocking
+            .edges()
+            .map(|(e, p, q, _)| (e, (p, q)))
+            .collect();
+        let mut under: HashMap<CellId, CellId> = HashMap::new();
+        let mut layer_of: HashMap<CellId, u32> = HashMap::new();
+        for (k, up) in ups.iter().enumerate() {
+            for (edge, from, _) in up {
+                let Some(&(p, q)) = ends.get(edge) else {
+                    continue;
+                };
+                let to = if p == *from { q } else { p };
+                under.insert(to, *from);
+                layer_of.insert(to, k as u32 + 1);
+            }
+        }
+        let carry = |layer: u32, x: [f64; 3], shift: [f64; 3]| -> [f64; 3] {
+            let moved = [0, 1, 2].map(|k| x[k] + shift[k]);
+            if layer == 1 {
+                // As the first layer's nodes were put: `first` from the
+                // vehicle exactly.
+                let mut p = moved;
+                for _ in 0..4 {
+                    let Some((q, d)) = inner.closest(p) else {
+                        break;
+                    };
+                    if d < 1e-300 {
+                        break;
+                    }
+                    p = [0, 1, 2].map(|k| q[k] + (p[k] - q[k]) / d * first);
+                }
+                p
+            } else {
+                fields.follow(x, levels[layer as usize]).unwrap_or(moved)
+            }
+        };
+        self.curve_layers(vehicle, &under, &layer_of, layers, &carry);
+
         let size = fields.size;
         self.fields = Some(fields);
         Ok(Outcome {
@@ -2095,14 +2227,339 @@ impl Session {
                 + &if bulge > first {
                     format!(
                     ". The vehicle bulges up to {bulge:.3} from the faces on it, more than the \
-                     first layer's {first}: its cells fold until the blocks are curved — a finer \
-                     front, or a thicker first layer"
+                     first layer's {first}: its cells fold unless the blocks are curved — \
+                     gecko.set_degree(3) — or the front is finer, or the first layer thicker"
                 )
                 } else {
                     String::new()
-                },
+                }
+                + &thick
+                    .iter()
+                    .map(|(layer, w, shortest)| {
+                        format!(
+                            ". The first cell of layer {layer}, {w}, is as thick as the layer \
+                             is, {shortest:.3} where it is thinnest: its cells there shrink \
+                             outwards"
+                        )
+                    })
+                    .collect::<String>(),
             view_changed: true,
         })
+    }
+
+    /// The edges and faces on the geometry, at the degree layers are
+    /// curved at, by name: what the first layer's top is made like. Each
+    /// one's default — an edge its chord, a face the patch of its edges —
+    /// with its inside fitted to points of it projected onto what it is on:
+    /// near enough what the curved blocks make of it, for points to be
+    /// taken from, at a fraction of the cost.
+    fn vehicle_shapes(
+        &self,
+    ) -> (
+        HashMap<CellId, gecko_geom::nurbs::Spline>,
+        HashMap<CellId, gecko_geom::nurbs::Spline>,
+    ) {
+        let (mut edges, mut faces) = (HashMap::new(), HashMap::new());
+        let Some(geometry) = self.geometry.as_deref() else {
+            return (edges, faces);
+        };
+        let model = Model::new(geometry, &self.composites);
+        let degree = LAYER_DEGREE as usize;
+        const SAMPLES: usize = 13;
+        let ts: Vec<f64> = (0..SAMPLES)
+            .map(|i| i as f64 / (SAMPLES - 1) as f64)
+            .collect();
+        let onto = |on: On, v: [f64; 4]| -> [f64; 4] {
+            let p = [v[0] / v[3], v[1] / v[3], v[2] / v[3]];
+            let q = model.project(on.dim, on.tag, p).unwrap_or(p);
+            [q[0], q[1], q[2], 1.0]
+        };
+        let mut curves = curved::edge_curves(&self.blocking, None, degree, &self.shapes);
+        for (e, c) in curves.iter_mut() {
+            let Some(on) = self.blocking.edge_class(*e) else {
+                continue;
+            };
+            let default = c.homogeneous().normalized();
+            let values: Vec<[f64; 4]> = ts.iter().map(|t| onto(on, default.eval(&[*t]))).collect();
+            let Ok(made) = default.fit_interior(std::slice::from_ref(&ts), &values) else {
+                continue;
+            };
+            if let Ok(curve) = made.to_curve() {
+                *c = curve;
+            }
+            edges.insert(*e, made);
+        }
+        let patches = curved::face_patches(&self.blocking, None, degree, &curves, &self.shapes);
+        for (f, p) in &patches {
+            let Some(on) = self.blocking.face_class(*f) else {
+                continue;
+            };
+            let default = p.surface.homogeneous().normalized();
+            let mut values = Vec::with_capacity(SAMPLES * SAMPLES);
+            for u in &ts {
+                for v in &ts {
+                    values.push(onto(on, default.eval(&[*u, *v])));
+                }
+            }
+            if let Ok(made) = default.fit_interior(&[ts.clone(), ts.clone()], &values) {
+                faces.insert(*f, made);
+            }
+        }
+        (edges, faces)
+    }
+
+    /// Every layer's top below the last curved as the layer under it is:
+    /// each edge and face whose corners are all on one layer's top, and
+    /// all over a cell of the layer under it — the vehicle, for the first —
+    /// made the cubic through that cell's points carried up as its corners
+    /// were, by `carry(layer, point, shift)`, `shift` how far its corners
+    /// went, blended. Where a corner carried so lands far from its node —
+    /// a node a fold's pattern put beside the field's way — the cell under
+    /// it is moved by `shift` instead: its bend, where its corners went.
+    /// Its boundary is what its edges are; its inside is fitted. Cells over
+    /// nothing — those a fold's patterns made — keep their default; so do
+    /// the edges up, and the blocks.
+    fn curve_layers(
+        &mut self,
+        vehicle: (
+            HashMap<CellId, gecko_geom::nurbs::Spline>,
+            HashMap<CellId, gecko_geom::nurbs::Spline>,
+        ),
+        under: &HashMap<CellId, CellId>,
+        layer_of: &HashMap<CellId, u32>,
+        layers: u32,
+        carry: &dyn Fn(u32, [f64; 3], [f64; 3]) -> [f64; 3],
+    ) {
+        use gecko_geom::nurbs::Spline;
+        const DEGREE: u32 = LAYER_DEGREE;
+        const SAMPLES: usize = 13;
+        // A corner carried this far from its node, for the cell's size,
+        // and the cell is moved rather than carried.
+        const FANNED: f64 = 0.1;
+        let at = |b: &Blocking, n: CellId| b.position(n).unwrap_or([0.0; 3]);
+        let point = |s: &Spline, t: &[f64]| {
+            let v = s.eval(t);
+            [v[0] / v[3], v[1] / v[3], v[2] / v[3]]
+        };
+        let near = |a: [f64; 3], b: [f64; 3]| (0..3).map(|k| (a[k] - b[k]).powi(2)).sum::<f64>();
+        // Where each of a cell's corners is in its parameters: a corner of
+        // the box [0, 1]ⁿ, found by where the spline is there.
+        let corners_of = |b: &Blocking, s: &Spline, nodes: &[CellId]| -> Vec<Vec<f64>> {
+            let dims = s.dims();
+            let boxes: Vec<Vec<f64>> = (0..1usize << dims)
+                .map(|m| (0..dims).map(|d| ((m >> d) & 1) as f64).collect())
+                .collect();
+            nodes
+                .iter()
+                .map(|n| {
+                    let p = at(b, *n);
+                    boxes
+                        .iter()
+                        .min_by(|x, y| near(point(s, x), p).total_cmp(&near(point(s, y), p)))
+                        .expect("a corner")
+                        .clone()
+                })
+                .collect()
+        };
+        let grid = |dims: usize| -> Vec<Vec<f64>> {
+            vec![
+                (0..SAMPLES)
+                    .map(|i| i as f64 / (SAMPLES - 1) as f64)
+                    .collect();
+                dims
+            ]
+        };
+        // The bilinear — or linear — weight of each corner at `t`.
+        let weights = |corners: &[Vec<f64>], t: &[f64]| -> Vec<f64> {
+            corners
+                .iter()
+                .map(|c| {
+                    c.iter()
+                        .zip(t)
+                        .map(|(c, t)| if *c > 0.5 { *t } else { 1.0 - t })
+                        .product()
+                })
+                .collect()
+        };
+        let pair = |a: CellId, b: CellId| if a < b { (a, b) } else { (b, a) };
+        let edge_by: HashMap<(CellId, CellId), CellId> = self
+            .blocking
+            .edges()
+            .map(|(e, p, q, _)| (pair(p, q), e))
+            .collect();
+        let face_by: HashMap<Vec<CellId>, CellId> = self
+            .blocking
+            .faces()
+            .map(|(f, n)| {
+                let mut key = n.to_vec();
+                key.sort();
+                (key, f)
+            })
+            .collect();
+
+        // What each cell is now — the vehicle's, at the degree — and, as
+        // the layers are curved, what they are made.
+        let (mut edge_shape, mut face_shape) = vehicle;
+        for layer in 1..layers {
+            let on_top = |n: &CellId| layer_of.get(n) == Some(&layer);
+            // The edges first: the faces' boundaries.
+            let mut edges = Vec::new();
+            let defaults = curved::edge_curves(&self.blocking, None, DEGREE as usize, &self.shapes);
+            for (e, (p, q)) in self.blocking.edges().map(|(e, p, q, _)| (e, (p, q))) {
+                if !(on_top(&p) && on_top(&q)) {
+                    continue;
+                }
+                let (Some(&p0), Some(&q0)) = (under.get(&p), under.get(&q)) else {
+                    continue;
+                };
+                let Some(below) = edge_by.get(&pair(p0, q0)).and_then(|b| edge_shape.get(b)) else {
+                    continue;
+                };
+                let Some(default) = defaults.get(&e).map(|c| c.homogeneous().normalized()) else {
+                    continue;
+                };
+                let default = &default;
+                let (top, low) = (
+                    corners_of(&self.blocking, default, &[p, q]),
+                    corners_of(&self.blocking, below, &[p0, q0]),
+                );
+                let shift = [p, q].map(|n| {
+                    let (a, b) = (at(&self.blocking, n), at(&self.blocking, under[&n]));
+                    [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
+                });
+                // How far from its node each corner carried lands: nought
+                // for a node carried as the points are, not for one a
+                // fold's pattern put beside it, along a line of its own.
+                let miss = [0, 1].map(|i| {
+                    let x = carry(layer, point(below, &low[i]), shift[i]);
+                    let n = at(&self.blocking, [p, q][i]);
+                    [n[0] - x[0], n[1] - x[1], n[2] - x[2]]
+                });
+                // Missed by much — where the field fans out round a fold —
+                // the cell under it moved as its corners went, instead.
+                let size = near(at(&self.blocking, p), at(&self.blocking, q)).sqrt();
+                let fanned = miss
+                    .iter()
+                    .any(|m| near(*m, [0.0; 3]).sqrt() > FANNED * size);
+                let params = grid(1);
+                let values: Vec<[f64; 4]> = params[0]
+                    .iter()
+                    .map(|t| {
+                        let w = weights(&top, &[*t]);
+                        let s = [w[0] * low[0][0] + w[1] * low[1][0]];
+                        let d = [0, 1, 2].map(|k| w[0] * shift[0][k] + w[1] * shift[1][k]);
+                        let b = point(below, &s);
+                        let x = if fanned {
+                            [0, 1, 2].map(|k| b[k] + d[k])
+                        } else {
+                            carry(layer, b, d)
+                        };
+                        [x[0], x[1], x[2], 1.0]
+                    })
+                    .collect();
+                if let Ok(made) = default.fit_interior(&params, &values) {
+                    edges.push((e, made));
+                }
+            }
+            // Kept as differences from their defaults — chords, which no
+            // geometry decides, so worked out without it: quickly.
+            let degree = DEGREE as usize;
+            for (e, made) in edges {
+                edge_shape.insert(e, made.clone());
+                if let Some(d) = defaults.get(&e) {
+                    self.keep_difference(
+                        CellKind::Edge,
+                        e,
+                        &inherit::Made::Exact(made),
+                        &d.homogeneous(),
+                    );
+                }
+            }
+            // Then the faces, on the edges as they are now, on nothing.
+            let curves = curved::edge_curves(&self.blocking, None, degree, &self.shapes);
+            let patches = curved::face_patches(&self.blocking, None, degree, &curves, &self.shapes);
+            let mut faces = Vec::new();
+            for (f, patch) in &patches {
+                let nodes = patch.corners;
+                if !nodes.iter().all(on_top) {
+                    continue;
+                }
+                let Some(low_nodes) = nodes
+                    .iter()
+                    .map(|n| under.get(n).copied())
+                    .collect::<Option<Vec<_>>>()
+                else {
+                    continue;
+                };
+                let mut key = low_nodes.clone();
+                key.sort();
+                let Some(below) = face_by.get(&key).and_then(|b| face_shape.get(b)) else {
+                    continue;
+                };
+                let default = patch.surface.homogeneous().normalized();
+                let (top, low) = (
+                    corners_of(&self.blocking, &default, &nodes),
+                    corners_of(&self.blocking, below, &low_nodes),
+                );
+                let shift = nodes.map(|n| {
+                    let (a, b) = (at(&self.blocking, n), at(&self.blocking, under[&n]));
+                    [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
+                });
+                let miss: Vec<[f64; 3]> = (0..4)
+                    .map(|i| {
+                        let x = carry(layer, point(below, &low[i]), shift[i]);
+                        let n = at(&self.blocking, nodes[i]);
+                        [n[0] - x[0], n[1] - x[1], n[2] - x[2]]
+                    })
+                    .collect();
+                let size = (0..4)
+                    .map(|i| {
+                        near(
+                            at(&self.blocking, nodes[i]),
+                            at(&self.blocking, nodes[(i + 2) % 4]),
+                        )
+                        .sqrt()
+                    })
+                    .fold(0.0, f64::max);
+                let fanned = miss
+                    .iter()
+                    .any(|m| near(*m, [0.0; 3]).sqrt() > FANNED * size);
+                let params = grid(2);
+                let mut values = Vec::with_capacity(SAMPLES * SAMPLES);
+                for u in &params[0] {
+                    for v in &params[1] {
+                        let w = weights(&top, &[*u, *v]);
+                        let s: Vec<f64> = (0..2)
+                            .map(|d| (0..4).map(|i| w[i] * low[i][d]).sum())
+                            .collect();
+                        let d = [0, 1, 2].map(|k| (0..4).map(|i| w[i] * shift[i][k]).sum());
+                        let b = point(below, &s);
+                        let x = if fanned {
+                            [0, 1, 2].map(|k| b[k] + d[k])
+                        } else {
+                            carry(layer, b, d)
+                        };
+                        values.push([x[0], x[1], x[2], 1.0]);
+                    }
+                }
+                if let Ok(made) = default.fit_interior(&params, &values) {
+                    faces.push((*f, made));
+                }
+            }
+            // Their defaults are the patches just made: nothing of theirs
+            // had a difference.
+            for (f, made) in faces {
+                face_shape.insert(f, made.clone());
+                if let Some(p) = patches.get(&f) {
+                    self.keep_difference(
+                        CellKind::Face,
+                        f,
+                        &inherit::Made::Exact(made),
+                        &p.surface.homogeneous(),
+                    );
+                }
+            }
+        }
     }
 
     /// A stepwise mesh smoothing that has ended, journaled as the rounds it
@@ -3329,8 +3786,9 @@ impl Session {
                 smoothing,
                 insertions,
                 wall,
+                segments,
             } => self.aero_block(
-                &vehicle, &far, layers, first, resolution, smoothing, insertions, wall,
+                &vehicle, &far, layers, first, resolution, smoothing, insertions, wall, segments,
             ),
             Command::SmoothMesh { rounds, share, .. } => {
                 let Session {
@@ -5210,11 +5668,22 @@ impl Session {
             Ok(options) => options,
             Err(e) => return serde_json::json!({ "error": e }).to_string(),
         };
+        // Above degree 1, the blocks as they are built.
+        let (edges, faces) = if self.degree > 1 {
+            let (edges, faces, _) = self.curved();
+            (edges, faces)
+        } else {
+            Default::default()
+        };
         let scene = render::Scene {
             blocking: &self.blocking,
             geometry: self.geometry.as_deref(),
             composites: &self.composites,
             mesh: self.mesh.as_ref(),
+            curved: (self.degree > 1).then_some(render::Curved {
+                edges: &edges,
+                faces: &faces,
+            }),
         };
         let picture = render::render(&scene, &options);
         serde_json::json!({

@@ -1,18 +1,22 @@
 # Blocking round a vehicle, step by step
 
 Three vehicles, each a step further: a **sphere**, where the layers alone
-do it; a **cylinder**, whose rims fold the front and get blocks of their
-own; a **box**, whose edges meet three at a time at its corners. Each has a
-script beside this page that does every step and draws every picture
-here, so what you see is what gecko does — run it, change it, and compare.
+do it — and how the cells are sized across them; a **cylinder**, whose
+rims fold the front and get blocks of their own; a **box**, whose edges
+meet three at a time at its corners. Then an **ellipsoid**, its blocks
+curved. Each has a script beside this page that does every step and
+draws every picture here, so what you see is what gecko does — run it,
+change it, and compare.
 
 What every option does is in [the user guide](../../user-guide/aero.md),
 and how it is built in [the design note](../../developer-guide/aero.md).
 
 ## Running the scripts
 
-Everything is in `docs/tutorials/aero/`: the three geometries, the three
-scripts, and `box.lua`, which they share.
+Everything is in `docs/tutorials/aero/`: the four geometries; the
+scripts `sphere.lua`, `layers.lua`, `drum.lua`, `crate.lua` and
+`ellipsoid.lua`; `box.lua`, which they share; and `chart.py`, which draws
+what `layers.lua` measures.
 
 From the root of gecko-rs, once, to put `gecko` on your path:
 
@@ -96,9 +100,10 @@ gecko.mesh{ segments = 6 }
 
 The cells across the first layer grow from 0.002 by the one ratio that
 fills it; each layer beyond starts with a cell as long as the last one
-under it, and grows to its own top. Six cells a layer here — set by the
-mesh's `segments`, or one layer's own with `gecko.set_segments` on one of
-its edges: the grading follows whatever it is when the mesh is made.
+under it, and grows to its own top — unless that cell is too long for
+the layer, and its cells would have to shrink outwards: then they are
+all the same. Six cells a layer here, the mesh's `segments`; the next
+section sets them layer by layer.
 
 ![The mesh in section, colored by quality](sphere-mesh.png)
 
@@ -111,6 +116,61 @@ thin cells along it; then the cells growing outwards:
 **What to check:** `gecko.quality()` — 62208 cells, none inside out, the
 scaled Jacobian from 0.85 up. Green is good, red bad, on every picture of
 the mesh.
+
+## Sizing the cells layer by layer
+
+Two options of `aero_block` say how the cells go across the layers, each
+one number for every layer or a list of one a layer from the vehicle out:
+
+- `segments`: how many cells across each layer;
+- `wall`: how thick the first cell is — of the first layer only, as a
+  number; of each layer, as a list. A layer past the end of the list goes
+  on from the one under it.
+
+`layers.lua` meshes the sphere three ways and writes how thick each cell
+is along the diagonal from the box's corner to `layers.csv`;
+`python3 chart.py` draws it. Both scales are logarithmic, so cells growing
+by one ratio make a straight line:
+
+```lua
+gecko.aero_block{ vehicle = {1}, far = {2}, layers = 3, first = 0.1, wall = 0.002 }
+gecko.aero_block{ vehicle = {1}, far = {2}, layers = 3, first = 0.1, wall = 0.002, segments = {8, 12, 4} }
+gecko.aero_block{ vehicle = {1}, far = {2}, layers = 3, first = 0.1, wall = {0.002, 0.02, 0.2}, segments = {8, 12, 8} }
+```
+
+![Cell thickness against distance from the vehicle, three ways](layers.svg)
+
+- **`wall` only**, four cells a layer (the mesh's `segments = 4`). Across
+  the top of the first layer the cells match, 0.067 on both sides; but
+  four cells take the second layer from 0.067 to 1.2, growing 2.6 times
+  from one to the next. Its last cell, 1.2, is longer than the third
+  layer's four could start with and still grow, so they are even, 0.5:
+  a drop of 2.4 times at the top of the second layer.
+- **`segments = {8, 12, 4}`**: eight cells in the first layer, twelve in
+  the second, four in the third. Each layer starts where the one under it
+  left off — 0.033 and 0.42 — and the cells grow by 1.5, 1.26 and 1.11:
+  one progression from the wall to the far field.
+- **`wall = {0.002, 0.02, 0.2}`**: each layer's own first cell. Here the
+  second starts at 0.02, thinner than the first's last of 0.033, and the
+  third at 0.2. A first cell is whatever you ask: matching the one under
+  it or not is up to you.
+
+![Four cells a layer: in section, from the sphere out along the diagonal](layers-wall.png)
+
+![Eight, twelve and four](layers-segments.png)
+
+![Each layer's own first cell](layers-firsts.png)
+
+**What to check:** the line printed for each — its cells along the
+diagonal — and the chart. A first cell too thick for its layer is said:
+"the first cell of layer 2, … is as thick as the layer is".
+
+**At a fold**, the layer with the patterns — the second — counts more than
+its own cells: the blocks it stands in each gap have one side up from the
+layer under them and the other along the front, so its `segments` are
+also how many cells go across the rows of blocks it inserted, out to the
+far field. On the cylinder below, `segments = {8, 2, 3, 5}` puts two
+cells across those rows.
 
 ## A cylinder: a block in the gap round each rim
 
@@ -208,6 +268,57 @@ stretched blocks without the patterns, one block in the corner with them:
 **What to check:** the message; 680 blocks; no cell inside out, the worst
 at 0.54.
 
+## Curved blocks: an ellipsoid
+
+```lua
+gecko.load_geometry("ellipsoid.msh")  -- vehicle surface 1, half-axes 2, 1, 1; far field surface 2, a sphere of radius 8
+grid(4, { 1 }, function() return 2, 1 end)
+gecko.aero_block{ vehicle = {1}, far = {2}, layers = 3, first = 0.1, wall = 0.005, segments = {8, 10, 4} }
+gecko.set_degree(3)
+```
+
+At degree 1 a block is its corners: its edges straight, its faces
+bilinear. `gecko.set_degree(3)` makes every block a cubic NURBS volume:
+an edge or a face on the vehicle follows it; the top of each layer, on
+nothing, is curved as the one under it — `aero_block` made it so, out
+from the vehicle; the edges going up stay straight, and each block is
+the volume of its faces. The blocks at one end of the ellipsoid, in
+section, at degree 1 and 3:
+
+![Degree 1: the block edges are straight](ellipsoid-1.png)
+
+![Degree 3: the vehicle's edges follow it, and the layers' tops follow them](ellipsoid-3.png)
+
+![The blocks at degree 3, the near half cut away](ellipsoid-blocks.png)
+
+The mesh is cut from the curved blocks:
+
+![The mesh at degree 3, in section](ellipsoid-mesh.png)
+
+**What to check:** 288 blocks; at degree 3, 76032 cells, none inside
+out, the scaled Jacobian from 0.60. `ellipsoid.lua` writes the blocks as
+cubic Lagrange hexahedra, `gecko.export_curved_vtk`, and the mesh,
+`gecko.export_vtk`, for ParaView.
+
+**Where it matters: a coarse front.** Cut the box two by two by two, and
+the ellipsoid bulges 0.175 beyond its faces between their nodes — more
+than the first layer's 0.1; the message says so. At degree 1, the first
+layer's top is the faces' corners joined straight, and its cells cross
+the vehicle — 5816 of 19008 inside out, in red:
+
+![A coarse front at degree 1](ellipsoid-coarse-1.png)
+
+At degree 3 the first layer's top is curved as the vehicle is, the next
+as the first, and no cell is inside out — the scaled Jacobian from 0.64:
+
+![The same at degree 3](ellipsoid-coarse-3.png)
+
+![Its blocks: each layer as curved as the one under it](ellipsoid-coarse-blocks.png)
+
+**Degree 2** is not always enough: on the coarse front, 360 cells inside
+out, at the ellipsoid's ends where it is most curved. On the front of
+four by four by four, none.
+
 ## Your own vehicle
 
 **Sharp edges have to be curves.** A faceted surface is read as something
@@ -233,9 +344,11 @@ the vehicle, the edges along its sharp edges on its curves.
   for ParaView: the mesh, and the fields the layers followed.
 
 **A high degree.** `gecko.set_degree(3)` before meshing curves every block:
-its edges on the vehicle follow it rather than their chords. Here, at
-degrees 2 and 3, neither the cylinder's mesh nor the box's has a cell
-inside out.
+its edges on the vehicle follow it rather than their chords, and each
+layer's top follows the one under it — see the ellipsoid. A front too
+coarse at degree 1 can be enough at degree 3. Here, at degrees 2 and 3,
+neither the cylinder's mesh nor the box's has a cell inside out, nor the
+ellipsoid's on the finer front.
 
 **What it does not do yet.** Where folds of **different kinds** meet — the
 inside edge of an L, where an end meets two corners; a step; a fin — no

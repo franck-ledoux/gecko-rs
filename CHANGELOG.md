@@ -15,16 +15,22 @@ the day a tag was cut.
   kind meet — a box's corner, from outside or from inside — it does too;
   where folds of different kinds meet, not yet. With `wall`, the cells
   are graded from a first cell that thin at the vehicle, on through every
-  layer to the far field.
+  layer to the far field; `segments` sets how many cells each layer has,
+  and `wall` as a list the first cell of each. Curved — at a degree above
+  1 — each layer's top follows the one under it, from the vehicle out: a
+  front too coarse for the first layer straight can do curved.
 - **A section in a picture**: `gecko.render(…, { cut = {nx, ny, nz, d} })`
   leaves out what is beyond the plane and draws the rest whole, its
   insides where the cut opened them.
-- **A tutorial**, blocking round a sphere, a cylinder and a box, with the
-  scripts that draw its pictures.
+- **A tutorial**, blocking round a sphere, a cylinder, a box and — its
+  blocks curved — an ellipsoid, with the scripts that draw its pictures.
+- **Curved blocks in pictures**: above degree 1, `gecko.render` draws the
+  blocks' edges and faces as they are built, not as their corners.
 - **Graded edges**: an edge's cells can grow from one end by one ratio,
   from a first cell of a given length or from the last cells of the
   graded edges ending where it starts; the faces and blocks across graded
-  edges follow them, over curved walls too.
+  edges follow them, over curved walls too. An edge going on from a cell
+  too long for it to grow from has its cells even.
 
 ## 0.3.3
 

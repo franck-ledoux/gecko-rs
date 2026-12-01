@@ -145,12 +145,44 @@ geometry**, named by its tags, as the vehicle is.
    `aero_block` with `wall` grades the first layer's edges off the vehicle
    from a first cell that long, and every later layer's edges up from the
    one below as continued: one progression from the wall to the far field,
-   whatever each layer is cut into. The edges a pattern adds between its
+   whatever each layer is cut into — unless the cell gone on from is
+   longer than the edge's cells all the same: then they are, rather than
+   shrinking outwards. `segments` counts each layer's cells, and `wall` as
+   a list sets each layer's first. The edges a pattern adds between its
    own nodes are not graded.
 
    The blocks all keep a high degree: no degree is chosen per block. The
    mesh is written with gecko's VTK writers, not CGNS: no HDF5 to depend
    on, and the page writes it as well.
+
+1. **Curved layers** — *done.* At a degree above 1 a cell on nothing is
+   by default its chord, the Coons patch of its edges, the volume of its
+   faces: a layer's top would be its corners joined, however the vehicle
+   under it bulges. So `aero_block` gives each layer's top a shape, kept
+   as a difference from that default (`shaped`), cubic, and raised or
+   lowered to whatever degree the blocks are built at — nothing at
+   degree 1.
+
+   Each node a layer adds is over one node of the layer under it: the
+   other end of its edge up. An edge or face of a layer's top whose
+   corners are all over the corners of an edge or face under it is that
+   cell **carried up**: points of the cell under it on a grid of its
+   parameters, each moved as its corners were — the first layer's out to
+   `first` from the vehicle, by the blend of its corners' moves and then
+   onto that distance; a later one's along the field to the layer's level
+   — and the cell's inside fitted to them, its boundary kept
+   (`Spline::fit_interior`). Edges first, then faces on them. The
+   vehicle's own cells are taken right after the first layer is laid,
+   before anything is on the far field, each its default fitted to points
+   of it projected onto the vehicle: what the curved blocks make of them,
+   near enough, for a fraction of the cost of building them.
+
+   Round a fold the field fans out, and a pattern's nodes are put along
+   straight lines of their own, not along it: a corner carried up lands
+   far from its node. Where one lands further than a tenth of the cell's
+   size, the cell under it is moved by its corners' moves instead — its
+   bend kept, where its corners went. The edges going up stay straight,
+   and so do the cells over nothing, which a pattern inserted.
 
 Nothing in it needs polyhedra or T-junctions: every pattern lays
 conforming hexahedra, so this and [the polyhedral work](polyhedral.md)

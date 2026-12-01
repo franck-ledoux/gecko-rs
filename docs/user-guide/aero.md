@@ -40,16 +40,17 @@ gecko.aero_block{ vehicle = {1}, far = {2}, layers = 4, first = 0.05 }
 
 ## The options
 
-| Option       | Default | What it is                                                                 |
-| ------------ | ------- | -------------------------------------------------------------------------- |
-| `vehicle`    | —       | the vehicle's surface tags                                                 |
-| `far`        | —       | the far field's surface tags                                               |
-| `layers`     | 4       | layers of blocks, at least two: the first, and the one on the far field    |
-| `first`      | —       | how thick the first layer is, in the geometry's units                      |
-| `resolution` | 64      | nodes of the field's grid along the far field's longest side               |
-| `smoothing`  | 4       | rounds of smoothing on the direction the layers are laid along; 0 for none |
-| `insertions` | true    | blocks inserted or merged where the front folds, on the second layer       |
-| `wall`       | none    | how thick the first cell off the vehicle is; none for even cells           |
+| Option       | Default | What it is                                                                                                 |
+| ------------ | ------- | ---------------------------------------------------------------------------------------------------------- |
+| `vehicle`    | —       | the vehicle's surface tags                                                                                 |
+| `far`        | —       | the far field's surface tags                                                                               |
+| `layers`     | 4       | layers of blocks, at least two: the first, and the one on the far field                                    |
+| `first`      | —       | how thick the first layer is, in the geometry's units                                                      |
+| `resolution` | 64      | nodes of the field's grid along the far field's longest side                                               |
+| `smoothing`  | 4       | rounds of smoothing on the direction the layers are laid along; 0 for none                                 |
+| `insertions` | true    | blocks inserted or merged where the front folds, on the second layer                                       |
+| `wall`       | none    | how thick the first cell off the vehicle is; none for even cells — or a list, the first cell of each layer |
+| `segments`   | none    | how many cells across each layer — one number, or a list of one a layer; none leaves it to the mesh        |
 
 ## What it does
 
@@ -94,14 +95,43 @@ the wall than anywhere else: `wall` is how thick the first one is, and
 the cells across the first layer grow from it by the one ratio that fills
 the layer. Each layer beyond starts with a cell as long as the last one
 under it, and grows by its own ratio to its top: no jump in size from one
-layer to the next. How many cells a layer has is its sheet's —
-`gecko.set_segments` on one of its edges, or the mesh's `segments` — and
-the grading follows whatever it is when the mesh is made.
+layer to the next — unless that cell is too long for the layer, its cells
+then having to shrink outwards, and they are even instead.
 
 ```lua
 gecko.aero_block{ vehicle = {1}, far = {2}, layers = 4, first = 0.1, wall = 0.002 }
 gecko.mesh{ segments = 8 }
 ```
+
+How many cells each layer has is `segments`, from the vehicle out: more
+in a layer, and its last cell is thinner, which the next goes on from.
+And `wall` as a list is the first cell of each layer — those past its end
+go on from the layer under them:
+
+```lua
+gecko.aero_block{ vehicle = {1}, far = {2}, layers = 3, first = 0.1, wall = 0.002, segments = {8, 12, 4} }
+gecko.aero_block{ vehicle = {1}, far = {2}, layers = 3, first = 0.1, wall = {0.002, 0.02, 0.2} }
+```
+
+A first cell as thick as its layer is said in the message. Without
+`segments`, a layer's cells are its sheet's — `gecko.set_segments` on one
+of its edges, or the mesh's `segments`. Where the front folds, the second
+layer's `segments` are also how many cells go across the rows of blocks
+it inserted, all the way to the far field: those blocks have one side up
+from the layer under them and the other along the front. The
+[tutorial](../tutorials/aero/index.md#sizing-the-cells-layer-by-layer)
+draws the cells three ways.
+
+**Curved layers.** At a degree above 1 — `gecko.set_degree(3)` — the
+blocks are curved: their edges and faces on the vehicle follow it. So do
+the layers: `aero_block` makes the top of each one, on nothing, as curved
+as the one under it — the first's at `first` from the vehicle all over,
+the next ones along the field. Where a fold's patterns put nodes beside
+the field's way, the layer is the one under it moved, keeping its bend.
+On a front too coarse for the first layer at degree 1, the cells then
+need not fold; see the
+[tutorial](../tutorials/aero/index.md#curved-blocks-an-ellipsoid). At
+degree 1 it changes nothing.
 
 The fields it was steered by can be looked at in ParaView:
 
@@ -115,8 +145,11 @@ gecko.export_fields("fields.vtk")   -- inner, outer, phi, the direction, and wha
   a cylinder the patterns are laid; round an L, a step or a fin, the folds
   meet corners with ends, nothing is laid there, and the blocks are
   stretched as the front grows.
-- **No curving.** The faces on the vehicle are flat and the vehicle is
-  not: where it bulges between two nodes by more than the first layer is
-  thick, the mesh puts the face onto the vehicle and the cells of the first
-  layer fold. The message says when, and by how much — a finer front, or a
-  thicker first layer, until the blocks are curved.
+- **Straight at degree 1.** Where the vehicle bulges between two nodes
+  by more than the first layer is thick, the cells of the first layer
+  fold at degree 1: a block is its corners. The message says when, and by
+  how much. At degree 3 the layers are curved and they do not; at degree
+  2, not always — on a coarse front round an ellipsoid of half-axes 2, 1
+  and 1, some cells at its ends still turn inside out.
+- **The edges going up are straight**, at any degree, and the cells
+  across the rows a fold's patterns insert are not curved.

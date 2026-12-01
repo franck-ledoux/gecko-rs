@@ -376,7 +376,14 @@ impl Lines {
                         Some(length * (1.0 - s[n.max(1) as usize - 1]))
                     })
                     .collect();
-                (!lasts.is_empty()).then(|| lasts.iter().sum::<f64>() / lasts.len() as f64)
+                // Never thicker than the cells of the edge all the same:
+                // going on from a cell as long as the edge would crush the
+                // rest of its cells to nothing; even, they shrink no more.
+                let &(_, length, n, _) = &self.edges[&edge];
+                (!lasts.is_empty()).then(|| {
+                    let mean = lasts.iter().sum::<f64>() / lasts.len() as f64;
+                    mean.min(length / f64::from(n.max(1)))
+                })
             }
         };
         memo.insert(edge, first);

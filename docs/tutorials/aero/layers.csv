@@ -1,0 +1,65 @@
+setting,from,thickness
+wall only,-0.000250,0.002000
+wall only,0.001750,0.006434
+wall only,0.008184,0.020699
+wall only,0.028883,0.066589
+wall only,0.095472,0.066589
+wall only,0.162060,0.174960
+wall only,0.337020,0.459701
+wall only,0.796721,1.207848
+wall only,2.004568,0.498545
+wall only,2.503114,0.498545
+wall only,3.001659,0.498545
+wall only,3.500205,0.498545
+cells per layer,-0.000250,0.002000
+cells per layer,0.001750,0.002984
+cells per layer,0.004734,0.004452
+cells per layer,0.009185,0.006641
+cells per layer,0.015827,0.009908
+cells per layer,0.025735,0.014782
+cells per layer,0.040517,0.022053
+cells per layer,0.062570,0.032901
+cells per layer,0.095472,0.032901
+cells per layer,0.128373,0.041482
+cells per layer,0.169855,0.052299
+cells per layer,0.222154,0.065938
+cells per layer,0.288092,0.083134
+cells per layer,0.371226,0.104813
+cells per layer,0.476039,0.132147
+cells per layer,0.608186,0.166609
+cells per layer,0.774795,0.210057
+cells per layer,0.984852,0.264837
+cells per layer,1.249689,0.333902
+cells per layer,1.583591,0.420978
+cells per layer,2.004568,0.420978
+cells per layer,2.425546,0.468943
+cells per layer,2.894489,0.522372
+cells per layer,3.416861,0.581889
+first cell per layer,-0.000250,0.002000
+first cell per layer,0.001750,0.002984
+first cell per layer,0.004734,0.004452
+first cell per layer,0.009185,0.006641
+first cell per layer,0.015827,0.009908
+first cell per layer,0.025735,0.014782
+first cell per layer,0.040517,0.022053
+first cell per layer,0.062570,0.032901
+first cell per layer,0.095472,0.020000
+first cell per layer,0.115472,0.026794
+first cell per layer,0.142266,0.035896
+first cell per layer,0.178161,0.048090
+first cell per layer,0.226251,0.064425
+first cell per layer,0.290676,0.086311
+first cell per layer,0.376987,0.115630
+first cell per layer,0.492617,0.154909
+first cell per layer,0.647526,0.207532
+first cell per layer,0.855058,0.278030
+first cell per layer,1.133088,0.372476
+first cell per layer,1.505564,0.499005
+first cell per layer,2.004568,0.200000
+first cell per layer,2.204568,0.212412
+first cell per layer,2.416980,0.225594
+first cell per layer,2.642574,0.239594
+first cell per layer,2.882168,0.254463
+first cell per layer,3.136631,0.270255
+first cell per layer,3.406885,0.287026
+first cell per layer,3.693912,0.304839

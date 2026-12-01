@@ -313,9 +313,10 @@ pub fn line(command: &Command) -> String {
             smoothing,
             insertions,
             wall,
+            segments,
         } => format!(
             "gecko.aero_block{{ vehicle = {}, far = {}, layers = {layers}, first = {}, \
-             resolution = {resolution}, smoothing = {smoothing}{}{} }}",
+             resolution = {resolution}, smoothing = {smoothing}{}{}{} }}",
             tags(vehicle),
             tags(far),
             number(*first),
@@ -324,8 +325,19 @@ pub fn line(command: &Command) -> String {
             } else {
                 ", insertions = false"
             },
-            wall.map(|w| format!(", wall = {}", number(w)))
-                .unwrap_or_default()
+            match wall {
+                Some(crate::PerLayer::All(w)) => format!(", wall = {}", number(*w)),
+                Some(crate::PerLayer::Each(w)) => format!(
+                    ", wall = {}",
+                    numbers(&w.iter().map(|x| number(*x)).collect::<Vec<_>>())
+                ),
+                None => String::new(),
+            },
+            match segments {
+                Some(crate::PerLayer::All(n)) => format!(", segments = {n}"),
+                Some(crate::PerLayer::Each(n)) => format!(", segments = {}", numbers(n)),
+                None => String::new(),
+            }
         ),
         Command::Undo => "gecko.undo()".to_string(),
         // Never journaled: a stepwise smoothing is written as the rounds

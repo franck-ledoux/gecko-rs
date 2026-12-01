@@ -24,7 +24,10 @@ use gecko_core::{Blocking, CellId, Mesh};
 use gecko_geom::{Composites, Geometry, Model, CORNER, CURVE, SURFACE};
 use serde_json::Value;
 
+use crate::curved::Patch;
 use crate::view::ViewBuffer;
+use gecko_geom::nurbs::Curve;
+use std::collections::BTreeMap;
 
 /// What to draw, and how.
 #[derive(Clone, Debug, PartialEq)]
@@ -217,6 +220,15 @@ pub struct Scene<'a> {
     pub geometry: Option<&'a Geometry>,
     pub composites: &'a Composites,
     pub mesh: Option<&'a Mesh>,
+    /// The blocks' edges and faces curved, above degree 1: drawn as they
+    /// are rather than as their corners' straight lines and flat quads.
+    pub curved: Option<Curved<'a>>,
+}
+
+/// Every edge's curve and every face's patch, by name.
+pub struct Curved<'a> {
+    pub edges: &'a BTreeMap<CellId, Curve>,
+    pub faces: &'a BTreeMap<CellId, Patch>,
 }
 
 /// A finished picture.
@@ -247,8 +259,11 @@ pub fn render(scene: &Scene, options: &Options) -> Picture {
             a * m[0] + b * m[1] + c * m[2] <= d
         }
     };
-    let blocks = (options.cut.is_none() && (show.blocks || show.labels))
-        .then(|| ViewBuffer::of(scene.blocking, None));
+    // Cut, or curved, the blocks are drawn one by one from their faces;
+    // otherwise as the view draws them.
+    let one_by_one = options.cut.is_some() || scene.curved.is_some();
+    let blocks =
+        (!one_by_one && (show.blocks || show.labels)).then(|| ViewBuffer::of(scene.blocking, None));
 
     // --- what is where, in the world --------------------------------------
     let mut opaque: Vec<Tri> = Vec::new();
@@ -368,8 +383,10 @@ pub fn render(scene: &Scene, options: &Options) -> Picture {
     }
 
     // Cut, the blocks are drawn as what is left of them: each kept block's
-    // faces that no other kept block has, flat, with their edges.
-    if options.cut.is_some() && (show.blocks || show.labels) {
+    // faces that no other kept block has, with their edges — flat and
+    // straight, or the face's patch and the edges' curves.
+    if one_by_one && (show.blocks || show.labels) {
+        let mut drawn: std::collections::HashSet<CellId> = Default::default();
         let hexes = scene.blocking.hexes();
         let at = |n: CellId| scene.blocking.position(n).unwrap_or([0.0; 3]);
         let left: Vec<&gecko_core::cells::Hex> =
@@ -387,26 +404,77 @@ pub fn render(scene: &Scene, options: &Options) -> Picture {
                     continue;
                 }
                 let q = corners.map(|c| p[c]);
+                let face = hex.faces[slot];
+                let patch = scene.curved.as_ref().and_then(|c| c.faces.get(&face));
                 if show.blocks && !show.mesh {
                     let color = palette(hex.block.get().unwrap_or(0) as i32);
-                    opaque.push(Tri {
-                        p: [q[0], q[1], q[2]],
-                        color,
-                    });
-                    opaque.push(Tri {
-                        p: [q[0], q[2], q[3]],
-                        color,
-                    });
+                    match patch {
+                        Some(patch) => {
+                            let n = crate::curved::FACE_SAMPLES;
+                            let g = patch.surface.sample([n, n]);
+                            for i in 0..n - 1 {
+                                for j in 0..n - 1 {
+                                    let (a, b) = (g[i][j], g[i + 1][j]);
+                                    let (c, d) = (g[i + 1][j + 1], g[i][j + 1]);
+                                    opaque.push(Tri {
+                                        p: [a, b, c],
+                                        color,
+                                    });
+                                    opaque.push(Tri {
+                                        p: [a, c, d],
+                                        color,
+                                    });
+                                    frame.push(a);
+                                }
+                            }
+                        }
+                        None => {
+                            opaque.push(Tri {
+                                p: [q[0], q[1], q[2]],
+                                color,
+                            });
+                            opaque.push(Tri {
+                                p: [q[0], q[2], q[3]],
+                                color,
+                            });
+                        }
+                    }
                 }
                 if show.blocks {
-                    for k in 0..4 {
-                        lines.push(Line {
-                            a: q[k],
-                            b: q[(k + 1) % 4],
-                            color: [10, 10, 10],
-                            width: 2.5,
-                            alpha: 1.0,
-                        });
+                    let edges = scene
+                        .curved
+                        .as_ref()
+                        .zip(scene.blocking.face_cells(face))
+                        .map(|(c, (_, sides))| sides.map(|e| (e, c.edges.get(&e))));
+                    match edges {
+                        Some(sides) if sides.iter().all(|(_, c)| c.is_some()) => {
+                            for (edge, curve) in sides {
+                                if !drawn.insert(edge) {
+                                    continue;
+                                }
+                                let points = curve.expect("checked").sample(crate::curved::SAMPLES);
+                                for w in points.windows(2) {
+                                    lines.push(Line {
+                                        a: w[0],
+                                        b: w[1],
+                                        color: [10, 10, 10],
+                                        width: 2.5,
+                                        alpha: 1.0,
+                                    });
+                                }
+                            }
+                        }
+                        _ => {
+                            for k in 0..4 {
+                                lines.push(Line {
+                                    a: q[k],
+                                    b: q[(k + 1) % 4],
+                                    color: [10, 10, 10],
+                                    width: 2.5,
+                                    alpha: 1.0,
+                                });
+                            }
+                        }
                     }
                 }
                 frame.extend_from_slice(&q);
@@ -1148,6 +1216,7 @@ mod tests {
             geometry: None,
             composites: &composites,
             mesh: None,
+            curved: None,
         };
         let show = Show {
             blocks: true,
@@ -1217,6 +1286,7 @@ mod tests {
             geometry: None,
             composites: &composites,
             mesh: None,
+            curved: None,
         };
         let options = Options::parse(
             &json!({ "view": "front", "width": 200, "height": 100 }),
@@ -1263,6 +1333,7 @@ mod tests {
             geometry: None,
             composites: &composites,
             mesh: Some(&mesh),
+            curved: None,
         };
         let options = Options::parse(
             &json!({ "width": 200, "height": 200, "below": 0.0 }),
