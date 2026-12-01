@@ -1,10 +1,10 @@
 -- The box round the vehicle, cut in a grid of `n` by `n` by `n` blocks
 -- (`n` a power of two), and its outside put on the vehicle: the front the
--- layers are laid from. `place(p)` says where the node of the box's
+-- layers are laid from. `place(p, faces)` says where the node of the box's
 -- outside at `p` goes — a dimension and a tag: a corner of the vehicle, a
 -- curve or a surface of it, or nothing — and the edges and faces follow
--- their nodes.
--- Shared by the three examples.
+-- their nodes. `faces` is how many of the box's faces the node is on: 1
+-- inside a face, 2 along an edge of the box, 3 at a corner.
 local function grid(n, vehicle, place)
   gecko.box_geometry({ surfaces = vehicle, margin = 0 })
   -- The box's lowest corner, where every cut line starts from.
@@ -53,15 +53,20 @@ local function grid(n, vehicle, place)
   local count = 0
   for _, node in ipairs(gecko.nodes()) do
     local p = node.pos
+    -- How many of the box's faces it is on: 1 inside a face, 2 along an
+    -- edge, 3 at a corner.
+    local faces = 0
     for k = 1, 3 do
       if math.abs(p[k] - low[k]) < 1e-9 or math.abs(p[k] - high[k]) < 1e-9 then
-        local dim, tag = place(p)
-        -- Nothing: a node on no part of the vehicle, left where it is.
-        if dim then
-          gecko.classify_node({ node.id }, dim, tag)
-          count = count + 1
-        end
-        break
+        faces = faces + 1
+      end
+    end
+    if faces > 0 then
+      local dim, tag = place(p, faces)
+      -- Nothing: a node on no part of the vehicle, left where it is.
+      if dim then
+        gecko.classify_node({ node.id }, dim, tag)
+        count = count + 1
       end
     end
   end

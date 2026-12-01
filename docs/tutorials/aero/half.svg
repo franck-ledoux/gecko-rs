@@ -1,0 +1,115 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 440" width="760" height="440" font-family="system-ui, sans-serif" font-size="12">
+<style>
+:root{--bg:#fcfcfb;--ink:#0b0b0b;--ink2:#52514e;--grid:#e4e3df;--s0:#2a78d6;--s1:#eb6834;--s2:#1baf7a;}
+@media (prefers-color-scheme: dark){:root{--bg:#1a1a19;--ink:#f0efec;--ink2:#c3c2b7;--grid:#383835;--s0:#3987e5;--s1:#d95926;--s2:#199e70;}}
+text{fill:var(--ink2)} .t{fill:var(--ink);font-size:14px;font-weight:600}
+</style>
+<rect width="760" height="440" fill="var(--bg)"/>
+<text class="t" x="70" y="24">Cell thickness along the x axis in the plane, from the wall out</text>
+<line x1="70" x2="736" y1="384.0" y2="384.0" stroke="var(--grid)"/>
+<text x="62" y="388.0" text-anchor="end">0.001</text>
+<line y1="64" y2="384" x1="116.6" x2="116.6" stroke="var(--grid)"/>
+<text x="116.6" y="402" text-anchor="middle">0.001</text>
+<line x1="70" x2="736" y1="287.1" y2="287.1" stroke="var(--grid)"/>
+<text x="62" y="291.1" text-anchor="end">0.01</text>
+<line y1="64" y2="384" x1="271.5" x2="271.5" stroke="var(--grid)"/>
+<text x="271.5" y="402" text-anchor="middle">0.01</text>
+<line x1="70" x2="736" y1="190.1" y2="190.1" stroke="var(--grid)"/>
+<text x="62" y="194.1" text-anchor="end">0.1</text>
+<line y1="64" y2="384" x1="426.3" x2="426.3" stroke="var(--grid)"/>
+<text x="426.3" y="402" text-anchor="middle">0.1</text>
+<line x1="70" x2="736" y1="93.2" y2="93.2" stroke="var(--grid)"/>
+<text x="62" y="97.2" text-anchor="end">1</text>
+<line y1="64" y2="384" x1="581.2" x2="581.2" stroke="var(--grid)"/>
+<text x="581.2" y="402" text-anchor="middle">1</text>
+<line y1="64" y2="384" x1="377.6" x2="377.6" stroke="var(--ink2)" stroke-dasharray="4 4"/>
+<text x="383.6" y="76">top of layer 1</text>
+<line y1="64" y2="384" x1="653.0" x2="653.0" stroke="var(--ink2)" stroke-dasharray="4 4"/>
+<text x="659.0" y="76">top of layer 2</text>
+<text x="403.0" y="426" text-anchor="middle">distance from the vehicle</text>
+<text transform="translate(18 224.0) rotate(-90)" text-anchor="middle">cell thickness</text>
+<circle cx="75" cy="44" r="5" fill="var(--s0)"/>
+<text x="85" y="48" style="fill:var(--ink)">segments = {10, 24, 6, 6}</text>
+<circle cx="275.0" cy="44" r="5" fill="var(--s1)"/>
+<text x="285.0" y="48" style="fill:var(--ink)">segments = {10, 10, 6, 6}</text>
+<path d="M116.6,354.8 L194.5,347.6 L234.6,340.4 L263.3,333.3 L286.5,326.1 L306.5,318.9 L324.4,311.7 L340.8,304.5 L356.2,297.3 L370.9,290.1 L383.8,290.1 L395.6,283.0 L407.2,275.9 L418.9,268.8 L430.5,261.7 L442.0,254.6 L453.6,247.5 L465.1,240.3 L476.5,233.2 L488.0,226.1 L499.5,219.0 L510.9,211.9 L522.3,204.8 L533.7,197.7 L545.1,190.6 L556.5,183.4 L567.9,176.3 L579.3,169.2 L590.7,162.1 L602.1,155.0 L613.4,147.9 L624.8,140.8 L636.2,133.7 L647.6,126.5 L657.9,127.4 L666.9,127.4 L674.7,127.4 L681.8,127.4 L688.1,127.4 L694.0,127.4 L699.3,127.4 L704.4,125.8 L709.3,124.3 L714.0,122.7 L718.5,121.2 L722.9,119.7" fill="none" stroke="var(--s0)" stroke-width="2"/>
+<circle cx="116.6" cy="354.8" r="4" fill="var(--s0)" stroke="var(--bg)" stroke-width="2"><title>segments = {10, 24, 6, 6}: a cell 0.0020 thick, 0.0010 out</title></circle>
+<circle cx="194.5" cy="347.6" r="4" fill="var(--s0)" stroke="var(--bg)" stroke-width="2"><title>segments = {10, 24, 6, 6}: a cell 0.0024 thick, 0.0032 out</title></circle>
+<circle cx="234.6" cy="340.4" r="4" fill="var(--s0)" stroke="var(--bg)" stroke-width="2"><title>segments = {10, 24, 6, 6}: a cell 0.0028 thick, 0.0058 out</title></circle>
+<circle cx="263.3" cy="333.3" r="4" fill="var(--s0)" stroke="var(--bg)" stroke-width="2"><title>segments = {10, 24, 6, 6}: a cell 0.0033 thick, 0.0089 out</title></circle>
+<circle cx="286.5" cy="326.1" r="4" fill="var(--s0)" stroke="var(--bg)" stroke-width="2"><title>segments = {10, 24, 6, 6}: a cell 0.0040 thick, 0.0125 out</title></circle>
+<circle cx="306.5" cy="318.9" r="4" fill="var(--s0)" stroke="var(--bg)" stroke-width="2"><title>segments = {10, 24, 6, 6}: a cell 0.0047 thick, 0.0168 out</title></circle>
+<circle cx="324.4" cy="311.7" r="4" fill="var(--s0)" stroke="var(--bg)" stroke-width="2"><title>segments = {10, 24, 6, 6}: a cell 0.0056 thick, 0.0220 out</title></circle>
+<circle cx="340.8" cy="304.5" r="4" fill="var(--s0)" stroke="var(--bg)" stroke-width="2"><title>segments = {10, 24, 6, 6}: a cell 0.0066 thick, 0.0281 out</title></circle>
+<circle cx="356.2" cy="297.3" r="4" fill="var(--s0)" stroke="var(--bg)" stroke-width="2"><title>segments = {10, 24, 6, 6}: a cell 0.0078 thick, 0.0353 out</title></circle>
+<circle cx="370.9" cy="290.1" r="4" fill="var(--s0)" stroke="var(--bg)" stroke-width="2"><title>segments = {10, 24, 6, 6}: a cell 0.0093 thick, 0.0438 out</title></circle>
+<circle cx="383.8" cy="290.1" r="4" fill="var(--s0)" stroke="var(--bg)" stroke-width="2"><title>segments = {10, 24, 6, 6}: a cell 0.0093 thick, 0.0531 out</title></circle>
+<circle cx="395.6" cy="283.0" r="4" fill="var(--s0)" stroke="var(--bg)" stroke-width="2"><title>segments = {10, 24, 6, 6}: a cell 0.0110 thick, 0.0633 out</title></circle>
+<circle cx="407.2" cy="275.9" r="4" fill="var(--s0)" stroke="var(--bg)" stroke-width="2"><title>segments = {10, 24, 6, 6}: a cell 0.0130 thick, 0.0753 out</title></circle>
+<circle cx="418.9" cy="268.8" r="4" fill="var(--s0)" stroke="var(--bg)" stroke-width="2"><title>segments = {10, 24, 6, 6}: a cell 0.0154 thick, 0.0896 out</title></circle>
+<circle cx="430.5" cy="261.7" r="4" fill="var(--s0)" stroke="var(--bg)" stroke-width="2"><title>segments = {10, 24, 6, 6}: a cell 0.0183 thick, 0.1064 out</title></circle>
+<circle cx="442.0" cy="254.6" r="4" fill="var(--s0)" stroke="var(--bg)" stroke-width="2"><title>segments = {10, 24, 6, 6}: a cell 0.0216 thick, 0.1264 out</title></circle>
+<circle cx="453.6" cy="247.5" r="4" fill="var(--s0)" stroke="var(--bg)" stroke-width="2"><title>segments = {10, 24, 6, 6}: a cell 0.0256 thick, 0.1500 out</title></circle>
+<circle cx="465.1" cy="240.3" r="4" fill="var(--s0)" stroke="var(--bg)" stroke-width="2"><title>segments = {10, 24, 6, 6}: a cell 0.0303 thick, 0.1780 out</title></circle>
+<circle cx="476.5" cy="233.2" r="4" fill="var(--s0)" stroke="var(--bg)" stroke-width="2"><title>segments = {10, 24, 6, 6}: a cell 0.0359 thick, 0.2111 out</title></circle>
+<circle cx="488.0" cy="226.1" r="4" fill="var(--s0)" stroke="var(--bg)" stroke-width="2"><title>segments = {10, 24, 6, 6}: a cell 0.0425 thick, 0.2503 out</title></circle>
+<circle cx="499.5" cy="219.0" r="4" fill="var(--s0)" stroke="var(--bg)" stroke-width="2"><title>segments = {10, 24, 6, 6}: a cell 0.0504 thick, 0.2968 out</title></circle>
+<circle cx="510.9" cy="211.9" r="4" fill="var(--s0)" stroke="var(--bg)" stroke-width="2"><title>segments = {10, 24, 6, 6}: a cell 0.0596 thick, 0.3517 out</title></circle>
+<circle cx="522.3" cy="204.8" r="4" fill="var(--s0)" stroke="var(--bg)" stroke-width="2"><title>segments = {10, 24, 6, 6}: a cell 0.0706 thick, 0.4169 out</title></circle>
+<circle cx="533.7" cy="197.7" r="4" fill="var(--s0)" stroke="var(--bg)" stroke-width="2"><title>segments = {10, 24, 6, 6}: a cell 0.0836 thick, 0.4939 out</title></circle>
+<circle cx="545.1" cy="190.6" r="4" fill="var(--s0)" stroke="var(--bg)" stroke-width="2"><title>segments = {10, 24, 6, 6}: a cell 0.0990 thick, 0.5852 out</title></circle>
+<circle cx="556.5" cy="183.4" r="4" fill="var(--s0)" stroke="var(--bg)" stroke-width="2"><title>segments = {10, 24, 6, 6}: a cell 0.1172 thick, 0.6933 out</title></circle>
+<circle cx="567.9" cy="176.3" r="4" fill="var(--s0)" stroke="var(--bg)" stroke-width="2"><title>segments = {10, 24, 6, 6}: a cell 0.1388 thick, 0.8213 out</title></circle>
+<circle cx="579.3" cy="169.2" r="4" fill="var(--s0)" stroke="var(--bg)" stroke-width="2"><title>segments = {10, 24, 6, 6}: a cell 0.1643 thick, 0.9728 out</title></circle>
+<circle cx="590.7" cy="162.1" r="4" fill="var(--s0)" stroke="var(--bg)" stroke-width="2"><title>segments = {10, 24, 6, 6}: a cell 0.1945 thick, 1.1522 out</title></circle>
+<circle cx="602.1" cy="155.0" r="4" fill="var(--s0)" stroke="var(--bg)" stroke-width="2"><title>segments = {10, 24, 6, 6}: a cell 0.2303 thick, 1.3646 out</title></circle>
+<circle cx="613.4" cy="147.9" r="4" fill="var(--s0)" stroke="var(--bg)" stroke-width="2"><title>segments = {10, 24, 6, 6}: a cell 0.2727 thick, 1.6162 out</title></circle>
+<circle cx="624.8" cy="140.8" r="4" fill="var(--s0)" stroke="var(--bg)" stroke-width="2"><title>segments = {10, 24, 6, 6}: a cell 0.3229 thick, 1.9140 out</title></circle>
+<circle cx="636.2" cy="133.7" r="4" fill="var(--s0)" stroke="var(--bg)" stroke-width="2"><title>segments = {10, 24, 6, 6}: a cell 0.3823 thick, 2.2666 out</title></circle>
+<circle cx="647.6" cy="126.5" r="4" fill="var(--s0)" stroke="var(--bg)" stroke-width="2"><title>segments = {10, 24, 6, 6}: a cell 0.4527 thick, 2.6841 out</title></circle>
+<circle cx="657.9" cy="127.4" r="4" fill="var(--s0)" stroke="var(--bg)" stroke-width="2"><title>segments = {10, 24, 6, 6}: a cell 0.4440 thick, 3.1325 out</title></circle>
+<circle cx="666.9" cy="127.4" r="4" fill="var(--s0)" stroke="var(--bg)" stroke-width="2"><title>segments = {10, 24, 6, 6}: a cell 0.4440 thick, 3.5765 out</title></circle>
+<circle cx="674.7" cy="127.4" r="4" fill="var(--s0)" stroke="var(--bg)" stroke-width="2"><title>segments = {10, 24, 6, 6}: a cell 0.4440 thick, 4.0205 out</title></circle>
+<circle cx="681.8" cy="127.4" r="4" fill="var(--s0)" stroke="var(--bg)" stroke-width="2"><title>segments = {10, 24, 6, 6}: a cell 0.4440 thick, 4.4646 out</title></circle>
+<circle cx="688.1" cy="127.4" r="4" fill="var(--s0)" stroke="var(--bg)" stroke-width="2"><title>segments = {10, 24, 6, 6}: a cell 0.4440 thick, 4.9086 out</title></circle>
+<circle cx="694.0" cy="127.4" r="4" fill="var(--s0)" stroke="var(--bg)" stroke-width="2"><title>segments = {10, 24, 6, 6}: a cell 0.4440 thick, 5.3526 out</title></circle>
+<circle cx="699.3" cy="127.4" r="4" fill="var(--s0)" stroke="var(--bg)" stroke-width="2"><title>segments = {10, 24, 6, 6}: a cell 0.4440 thick, 5.7966 out</title></circle>
+<circle cx="704.4" cy="125.8" r="4" fill="var(--s0)" stroke="var(--bg)" stroke-width="2"><title>segments = {10, 24, 6, 6}: a cell 0.4606 thick, 6.2490 out</title></circle>
+<circle cx="709.3" cy="124.3" r="4" fill="var(--s0)" stroke="var(--bg)" stroke-width="2"><title>segments = {10, 24, 6, 6}: a cell 0.4778 thick, 6.7181 out</title></circle>
+<circle cx="714.0" cy="122.7" r="4" fill="var(--s0)" stroke="var(--bg)" stroke-width="2"><title>segments = {10, 24, 6, 6}: a cell 0.4956 thick, 7.2048 out</title></circle>
+<circle cx="718.5" cy="121.2" r="4" fill="var(--s0)" stroke="var(--bg)" stroke-width="2"><title>segments = {10, 24, 6, 6}: a cell 0.5141 thick, 7.7096 out</title></circle>
+<circle cx="722.9" cy="119.7" r="4" fill="var(--s0)" stroke="var(--bg)" stroke-width="2"><title>segments = {10, 24, 6, 6}: a cell 0.5333 thick, 8.2333 out</title></circle>
+<path d="M116.6,354.8 L194.5,347.6 L234.6,340.4 L263.3,333.3 L286.5,326.1 L306.5,318.9 L324.4,311.7 L340.8,304.5 L356.2,297.3 L370.9,290.1 L383.8,290.1 L398.1,267.4 L417.3,244.7 L441.1,221.9 L468.9,199.2 L499.7,176.5 L532.6,153.7 L566.8,131.0 L601.9,108.3 L637.5,85.5 L657.9,127.4 L666.9,127.4 L674.7,127.4 L681.8,127.4 L688.1,127.4 L694.0,127.4 L699.3,127.4 L704.4,125.8 L709.3,124.3 L714.0,122.7 L718.5,121.2 L722.9,119.7" fill="none" stroke="var(--s1)" stroke-width="2"/>
+<circle cx="116.6" cy="354.8" r="4" fill="var(--s1)" stroke="var(--bg)" stroke-width="2"><title>segments = {10, 10, 6, 6}: a cell 0.0020 thick, 0.0010 out</title></circle>
+<circle cx="194.5" cy="347.6" r="4" fill="var(--s1)" stroke="var(--bg)" stroke-width="2"><title>segments = {10, 10, 6, 6}: a cell 0.0024 thick, 0.0032 out</title></circle>
+<circle cx="234.6" cy="340.4" r="4" fill="var(--s1)" stroke="var(--bg)" stroke-width="2"><title>segments = {10, 10, 6, 6}: a cell 0.0028 thick, 0.0058 out</title></circle>
+<circle cx="263.3" cy="333.3" r="4" fill="var(--s1)" stroke="var(--bg)" stroke-width="2"><title>segments = {10, 10, 6, 6}: a cell 0.0033 thick, 0.0089 out</title></circle>
+<circle cx="286.5" cy="326.1" r="4" fill="var(--s1)" stroke="var(--bg)" stroke-width="2"><title>segments = {10, 10, 6, 6}: a cell 0.0040 thick, 0.0125 out</title></circle>
+<circle cx="306.5" cy="318.9" r="4" fill="var(--s1)" stroke="var(--bg)" stroke-width="2"><title>segments = {10, 10, 6, 6}: a cell 0.0047 thick, 0.0168 out</title></circle>
+<circle cx="324.4" cy="311.7" r="4" fill="var(--s1)" stroke="var(--bg)" stroke-width="2"><title>segments = {10, 10, 6, 6}: a cell 0.0056 thick, 0.0220 out</title></circle>
+<circle cx="340.8" cy="304.5" r="4" fill="var(--s1)" stroke="var(--bg)" stroke-width="2"><title>segments = {10, 10, 6, 6}: a cell 0.0066 thick, 0.0281 out</title></circle>
+<circle cx="356.2" cy="297.3" r="4" fill="var(--s1)" stroke="var(--bg)" stroke-width="2"><title>segments = {10, 10, 6, 6}: a cell 0.0078 thick, 0.0353 out</title></circle>
+<circle cx="370.9" cy="290.1" r="4" fill="var(--s1)" stroke="var(--bg)" stroke-width="2"><title>segments = {10, 10, 6, 6}: a cell 0.0093 thick, 0.0438 out</title></circle>
+<circle cx="383.8" cy="290.1" r="4" fill="var(--s1)" stroke="var(--bg)" stroke-width="2"><title>segments = {10, 10, 6, 6}: a cell 0.0093 thick, 0.0531 out</title></circle>
+<circle cx="398.1" cy="267.4" r="4" fill="var(--s1)" stroke="var(--bg)" stroke-width="2"><title>segments = {10, 10, 6, 6}: a cell 0.0160 thick, 0.0658 out</title></circle>
+<circle cx="417.3" cy="244.7" r="4" fill="var(--s1)" stroke="var(--bg)" stroke-width="2"><title>segments = {10, 10, 6, 6}: a cell 0.0274 thick, 0.0874 out</title></circle>
+<circle cx="441.1" cy="221.9" r="4" fill="var(--s1)" stroke="var(--bg)" stroke-width="2"><title>segments = {10, 10, 6, 6}: a cell 0.0470 thick, 0.1246 out</title></circle>
+<circle cx="468.9" cy="199.2" r="4" fill="var(--s1)" stroke="var(--bg)" stroke-width="2"><title>segments = {10, 10, 6, 6}: a cell 0.0806 thick, 0.1884 out</title></circle>
+<circle cx="499.7" cy="176.5" r="4" fill="var(--s1)" stroke="var(--bg)" stroke-width="2"><title>segments = {10, 10, 6, 6}: a cell 0.1383 thick, 0.2979 out</title></circle>
+<circle cx="532.6" cy="153.7" r="4" fill="var(--s1)" stroke="var(--bg)" stroke-width="2"><title>segments = {10, 10, 6, 6}: a cell 0.2374 thick, 0.4858 out</title></circle>
+<circle cx="566.8" cy="131.0" r="4" fill="var(--s1)" stroke="var(--bg)" stroke-width="2"><title>segments = {10, 10, 6, 6}: a cell 0.4074 thick, 0.8081 out</title></circle>
+<circle cx="601.9" cy="108.3" r="4" fill="var(--s1)" stroke="var(--bg)" stroke-width="2"><title>segments = {10, 10, 6, 6}: a cell 0.6991 thick, 1.3614 out</title></circle>
+<circle cx="637.5" cy="85.5" r="4" fill="var(--s1)" stroke="var(--bg)" stroke-width="2"><title>segments = {10, 10, 6, 6}: a cell 1.1996 thick, 2.3107 out</title></circle>
+<circle cx="657.9" cy="127.4" r="4" fill="var(--s1)" stroke="var(--bg)" stroke-width="2"><title>segments = {10, 10, 6, 6}: a cell 0.4440 thick, 3.1325 out</title></circle>
+<circle cx="666.9" cy="127.4" r="4" fill="var(--s1)" stroke="var(--bg)" stroke-width="2"><title>segments = {10, 10, 6, 6}: a cell 0.4440 thick, 3.5765 out</title></circle>
+<circle cx="674.7" cy="127.4" r="4" fill="var(--s1)" stroke="var(--bg)" stroke-width="2"><title>segments = {10, 10, 6, 6}: a cell 0.4440 thick, 4.0205 out</title></circle>
+<circle cx="681.8" cy="127.4" r="4" fill="var(--s1)" stroke="var(--bg)" stroke-width="2"><title>segments = {10, 10, 6, 6}: a cell 0.4440 thick, 4.4646 out</title></circle>
+<circle cx="688.1" cy="127.4" r="4" fill="var(--s1)" stroke="var(--bg)" stroke-width="2"><title>segments = {10, 10, 6, 6}: a cell 0.4440 thick, 4.9086 out</title></circle>
+<circle cx="694.0" cy="127.4" r="4" fill="var(--s1)" stroke="var(--bg)" stroke-width="2"><title>segments = {10, 10, 6, 6}: a cell 0.4440 thick, 5.3526 out</title></circle>
+<circle cx="699.3" cy="127.4" r="4" fill="var(--s1)" stroke="var(--bg)" stroke-width="2"><title>segments = {10, 10, 6, 6}: a cell 0.4440 thick, 5.7966 out</title></circle>
+<circle cx="704.4" cy="125.8" r="4" fill="var(--s1)" stroke="var(--bg)" stroke-width="2"><title>segments = {10, 10, 6, 6}: a cell 0.4606 thick, 6.2490 out</title></circle>
+<circle cx="709.3" cy="124.3" r="4" fill="var(--s1)" stroke="var(--bg)" stroke-width="2"><title>segments = {10, 10, 6, 6}: a cell 0.4778 thick, 6.7181 out</title></circle>
+<circle cx="714.0" cy="122.7" r="4" fill="var(--s1)" stroke="var(--bg)" stroke-width="2"><title>segments = {10, 10, 6, 6}: a cell 0.4956 thick, 7.2048 out</title></circle>
+<circle cx="718.5" cy="121.2" r="4" fill="var(--s1)" stroke="var(--bg)" stroke-width="2"><title>segments = {10, 10, 6, 6}: a cell 0.5141 thick, 7.7096 out</title></circle>
+<circle cx="722.9" cy="119.7" r="4" fill="var(--s1)" stroke="var(--bg)" stroke-width="2"><title>segments = {10, 10, 6, 6}: a cell 0.5333 thick, 8.2333 out</title></circle>
+</svg>

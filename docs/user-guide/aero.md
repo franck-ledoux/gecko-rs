@@ -5,7 +5,7 @@ it with blocks, **layer by layer**, from the vehicle outwards. It is the
 advancing-front method of Claire Roche's thesis; how it is built here, and
 what is still to come, is in [the design note](../developer-guide/aero.md),
 and [the tutorial](../tutorials/aero/index.md) goes through it on a
-sphere, a cylinder and a box, with pictures.
+sphere and a half vehicle, with pictures.
 
 ```lua
 gecko.load_geometry("capsule.msh")      -- the vehicle, and the far field round it
@@ -120,8 +120,8 @@ of its edges, or the mesh's `segments`. Where the front folds, the second
 layer's `segments` are also how many cells go across the rows of blocks
 it inserted, all the way to the far field: those blocks have one side up
 from the layer under them and the other along the front. The
-[tutorial](../tutorials/aero/index.md#sizing-the-cells-layer-by-layer)
-draws the cells three ways.
+[tutorial](../tutorials/aero/index.md#segments)
+draws the cells two ways.
 
 **A half model.** Cut along a plane of symmetry, the model's far field
 and vehicle stop at the plane, and `symmetry` names its surfaces — all
@@ -138,7 +138,7 @@ where it meets the plane. Each node the layers lay over the plane goes
 on it: over such a curve, onto the plane's surface beside it; over a
 point of it, onto the plane's curve from there; on the last layer, onto
 where that meets the far field. The edges and faces between them follow.
-See the [tutorial](../tutorials/aero/index.md#a-half-model-curved-and-graded-across-the-boundary-layer).
+See the [tutorial](../tutorials/aero/index.md#example-2-a-half-vehicle).
 
 **Curved layers.** At a degree above 1 — `gecko.set_degree(3)` — the
 blocks are curved: their edges and faces on the vehicle follow it. So do
@@ -148,7 +148,7 @@ the next ones along the field. Where a fold's patterns put nodes beside
 the field's way, the layer is the one under it moved, keeping its bend.
 On a front too coarse for the first layer at degree 1, the cells then
 need not fold; see the
-[tutorial](../tutorials/aero/index.md#curved-blocks-an-ellipsoid). At
+[tutorial](../tutorials/aero/index.md#the-degree). At
 degree 1 it changes nothing.
 
 The fields it was steered by can be looked at in ParaView:

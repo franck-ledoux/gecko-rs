@@ -24,10 +24,17 @@ the day a tag was cut.
 - **A section in a picture**: `gecko.render(…, { cut = {nx, ny, nz, d} })`
   leaves out what is beyond the plane and draws the rest whole, its
   insides where the cut opened them.
-- **A tutorial**, blocking round a sphere, a cylinder, a box, — its
-  blocks curved — an ellipsoid, and a half model cut along its plane of
-  symmetry, graded across its boundary layer, with the scripts that draw
-  its pictures.
+- **A tutorial**, two examples on exact geometries: a sphere, each option
+  of `aero_block` with what it gives, and a half vehicle on its plane of
+  symmetry, curved and graded through the transition — with the scripts
+  that draw its pictures and charts.
+- **Fixed: projection onto a surface that closes on itself.** Just past a
+  seam, a point of an exact geometry could be projected onto the seam
+  instead, up to 0.07 radians away on a cone.
+- **Fixed: curved faces on an exact surface.** A face whose sides carry
+  extra knots — pieces of a curve across its knots — was left as its
+  Coons patch, up to 0.01 off the surface, when it should have been
+  fitted onto it.
 - **Curved blocks in pictures**: above degree 1, `gecko.render` draws the
   blocks' edges and faces as they are built, not as their corners.
 - **Graded edges**: an edge's cells can grow from one end by one ratio,

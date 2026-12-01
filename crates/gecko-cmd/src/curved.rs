@@ -622,12 +622,26 @@ pub fn face_patches(
 /// pulled onto the surface: none on the boundary, which the fit leaves
 /// where it is and so must not be pulled against.
 fn onto_surface(model: &Model, on: On, patch: &Surface, degree: usize) -> Option<Surface> {
-    let n = 4 * degree;
-    let mut params = Vec::with_capacity((n - 1) * (n - 1));
-    let mut points = Vec::with_capacity((n - 1) * (n - 1));
-    for i in 1..n {
-        for j in 1..n {
-            let (u, v) = (i as f64 / n as f64, j as f64 / n as f64);
+    // Points in every span of the knots, more than a span has control
+    // points: a patch whose sides are pieces of a curve across its knots
+    // has more spans, some short, and with points only at even steps a
+    // short one had too few, the fit was singular, and the patch was left
+    // where it was — off the surface.
+    let along = |knots: &[f64]| -> Vec<f64> {
+        let mut spans: Vec<f64> = knots.to_vec();
+        spans.dedup();
+        let m = 2 * degree + 2;
+        spans
+            .windows(2)
+            .flat_map(|w| (1..m).map(move |k| w[0] + (w[1] - w[0]) * k as f64 / m as f64))
+            .collect()
+    };
+    let [ku, kv] = patch.knots();
+    let (us, vs) = (along(ku), along(kv));
+    let mut params = Vec::with_capacity(us.len() * vs.len());
+    let mut points = Vec::with_capacity(us.len() * vs.len());
+    for &u in &us {
+        for &v in &vs {
             let p = patch.eval(u, v);
             params.push([u, v]);
             points.push(model.project(on.dim, on.tag, p)?);
@@ -1015,5 +1029,59 @@ mod tests {
         let projected = model.project(SURFACE, side, lerp(p, q, 0.25)).unwrap();
         let away = dot(sub(projected, p), plane).abs();
         assert!(away > 2e-3, "the projected chord {away:e} out of the plane");
+    }
+
+    /// A patch with a short span — a side a piece of a curve just across
+    /// one of its knots — is fitted onto its surface as well as any: with
+    /// points only at even steps, none fell in the span, the fit was
+    /// singular, and the patch stayed a tenth off the cylinder.
+    #[test]
+    fn a_patch_with_a_short_span_is_fitted_onto_its_surface() {
+        let path = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../gecko-geom/tests/data/cylinder.gcad"
+        );
+        let (cad, _) = gecko_geom::gcad::read(&std::fs::read_to_string(path).unwrap()).unwrap();
+        let side = cad
+            .faces()
+            .iter()
+            .find(|f| f.periods().iter().any(|p| p.is_some()))
+            .unwrap()
+            .tag;
+        let geometry = cad.into_geometry().unwrap();
+        let none = gecko_geom::Composites::new();
+        let model = Model::new(&geometry, &none);
+        // Round the cylinder from 0.2 to 0.8 radians, up from 0.5 to 1.5;
+        // a knot of multiplicity three at 0.03 round. Its boundary on the
+        // cylinder, its inside a tenth out.
+        let ku = vec![0.0, 0.0, 0.0, 0.0, 0.03, 0.03, 0.03, 1.0, 1.0, 1.0, 1.0];
+        let kv = vec![0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0];
+        let grid: Vec<Vec<[f64; 3]>> = (0..7)
+            .map(|i| {
+                let a = 0.2 + 0.6 * i as f64 / 6.0;
+                (0..4)
+                    .map(|j| {
+                        let r = if i == 0 || i == 6 || j == 0 || j == 3 {
+                            1.0
+                        } else {
+                            1.1
+                        };
+                        [r * a.cos(), r * a.sin(), 0.5 + j as f64 / 3.0]
+                    })
+                    .collect()
+            })
+            .collect();
+        let patch = Surface::new([3, 3], [ku, kv], grid, vec![vec![1.0; 4]; 7]).unwrap();
+        let on = On {
+            dim: SURFACE,
+            tag: side,
+        };
+        let fitted = onto_surface(&model, on, &patch, 3).expect("fitted");
+        let off = |s: &Surface| {
+            let p = s.eval(0.5, 0.5);
+            ((p[0] * p[0] + p[1] * p[1]).sqrt() - 1.0).abs()
+        };
+        assert!(off(&patch) > 0.05);
+        assert!(off(&fitted) < 1e-3, "{:e} off the cylinder", off(&fitted));
     }
 }

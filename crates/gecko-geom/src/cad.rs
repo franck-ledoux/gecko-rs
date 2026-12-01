@@ -758,7 +758,28 @@ fn on_face(f: &Face, p: [f64; 3]) -> ([f64; 2], [f64; 3], f64) {
                 .into_iter()
                 .map(|i| wrapped(t.uv[i]))
                 .collect();
-            let found = f.surface.project_from(p, &seeds);
+            let mut found = f.surface.project_from(p, &seeds);
+            // Stopped on the seam, at one end of the period: the search
+            // cannot go on past the end of the domain, though the surface
+            // does. Searched again from the other end, and the nearer kept.
+            for k in 0..2 {
+                if let Some(period) = f.periods[k] {
+                    let (lo, hi) = [domain[0], domain[1]][k];
+                    let near = 1e-9 * period;
+                    let mut twin = found.0;
+                    if (twin[k] - lo).abs() <= near {
+                        twin[k] = hi;
+                    } else if (twin[k] - hi).abs() <= near {
+                        twin[k] = lo;
+                    } else {
+                        continue;
+                    }
+                    let other = f.surface.project_from(p, &[twin]);
+                    if other.2 < found.2 {
+                        found = other;
+                    }
+                }
+            }
             // Landed where the surface pinches to a point — an apex, a
             // pole — whose parameters say nothing of the way off it: the
             // whole surface searched as well, and the nearer kept.

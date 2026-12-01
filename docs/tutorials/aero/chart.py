@@ -1,36 +1,43 @@
-"""Draw layers.csv, written by layers.lua, as layers.svg: how thick each
-cell along the sphere's diagonal is, against how far out it is — both on a
+"""Draw sphere.csv or half.csv, written by sphere.lua and half.lua, as an
+SVG: how thick each cell is against how far out from the wall, both on a
 log scale, where cells growing by one ratio make a straight line.
 
-    python3 chart.py        (no packages needed)
+    python3 chart.py sphere      writes sphere.svg (no packages needed)
+    python3 chart.py half        writes half.svg
 """
 
 import csv
 import math
+import sys
 from collections import defaultdict
 from pathlib import Path
 
 HERE = Path(__file__).parent
+NAME = sys.argv[1] if len(sys.argv) > 1 else "sphere"
+# The cells, in the first setting, after which each layer's top is.
+TOPS = {"sphere": [4, 8], "half": [10, 34]}[NAME]
+TITLE = {
+    "sphere": "Cell thickness along the diagonal, from the wall out",
+    "half": "Cell thickness along the x axis in the plane, from the wall out",
+}[NAME]
 W, H = 760, 440
 LEFT, RIGHT, TOP, BOTTOM = 70, 24, 64, 56
-# The validated categorical slots 1 to 3, light and dark.
+# The validated categorical slots 1 and 2, light and dark.
 LIGHT = ["#2a78d6", "#eb6834", "#1baf7a"]
 DARK = ["#3987e5", "#d95926", "#199e70"]
 
 rows = defaultdict(list)
-with open(HERE / "layers.csv") as f:
+with open(HERE / f"{NAME}.csv") as f:
     for r in csv.DictReader(f):
         rows[r["setting"]].append((float(r["from"]), float(r["thickness"])))
-# The vehicle's facets sit a little inside the sphere: distances from them.
-low = min(p[0] for series in rows.values() for p in series)
+low = 0.0
 series = {
     name: [(a - low + t / 2, t) for a, t in cells] for name, cells in rows.items()
 }
-# The tops of the first two layers: four cells a layer in the first setting.
 first = rows[next(iter(rows))]
-tops = [first[4][0] - low, first[8][0] - low]
+tops = [first[k][0] - low for k in TOPS]
 
-X0, X1, Y0, Y1 = 5e-4, 6.0, 1e-3, 2.0
+X0, X1, Y0, Y1 = 5e-4, 10.0, 1e-3, 2.0
 lx = lambda x: LEFT + (math.log10(x) - math.log10(X0)) / (math.log10(X1) - math.log10(X0)) * (W - LEFT - RIGHT)
 ly = lambda y: H - BOTTOM - (math.log10(y) - math.log10(Y0)) / (math.log10(Y1) - math.log10(Y0)) * (H - TOP - BOTTOM)
 
@@ -47,7 +54,7 @@ out = [
     "text{fill:var(--ink2)} .t{fill:var(--ink);font-size:14px;font-weight:600}",
     "</style>",
     f'<rect width="{W}" height="{H}" fill="var(--bg)"/>',
-    f'<text class="t" x="{LEFT}" y="24">Cell thickness along the diagonal, from the wall out</text>',
+    f'<text class="t" x="{LEFT}" y="24">{TITLE}</text>',
 ]
 for d in range(-3, 1):
     v = 10.0**d
@@ -80,5 +87,5 @@ for k, (name, pts) in enumerate(series.items()):
             f"<title>{name}: a cell {t:.4f} thick, {a:.4f} out</title></circle>"
         )
 out.append("</svg>")
-(HERE / "layers.svg").write_text("\n".join(out) + "\n")
-print(f"layers.svg: {sum(len(p) for p in series.values())} cells of {len(series)} settings")
+(HERE / f"{NAME}.svg").write_text("\n".join(out) + "\n")
+print(f"{NAME}.svg: {sum(len(p) for p in series.values())} cells of {len(series)} settings")

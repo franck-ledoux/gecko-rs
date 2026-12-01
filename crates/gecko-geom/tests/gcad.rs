@@ -178,6 +178,47 @@ fn a_point_lands_exactly_on_the_cone_or_its_apex() {
     }
 }
 
+/// Close to a surface that closes round its axis, on each side of its
+/// seam. The nodes along the seam are one point of space with two
+/// parameters, one at each end of the period; a projection started from
+/// the one at the wrong end ran into the end of the domain and stopped on
+/// the seam — on the cone, 0.07 radians short.
+#[test]
+fn a_point_lands_exactly_on_either_side_of_a_seam() {
+    for name in ["cylinder", "cone", "sphere"] {
+        let (g, _) = fixture(name);
+        let side = g
+            .faces()
+            .iter()
+            .find(|f| f.periods().iter().any(|p| p.is_some()))
+            .unwrap()
+            .tag;
+        for out in [0.001, 0.05] {
+            for z in [0.8, 0.9, 1.0] {
+                // Every 0.002 radians, from 0.1 before the seam to 0.1 after.
+                for k in -50..=50 {
+                    let (s, c) = (k as f64 * 0.002).sin_cos();
+                    let (p, want) = match name {
+                        "cylinder" => ([(1.0 + out) * c, (1.0 + out) * s, z], [c, s, z]),
+                        "cone" => {
+                            let r = 1.0 - z / 2.0 + out;
+                            let t = (((1.0 - r) + 2.0 * z) / 5.0).clamp(0.0, 1.0);
+                            ([r * c, r * s, z], [c * (1.0 - t), s * (1.0 - t), 2.0 * t])
+                        }
+                        _ => {
+                            // Radius 1.5, at a latitude of z - 1 radians.
+                            let (up, round) = (z - 1.0f64).sin_cos();
+                            let on = [1.5 * round * c, 1.5 * round * s, 1.5 * up];
+                            (on.map(|x| x * (1.0 + out / 1.5)), on)
+                        }
+                    };
+                    at(g.project(SURFACE, side, p), want);
+                }
+            }
+        }
+    }
+}
+
 // --- the tessellation, against the shapes -----------------------------------------
 
 /// Every node of a face's triangles on the face, and the middle of every
