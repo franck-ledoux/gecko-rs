@@ -290,6 +290,42 @@ impl Table {
     }
 }
 
+/// The shares of the way along an edge of `n` cells graded from its start,
+/// the first a share `first` of the whole and each next one longer — or
+/// shorter — by the one ratio that makes them add up: `n + 1` of them,
+/// from nought to one.
+pub fn geometric(n: u32, first: f64) -> Vec<f64> {
+    let n = n.max(1);
+    let first = first.clamp(1e-12, 1.0 - 1e-12);
+    // The ratio r with 1 + r + … + r^(n-1) = 1 / first, by bisection: the
+    // sum grows with r.
+    let total = 1.0 / first;
+    let sum = |r: f64| (0..n).fold((0.0, 1.0), |(s, p), _| (s + p, p * r)).0;
+    let (mut low, mut high) = (0.0, 1.0);
+    while sum(high) < total {
+        high *= 2.0;
+    }
+    for _ in 0..200 {
+        let mid = 0.5 * (low + high);
+        if sum(mid) < total {
+            low = mid;
+        } else {
+            high = mid;
+        }
+    }
+    let r = 0.5 * (low + high);
+    let mut out = Vec::with_capacity(n as usize + 1);
+    let (mut at, mut cell) = (0.0, first);
+    out.push(0.0);
+    for _ in 1..n {
+        at += cell;
+        cell *= r;
+        out.push(at);
+    }
+    out.push(1.0);
+    out
+}
+
 fn lerp(a: [f64; 3], b: [f64; 3], t: f64) -> [f64; 3] {
     [0, 1, 2].map(|k| a[k] + (b[k] - a[k]) * t)
 }
@@ -349,6 +385,38 @@ impl Blocking {
         let nodes: Vec<(CellId, [f64; 3])> = self.nodes().collect();
         let at: HashMap<CellId, [f64; 3]> = nodes.iter().copied().collect();
         let along: Vec<(CellId, [CellId; 2], u32, Option<On>)> = self.edges_in_full().collect();
+        let first_end: HashMap<CellId, CellId> = along
+            .iter()
+            .map(|(edge, [from, _], ..)| (*edge, *from))
+            .collect();
+        // The graded edges' shares, from the first of their two ends: the
+        // first cell's length is along the chord.
+        let graded: HashMap<CellId, Vec<f64>> = along
+            .iter()
+            .filter_map(|(edge, [from, to], ..)| {
+                let (start, first) = self.edge_grading(*edge)?;
+                let (p, q) = (at[from], at[to]);
+                let length = (0..3).map(|k| (q[k] - p[k]).powi(2)).sum::<f64>().sqrt();
+                if length <= 0.0 {
+                    return None;
+                }
+                let n = cuts(*edge);
+                let g = geometric(n, first / length);
+                Some((
+                    *edge,
+                    if start == *from {
+                        g
+                    } else {
+                        (0..=n).map(|i| 1.0 - g[(n - i) as usize]).collect()
+                    },
+                ))
+            })
+            .collect();
+        // A share of the way along an edge, `i` cells from its first end.
+        let share = |edge: CellId, i: u32| match graded.get(&edge) {
+            Some(shares) => shares[i as usize],
+            None => f64::from(i) / f64::from(cuts(edge)),
+        };
 
         // Each block and each face's lattice, worked out once. Both the face
         // pass and the block pass need them, and both used to ask for them
@@ -401,7 +469,7 @@ impl Blocking {
             let n = cuts(*edge);
             let (p, q) = (at[from], at[to]);
             for i in 1..n {
-                let t = f64::from(i) / f64::from(n);
+                let t = share(*edge, i);
                 let mut point = along_edge(*edge, t).unwrap_or_else(|| lerp(p, q, t));
                 if let Some(on) = on {
                     if let Some(onto) = project(*on, point) {
@@ -425,9 +493,29 @@ impl Blocking {
             let on = self.face_class(*f);
             let quad = &quads[f];
             let (na, nb) = quad.extents;
+            // A share of the way along a side, `step` from its own start.
+            let side = |slot: usize, step: u32| {
+                let (edge, from, n) = quad.edges[slot];
+                if quad.corners[slot] == from {
+                    share(edge, step)
+                } else {
+                    1.0 - share(edge, n - step)
+                }
+            };
+            let even = quad.edges.iter().all(|(e, ..)| !graded.contains_key(e));
             for a in 1..na {
                 for b in 1..nb {
-                    let (u, v) = (f64::from(a) / f64::from(na), f64::from(b) / f64::from(nb));
+                    let (ua, vb) = (f64::from(a) / f64::from(na), f64::from(b) / f64::from(nb));
+                    // On a graded face, each way's share blended from its
+                    // two sides, as far across as the point is.
+                    let (u, v) = if even {
+                        (ua, vb)
+                    } else {
+                        (
+                            (1.0 - vb) * side(0, a) + vb * (1.0 - side(2, na - a)),
+                            (1.0 - ua) * (1.0 - side(3, nb - b)) + ua * side(1, b),
+                        )
+                    };
                     if let Some(mut point) = across_face(*f, u, v) {
                         if let Some(on) = on {
                             if let Some(onto) = project(on, point) {
@@ -503,14 +591,46 @@ impl Blocking {
             // The inside, from the six faces: the transfinite formula,
             // which is the faces less the edges they share in pairs plus
             // the corners those share in turn.
+            let even = hex.edges.iter().all(|e| !graded.contains_key(e));
+            // A share of the way along the block's edge in `slot`, `step`
+            // from its corner nearer the block's origin.
+            let edge_share = |slot: usize, d: usize, step: u32| {
+                let [c0, c1] = crate::cells::HEX_EDGES[slot];
+                let low = if CORNER_AT[c0][d] == 0 { c0 } else { c1 };
+                let edge = hex.edges[slot];
+                if first_end[&edge] == hex.corners[low] {
+                    share(edge, step)
+                } else {
+                    1.0 - share(edge, n[d] - step)
+                }
+            };
             for k in 1..n[2] {
                 for j in 1..n[1] {
                     for i in 1..n[0] {
-                        let w = [
-                            f64::from(i) / f64::from(n[0]),
-                            f64::from(j) / f64::from(n[1]),
-                            f64::from(k) / f64::from(n[2]),
-                        ];
+                        let step = [i, j, k];
+                        let even_w = [0, 1, 2].map(|d| f64::from(step[d]) / f64::from(n[d]));
+                        // On a graded block, each way's share blended from
+                        // its four edges that way, as far across as the
+                        // point is the other two ways.
+                        let w = if even {
+                            even_w
+                        } else {
+                            [0, 1, 2].map(|d| {
+                                let mut w = 0.0;
+                                for (slot, [c0, c1]) in crate::cells::HEX_EDGES.iter().enumerate() {
+                                    if CORNER_AT[*c0][d] == CORNER_AT[*c1][d] {
+                                        continue;
+                                    }
+                                    let mut weight = 1.0;
+                                    for o in (0..3).filter(|o| *o != d) {
+                                        let t = even_w[o];
+                                        weight *= if CORNER_AT[*c0][o] == 1 { t } else { 1.0 - t };
+                                    }
+                                    w += weight * edge_share(slot, d, step[d]);
+                                }
+                                w
+                            })
+                        };
                         if let Some(point) = through_block(hex.block, w) {
                             grid[index(i, j, k)] =
                                 table.put(Site::Inside(hex.block, i, j, k), point);

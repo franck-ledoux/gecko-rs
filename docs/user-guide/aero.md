@@ -39,6 +39,7 @@ gecko.aero_block{ vehicle = {1}, far = {2}, layers = 4, first = 0.05 }
 | `resolution` | 64      | nodes of the field's grid along the far field's longest side               |
 | `smoothing`  | 4       | rounds of smoothing on the direction the layers are laid along; 0 for none |
 | `insertions` | true    | blocks inserted or merged where the front folds, on the second layer       |
+| `wall`       | none    | how thick the first cell off the vehicle is; none for even cells           |
 
 ## What it does
 
@@ -78,6 +79,16 @@ of **different kinds** meeting at a node — the inside edge of an L,
 between two corners — are not laid yet: those are laid one block per
 face, and so is every fold connected to them.
 
+**The cells near the wall.** A boundary layer wants cells far thinner at
+the wall than anywhere else: `wall` is how thick the first one is, and
+the cells across the first layer grow from it by the one ratio that fills
+the layer.
+
+```lua
+gecko.aero_block{ vehicle = {1}, far = {2}, layers = 4, first = 0.1, wall = 0.002 }
+gecko.mesh{ segments = 8 }
+```
+
 The fields it was steered by can be looked at in ParaView:
 
 ```lua
@@ -95,5 +106,8 @@ gecko.export_fields("fields.vtk")   -- inner, outer, phi, the direction, and wha
   thick, the mesh puts the face onto the vehicle and the cells of the first
   layer fold. The message says when, and by how much — a finer front, or a
   thicker first layer, until the blocks are curved.
-- **No grading** towards the wall: the cells are spaced evenly across each
-  block.
+- **Graded across the first layer only.** With `wall`, the cells across
+  the first layer start that thin and grow by one ratio to its top; the
+  layers beyond are spaced evenly, so the cells jump in size there. How
+  many cells the first layer has is its sheet's: `gecko.set_segments` on
+  one of its edges.

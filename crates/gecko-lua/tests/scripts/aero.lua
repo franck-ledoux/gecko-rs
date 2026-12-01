@@ -99,6 +99,48 @@ end
 gecko.mesh({ segments = 4 })
 assert(gecko.quality().inverted == 0, gecko.quality().inverted .. " cells inside out")
 
+-- Every point of the mesh, from the file it is written to.
+local function points()
+  local file = SCRATCH .. "/aero.vtk"
+  gecko.export_vtk(file)
+  local out, reading = {}, 0
+  for line in io.lines(file) do
+    local count = line:match("^POINTS (%d+)")
+    if count then
+      reading = tonumber(count)
+    elseif reading > 0 then
+      local x, y, z = line:match("^(%S+) (%S+) (%S+)$")
+      out[#out + 1] = { tonumber(x), tonumber(y), tonumber(z) }
+      reading = reading - 1
+    end
+  end
+  return out
+end
+-- How many points of the mesh are within a quarter of a hundredth of the
+-- vehicle: with the cells across the first layer all the same, those on
+-- it and no others — the nearest off it are a hundredth out or more.
+local function hugging()
+  local count = 0
+  for _, p in ipairs(points()) do
+    if radius(p) < 1.2 and gecko.closest(p, { dim = 2, tag = 1 }).distance < 0.0025 then
+      count = count + 1
+    end
+  end
+  return count
+end
+local on_it = hugging()
+assert(on_it > 0)
+
+-- Graded from the wall, the first cell two thousandths thick: a point off
+-- the vehicle that close for every point on it.
+gecko.undo()
+said = gecko.aero_block({ vehicle = { 1 }, far = { 2 }, layers = 3, first = 0.1, wall = 0.002 })
+gecko.mesh({ segments = 4 })
+assert(gecko.quality().inverted == 0, gecko.quality().inverted .. " cells inside out")
+assert(hugging() == 2 * on_it, hugging() .. " points hug the vehicle, not " .. 2 * on_it)
+ok, why = pcall(gecko.aero_block, { vehicle = { 1 }, far = { 2 }, layers = 3, first = 0.1, wall = 0.1 })
+assert(not ok and tostring(why):find("thinner than the first layer"), tostring(why))
+
 -- The fields it was steered by, for ParaView.
 local wrote = gecko.export_fields(SCRATCH .. "/fields.vtk")
 assert(wrote:find("bytes written"), wrote)

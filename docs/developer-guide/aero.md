@@ -127,8 +127,21 @@ geometry**, named by its tags, as the vehicle is.
    of an L, between two corners — or with reversals meeting is left alone,
    and laid a block a face; GMDS has patterns for those.
 
-1. **The mesh**: the cells graded towards the wall from the size of the
-   first one, a degree of the curved blocks chosen per block, and CGNS.
+1. **The mesh** — *grading done.* An edge can carry a grading: from which
+   end, and how long the first cell there is, along the chord; the cells
+   grow by the one ratio that fills it. The mesher spaces the edge's
+   points so, and inside a face or a block each way's share is blended
+   from the edges that way — bilinearly from the two sides of a face, the
+   four edges of a block — rather than taken even: over a curved wall an
+   even share puts the first row of points a tenth of the bow off it, and
+   the first cell, a thousandth thick, inside out. A blocking with no
+   graded edge is meshed exactly as before. `aero_block` grades the first
+   layer's edges off the vehicle with `wall`.
+
+   Still to come: grading on through the layers beyond the first, so that
+   the cells do not jump in size at its top; and a degree of the curved
+   blocks chosen per block. The mesh is written with gecko's VTK writers,
+   not CGNS: no HDF5 to depend on, and the page writes it as well.
 
 Nothing in it needs polyhedra or T-junctions: every pattern lays
 conforming hexahedra, so this and [the polyhedral work](polyhedral.md)

@@ -13,7 +13,11 @@ the day a tag was cut.
   cylinder, a groove, the edge of a plate — the second layer inserts or
   merges blocks: a corner, an end or a reversal. Where three folds of one
   kind meet — a box's corner, from outside or from inside — it does too;
-  where folds of different kinds meet, not yet.
+  where folds of different kinds meet, not yet. With `wall`, the cells
+  across the first layer are graded from a first cell that thin.
+- **Graded edges**: an edge's cells can grow from one end by one ratio,
+  from a first cell of a given length; the faces and blocks across graded
+  edges follow them, over curved walls too.
 
 ## 0.3.3
 

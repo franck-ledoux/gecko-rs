@@ -75,6 +75,10 @@ pub struct Edge {
     /// Taken off the model by hand, and kept off: the settling leaves it
     /// on nothing rather than handing back what its ends imply.
     pub free: bool,
+    /// The cells along it graded: from which end, and how long the first
+    /// one is there, each next one longer by the same ratio. None for
+    /// cells all the same length.
+    pub grading: Option<(NodeId, f64)>,
 }
 
 /// A face, wound as **side 0** sees it, outward. Side 1 reads the same list
@@ -1272,6 +1276,7 @@ impl Blocking {
             segments: like.1,
             on: like.0,
             free: false,
+            grading: None,
         });
         known.by_pair.insert(key, id);
         id
@@ -1600,16 +1605,21 @@ impl Blocking {
             if gone_edge == keep_edge {
                 continue;
             }
-            let (on, segments) = {
+            let (on, segments, grading) = {
                 let a = self.edges.get(keep_edge).expect("live");
                 let b = self.edges.get(gone_edge).expect("live");
                 // The finer of two discretisations is the safe one: it can
                 // represent what either side was asking for.
-                (a.on.or(b.on), a.segments.max(b.segments))
+                (
+                    a.on.or(b.on),
+                    a.segments.max(b.segments),
+                    a.grading.or(b.grading),
+                )
             };
             let edge = self.edges.get_mut(keep_edge).expect("live");
             edge.on = on;
             edge.segments = segments;
+            edge.grading = grading;
             self.rewrite_edge(gone_edge, keep_edge, holders);
         }
 
@@ -1917,6 +1927,7 @@ impl Blocking {
                 segments: 0,
                 on: None,
                 free: false,
+                grading: None,
             })
         });
         // The faces first, with no side filled in: the block they belong to
@@ -2012,6 +2023,7 @@ impl Blocking {
                 segments: 0,
                 on: None,
                 free: false,
+                grading: None,
             })
         });
         // No side at all, which is what an open sheet is: a face that
@@ -2092,6 +2104,7 @@ impl Blocking {
                 segments: 0,
                 on: None,
                 free: false,
+                grading: None,
             }),
         });
         let welded = shared.iter().flatten().count();
@@ -4160,6 +4173,40 @@ impl Blocking {
             };
             self.edges.get_mut(id).expect("live").segments = segments;
         }
+        Ok(())
+    }
+
+    /// How the cells along an edge are graded: from which end, and how long
+    /// the first cell there is. None for cells all the same length.
+    pub fn edge_grading(&self, edge: CellId) -> Option<(CellId, f64)> {
+        let (from, first) = self.edge(edge).ok()?.grading?;
+        Some((self.node_name(from), first))
+    }
+
+    /// Grade the cells along an edge from one of its ends: the first one
+    /// there `first` long, along the chord, and each next one longer — or
+    /// shorter — by the ratio that makes them fill the edge. `None` puts the
+    /// cells back to all the same length.
+    pub fn set_edge_grading(
+        &mut self,
+        edge: CellId,
+        grading: Option<(CellId, f64)>,
+    ) -> Result<(), BlockingError> {
+        let id = self.edge_at(edge).ok_or(BlockingError::NoSuchEdge(edge))?;
+        let grading = match grading {
+            None => None,
+            Some((from, first)) => {
+                if !first.is_finite() || first <= 0.0 {
+                    return Err(BlockingError::BadParameter(first));
+                }
+                let node = self.node_at(from).ok_or(BlockingError::NoSuchNode(from))?;
+                if !self.edges.get(id).expect("live").ends.contains(&node) {
+                    return Err(BlockingError::NoSuchNode(from));
+                }
+                Some((node, first))
+            }
+        };
+        self.edges.get_mut(id).expect("live").grading = grading;
         Ok(())
     }
 

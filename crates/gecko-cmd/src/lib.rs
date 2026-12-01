@@ -707,6 +707,10 @@ pub enum Command {
         smoothing: u32,
         #[serde(default = "default_insertions")]
         insertions: bool,
+        /// How long the first cell off the vehicle is: the cells across the
+        /// first layer graded from it. None for cells all the same length.
+        #[serde(default)]
+        wall: Option<f64>,
     },
     /// Smooth the next `budget` nodes of a stepwise mesh smoothing.
     SmoothMeshStep {
@@ -1736,6 +1740,7 @@ impl Session {
         resolution: u32,
         smoothing: u32,
         insertions: bool,
+        wall: Option<f64>,
     ) -> Result<Outcome, SessionError> {
         use gecko_geom::field::{Asked, Fields, Soup};
         if layers < 2 {
@@ -1747,6 +1752,14 @@ impl Session {
             return Err(SessionError::BadCommand(format!(
                 "the first layer has to be some thickness, not {first}"
             )));
+        }
+        if let Some(wall) = wall {
+            if !wall.is_finite() || wall <= 0.0 || wall >= first {
+                return Err(SessionError::BadCommand(format!(
+                    "the first cell off the wall has to be thinner than the first layer's \
+                     {first}, and some thickness: not {wall}"
+                )));
+            }
         }
         let Some(geometry) = self.geometry.clone() else {
             return Err(SessionError::BadCommand(
@@ -1916,6 +1929,26 @@ impl Session {
             .blocking
             .lay_layer(&front, |n, _| out.get(&n).copied())?;
         made.extend(self.blocking.nodes_since(mark));
+        // The first layer's edges off the vehicle, graded from it.
+        if let Some(wall) = wall {
+            let risen: BTreeSet<CellId> = made.iter().copied().collect();
+            let off: Vec<(CellId, CellId)> = self
+                .blocking
+                .edges()
+                .filter_map(|(edge, p, q, _)| {
+                    if out.contains_key(&p) && risen.contains(&q) {
+                        Some((edge, p))
+                    } else if out.contains_key(&q) && risen.contains(&p) {
+                        Some((edge, q))
+                    } else {
+                        None
+                    }
+                })
+                .collect();
+            for (edge, from) in off {
+                self.blocking.set_edge_grading(edge, Some((from, wall)))?;
+            }
+        }
 
         // --- the others: along the field, at even steps of `phi` ------------
         let level_of = |p: [f64; 3]| fields.phi_at(p).unwrap_or(0.0);
@@ -3270,8 +3303,9 @@ impl Session {
                 resolution,
                 smoothing,
                 insertions,
+                wall,
             } => self.aero_block(
-                &vehicle, &far, layers, first, resolution, smoothing, insertions,
+                &vehicle, &far, layers, first, resolution, smoothing, insertions, wall,
             ),
             Command::SmoothMesh { rounds, share, .. } => {
                 let Session {
