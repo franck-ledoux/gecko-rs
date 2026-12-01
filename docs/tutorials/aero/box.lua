@@ -2,7 +2,8 @@
 -- (`n` a power of two), and its outside put on the vehicle: the front the
 -- layers are laid from. `place(p)` says where the node of the box's
 -- outside at `p` goes — a dimension and a tag: a corner of the vehicle, a
--- curve or a surface of it — and the edges and faces follow their nodes.
+-- curve or a surface of it, or nothing — and the edges and faces follow
+-- their nodes.
 -- Shared by the three examples.
 local function grid(n, vehicle, place)
   gecko.box_geometry({ surfaces = vehicle, margin = 0 })
@@ -55,8 +56,11 @@ local function grid(n, vehicle, place)
     for k = 1, 3 do
       if math.abs(p[k] - low[k]) < 1e-9 or math.abs(p[k] - high[k]) < 1e-9 then
         local dim, tag = place(p)
-        gecko.classify_node({ node.id }, dim, tag)
-        count = count + 1
+        -- Nothing: a node on no part of the vehicle, left where it is.
+        if dim then
+          gecko.classify_node({ node.id }, dim, tag)
+          count = count + 1
+        end
         break
       end
     end

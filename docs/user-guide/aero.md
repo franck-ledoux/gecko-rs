@@ -50,6 +50,7 @@ gecko.aero_block{ vehicle = {1}, far = {2}, layers = 4, first = 0.05 }
 | `smoothing`  | 4       | rounds of smoothing on the direction the layers are laid along; 0 for none                                 |
 | `insertions` | true    | blocks inserted or merged where the front folds, on the second layer                                       |
 | `wall`       | none    | how thick the first cell off the vehicle is; none for even cells — or a list, the first cell of each layer |
+| `symmetry`   | none    | the surfaces of a plane the model is cut in half along: a mirror, not a wall                               |
 | `segments`   | none    | how many cells across each layer — one number, or a list of one a layer; none leaves it to the mesh        |
 
 ## What it does
@@ -122,6 +123,23 @@ from the layer under them and the other along the front. The
 [tutorial](../tutorials/aero/index.md#sizing-the-cells-layer-by-layer)
 draws the cells three ways.
 
+**A half model.** Cut along a plane of symmetry, the model's far field
+and vehicle stop at the plane, and `symmetry` names its surfaces — all
+in one plane, or it is refused:
+
+```lua
+gecko.aero_block{ vehicle = {4, 5}, far = {1}, symmetry = {2, 3}, layers = 4, first = 0.05 }
+```
+
+The field is then the whole model's, worked out on the vehicle and the
+far field with their mirror images: the plane is a mirror, not a wall.
+The front stops at the plane, its edges there on the vehicle's curves
+where it meets the plane. Each node the layers lay over the plane goes
+on it: over such a curve, onto the plane's surface beside it; over a
+point of it, onto the plane's curve from there; on the last layer, onto
+where that meets the far field. The edges and faces between them follow.
+See the [tutorial](../tutorials/aero/index.md#a-half-model-curved-and-graded-across-the-boundary-layer).
+
 **Curved layers.** At a degree above 1 — `gecko.set_degree(3)` — the
 blocks are curved: their edges and faces on the vehicle follow it. So do
 the layers: `aero_block` makes the top of each one, on nothing, as curved
@@ -151,5 +169,6 @@ gecko.export_fields("fields.vtk")   -- inner, outer, phi, the direction, and wha
   how much. At degree 3 the layers are curved and they do not; at degree
   2, not always — on a coarse front round an ellipsoid of half-axes 2, 1
   and 1, some cells at its ends still turn inside out.
+- **One plane of symmetry**, not two: a quarter model is not laid.
 - **The edges going up are straight**, at any degree, and the cells
   across the rows a fold's patterns insert are not curved.

@@ -4,7 +4,8 @@ Three vehicles, each a step further: a **sphere**, where the layers alone
 do it — and how the cells are sized across them; a **cylinder**, whose
 rims fold the front and get blocks of their own; a **box**, whose edges
 meet three at a time at its corners. Then an **ellipsoid**, its blocks
-curved. Each has a script beside this page that does every step and
+curved; and a **half model**, cut along its plane of symmetry, curved
+and graded across its boundary layer. Each has a script beside this page that does every step and
 draws every picture here, so what you see is what gecko does — run it,
 change it, and compare.
 
@@ -13,10 +14,11 @@ and how it is built in [the design note](../../developer-guide/aero.md).
 
 ## Running the scripts
 
-Everything is in `docs/tutorials/aero/`: the four geometries; the
-scripts `sphere.lua`, `layers.lua`, `drum.lua`, `crate.lua` and
-`ellipsoid.lua`; `box.lua`, which they share; and `chart.py`, which draws
-what `layers.lua` measures.
+Everything is in `docs/tutorials/aero/`: the geometries; the scripts
+`sphere.lua`, `layers.lua`, `drum.lua`, `crate.lua`, `ellipsoid.lua` and
+`half.lua`; `box.lua`, which they share; `chart.py`, which draws what
+`layers.lua` measures; and `refine.py`, which refines the half model's
+vehicle.
 
 From the root of gecko-rs, once, to put `gecko` on your path:
 
@@ -318,6 +320,87 @@ as the first, and no cell is inside out — the scaled Jacobian from 0.64:
 **Degree 2** is not always enough: on the coarse front, 360 cells inside
 out, at the ellipsoid's ends where it is most curved. On the front of
 four by four by four, none.
+
+## A half model: curved, and graded across the boundary layer
+
+`aero_tuto.msh` is half a model, cut along its plane of symmetry: the far
+field is half a sphere of radius 10, surface 1; the plane, y = 0, is
+surfaces 2 (x < 0) and 3 (x > 0); the vehicle stands on it — a cone from
+radius 1.5 at its foot to 0.5 at y = 4, surface 4, under a hemisphere of
+radius 0.5, surface 5. Curves 7 and 8 are the cone's foot, on the plane;
+9 and 11 where it meets the cap; points 3 to 6 where those cross x = 0.
+
+**The front.** The box round the vehicle, its outside on it as before —
+except its bottom, which is on the plane: only its rim goes on the
+cone's foot, the rest of it is inside the vehicle and goes nowhere
+(`place` returns nothing for it). Its top's rim goes on the cone's top,
+the rest of its top on the cap, its sides on the cone — see `half.lua`:
+
+![The front on the half vehicle](half-front.png)
+
+**The plane.** `symmetry` names the plane's surfaces:
+
+```lua
+gecko.aero_block{
+  vehicle = {4, 5}, far = {1}, symmetry = {2, 3}, layers = 4, first = 0.05,
+  wall = 0.002, segments = {10, 24, 6, 6},
+}
+```
+
+The plane is a mirror, not a wall: the field the layers follow is the
+whole model's, worked out on the vehicle and the far field with their
+mirror images. Each node the layers lay over the plane goes on it —
+over the cone's foot, onto the plane; over a point of it, onto the
+plane's curve along z; on the last layer, onto the far field's rim — and
+the edges and faces between them follow. Seen from beneath the plane:
+
+![The blocks in the plane of symmetry](half-plane.png)
+
+**Curved.** At degree 3 each layer's top follows the one under it, from
+the vehicle out — along the plane too — and the blocks round the nose
+follow it:
+
+![Curved, cut along x = 0](half-curved.png)
+
+**Graded.** The boundary layer is the first: 0.05 thick, in ten cells
+from 0.002. The second is the transition, out to about 2.9: `segments`
+gives it 24 cells, so that going on from the first's last cell its
+cells grow by 1.18 a cell, and end no thicker than the third layer's
+six. Out along the x axis in the plane, from the cone's foot, every cell
+is within 1.19 times the one before it:
+
+> 0.002 … 0.009 (the boundary layer, ten cells) · 0.009 … 0.453 (the
+> transition, 24) · 0.444 × 6 · 0.444 … 0.532 (the last, six)
+
+![The cells at the cone's foot, in the plane](half-wall.png)
+
+![The mesh in the plane](half-mesh.png)
+
+With `segments = {10, 10, 6, 6}` the transition's ten cells would have to
+grow 1.7 times a cell to cross it, and the third layer's first be 2.7
+times smaller than the cell under it: more cells where the layer is
+thick, or a first cell of its own (`wall` as a list), is how the
+transition is set.
+
+**What to check:** 320 blocks — 80 a layer, one on each face of the
+front; at degree 3, 132480 cells, none inside out. The worst, at 0.012,
+are at the four corners where the box's top is on the cone's top — the
+front's corner faces there are flattened against the ring, as the
+cylinder's are against its rims.
+
+**The geometry has to be finer than the cells.** On `aero_tuto.msh` as
+it came, 79 cells at the cap are inside out at degree 3, whatever the
+blocks do: the cap has 60 triangles, and between their corners they sag
+from the hemisphere by up to 0.031 — fifteen times the first cell; the
+cone's, round it, by 0.017. The mesh follows the wall it is given:
+
+![The geometry as it came: cells inside out over the cap's facets](half-coarse.png)
+
+`refine.py` cuts each triangle of the cone and the cap in sixteen, the
+new nodes on the true cone and hemisphere, and writes
+`aero_tuto_fine.msh`, which the rest uses. Better still is a geometry
+meshed finely to begin with — or exact: `gecko.load_cad` reads one made
+from a STEP file.
 
 ## Your own vehicle
 

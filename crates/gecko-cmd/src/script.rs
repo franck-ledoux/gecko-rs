@@ -314,9 +314,10 @@ pub fn line(command: &Command) -> String {
             insertions,
             wall,
             segments,
+            symmetry,
         } => format!(
             "gecko.aero_block{{ vehicle = {}, far = {}, layers = {layers}, first = {}, \
-             resolution = {resolution}, smoothing = {smoothing}{}{}{} }}",
+             resolution = {resolution}, smoothing = {smoothing}{}{}{}{} }}",
             tags(vehicle),
             tags(far),
             number(*first),
@@ -337,6 +338,11 @@ pub fn line(command: &Command) -> String {
                 Some(crate::PerLayer::All(n)) => format!(", segments = {n}"),
                 Some(crate::PerLayer::Each(n)) => format!(", segments = {}", numbers(n)),
                 None => String::new(),
+            },
+            if symmetry.is_empty() {
+                String::new()
+            } else {
+                format!(", symmetry = {}", tags(symmetry))
             }
         ),
         Command::Undo => "gecko.undo()".to_string(),

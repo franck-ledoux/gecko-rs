@@ -54,3 +54,25 @@ fn a_number_is_every_layer_and_a_list_one_each() {
         script::line(&each)
     );
 }
+
+#[test]
+fn a_plane_of_symmetry_is_read_and_written_back() {
+    let half =
+        read(r#"{"op":"aero_block","vehicle":[4,5],"far":[1],"first":0.05,"symmetry":[2,3]}"#);
+    let Command::AeroBlock { symmetry, .. } = &half else {
+        panic!("not an aero blocking")
+    };
+    assert_eq!(symmetry, &vec![2, 3]);
+    assert!(
+        script::line(&half).ends_with(", symmetry = {2, 3} }"),
+        "{}",
+        script::line(&half)
+    );
+    // Left out, there is none, and none is written.
+    let whole = read(r#"{"op":"aero_block","vehicle":[1],"far":[2],"first":0.1}"#);
+    assert!(
+        !script::line(&whole).contains("symmetry"),
+        "{}",
+        script::line(&whole)
+    );
+}

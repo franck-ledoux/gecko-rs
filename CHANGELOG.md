@@ -18,12 +18,16 @@ the day a tag was cut.
   layer to the far field; `segments` sets how many cells each layer has,
   and `wall` as a list the first cell of each. Curved — at a degree above
   1 — each layer's top follows the one under it, from the vehicle out: a
-  front too coarse for the first layer straight can do curved.
+  front too coarse for the first layer straight can do curved. With
+  `symmetry`, the model is half of one, cut along a plane: the field is
+  the whole model's, and the layers' nodes over the plane stay on it.
 - **A section in a picture**: `gecko.render(…, { cut = {nx, ny, nz, d} })`
   leaves out what is beyond the plane and draws the rest whole, its
   insides where the cut opened them.
-- **A tutorial**, blocking round a sphere, a cylinder, a box and — its
-  blocks curved — an ellipsoid, with the scripts that draw its pictures.
+- **A tutorial**, blocking round a sphere, a cylinder, a box, — its
+  blocks curved — an ellipsoid, and a half model cut along its plane of
+  symmetry, graded across its boundary layer, with the scripts that draw
+  its pictures.
 - **Curved blocks in pictures**: above degree 1, `gecko.render` draws the
   blocks' edges and faces as they are built, not as their corners.
 - **Graded edges**: an edge's cells can grow from one end by one ratio,

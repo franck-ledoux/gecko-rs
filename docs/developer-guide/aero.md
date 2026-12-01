@@ -184,6 +184,20 @@ geometry**, named by its tags, as the vehicle is.
    bend kept, where its corners went. The edges going up stay straight,
    and so do the cells over nothing, which a pattern inserted.
 
+1. **A plane of symmetry** — *done, one plane.* The plane's surfaces,
+   checked to be in one plane, are a mirror: the field is computed on the
+   vehicle and the far field each with its mirror image, so it is the
+   whole model's and its direction is along the plane on it. The front
+   stops at the plane, on the vehicle's curves there. After the layers,
+   each node over the plane is put on it from the node under it, by the
+   model's topology: under a curve or corner of both the vehicle and the
+   plane, the lowest entity containing it that is of the plane and not of
+   the vehicle — the plane's surface beside a curve, its seam from a
+   corner; under one of the plane, the same; on the last layer, where
+   that meets the far field (`Model::destination`). The classification is
+   then settled before the layers are curved, the curving keeping a shape
+   for what an edge is on.
+
 Nothing in it needs polyhedra or T-junctions: every pattern lays
 conforming hexahedra, so this and [the polyhedral work](polyhedral.md)
 do not wait for each other.

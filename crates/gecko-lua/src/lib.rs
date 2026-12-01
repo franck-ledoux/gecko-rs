@@ -248,6 +248,7 @@ pub fn open(lua: &Lua, kernel: Rc<dyn Kernel>) -> mlua::Result<()> {
                 "insertions",
                 "wall",
                 "segments",
+                "symmetry",
             ],
         ))
     })?;

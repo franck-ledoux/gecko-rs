@@ -310,6 +310,39 @@ fn looped(loops: &[(Fold, usize)], meets: &[(Fold, usize, usize)]) -> String {
     )
 }
 
+/// The plane a set of triangles is in — a point of it and its unit normal —
+/// or nothing, when they are none or not in one plane, within a millionth
+/// of `span`.
+fn symmetry_plane(triangles: &[[[f64; 3]; 3]], span: f64) -> Option<([f64; 3], [f64; 3])> {
+    let sub = |a: [f64; 3], b: [f64; 3]| [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
+    let cross = |a: [f64; 3], b: [f64; 3]| {
+        [
+            a[1] * b[2] - a[2] * b[1],
+            a[2] * b[0] - a[0] * b[2],
+            a[0] * b[1] - a[1] * b[0],
+        ]
+    };
+    // The largest triangle's normal: the best conditioned.
+    let n = triangles
+        .iter()
+        .map(|t| cross(sub(t[1], t[0]), sub(t[2], t[0])))
+        .max_by(|a, b| {
+            let l = |v: &[f64; 3]| v[0] * v[0] + v[1] * v[1] + v[2] * v[2];
+            l(a).total_cmp(&l(b))
+        })?;
+    let len = (n[0] * n[0] + n[1] * n[1] + n[2] * n[2]).sqrt();
+    if len < 1e-300 {
+        return None;
+    }
+    let n = n.map(|x| x / len);
+    let o = triangles[0][0];
+    let flat = triangles.iter().flatten().all(|p| {
+        let d: f64 = (0..3).map(|k| (p[k] - o[k]) * n[k]).sum();
+        d.abs() <= 1e-6 * span.max(1e-300)
+    });
+    flat.then_some((o, n))
+}
+
 /// The degree an aero blocking's layers are curved at: cubic, kept as
 /// differences, raised or lowered to whatever the blocks are built at.
 const LAYER_DEGREE: u32 = 3;
@@ -750,6 +783,10 @@ pub enum Command {
         /// number for all of them. None leaves it to the mesh's own.
         #[serde(default)]
         segments: Option<PerLayer<u32>>,
+        /// Surfaces of one plane the model is cut in half along: a mirror,
+        /// not a wall. The layers' nodes on it stay on it.
+        #[serde(default)]
+        symmetry: Vec<i32>,
     },
     /// Smooth the next `budget` nodes of a stepwise mesh smoothing.
     SmoothMeshStep {
@@ -1781,6 +1818,7 @@ impl Session {
         insertions: bool,
         wall: Option<PerLayer<f64>>,
         segments: Option<PerLayer<u32>>,
+        symmetry: &[i32],
     ) -> Result<Outcome, SessionError> {
         use gecko_geom::field::{Asked, Fields, Soup};
         if layers < 2 {
@@ -1855,7 +1893,42 @@ impl Session {
                 .flat_map(|s| s.triangles.iter().map(|t| t.map(|n| nodes[n as usize])))
                 .collect()
         };
-        let (inner, outer) = (Soup::new(soup(&on_vehicle)), Soup::new(soup(&on_far)));
+        // The plane of symmetry, if any: a point of it and its normal.
+        let on_symmetry = members(symmetry);
+        let plane = if symmetry.is_empty() {
+            None
+        } else {
+            Some(
+                symmetry_plane(&soup(&on_symmetry), geometry.span()).ok_or_else(|| {
+                    SessionError::BadCommand(format!(
+                        "the surfaces of symmetry {symmetry:?} have to be in the geometry, and in \
+                     one plane"
+                    ))
+                })?,
+            )
+        };
+        let mirror = |p: [f64; 3]| match plane {
+            None => p,
+            Some((o, n)) => {
+                let d = (0..3).map(|k| (p[k] - o[k]) * n[k]).sum::<f64>();
+                [0, 1, 2].map(|k| p[k] - 2.0 * d * n[k])
+            }
+        };
+        // Cut in half, the field is the whole model's: the vehicle and the
+        // far field with their mirror images, the plane a mirror and no
+        // wall. Its direction is then along the plane on it.
+        let whole = |tags: &[i32]| -> Vec<[[f64; 3]; 3]> {
+            let half = soup(tags);
+            let mut all = half.clone();
+            if plane.is_some() {
+                all.extend(
+                    half.iter()
+                        .map(|t| [mirror(t[0]), mirror(t[2]), mirror(t[1])]),
+                );
+            }
+            all
+        };
+        let (inner, outer) = (Soup::new(whole(&on_vehicle)), Soup::new(whole(&on_far)));
         for (soup, what, tags) in [(&inner, "vehicle", vehicle), (&outer, "far field", far)] {
             if soup.is_empty() {
                 return Err(SessionError::BadCommand(format!(
@@ -2204,6 +2277,15 @@ impl Session {
                 fields.follow(x, levels[layer as usize]).unwrap_or(moved)
             }
         };
+        // On the plane of symmetry, each node is where the one under it
+        // leads: off the vehicle's rim onto the plane, off a corner of it
+        // along the plane's curve from there, and on the last layer where
+        // that meets the far field. The edges and faces between them follow,
+        // settled now: the curving keeps a shape for what an edge is on.
+        if plane.is_some() {
+            self.put_on_symmetry(&on_vehicle, &on_symmetry, &under, &layer_of, layers);
+            self.settle_classification();
+        }
         self.curve_layers(vehicle, &under, &layer_of, layers, &carry);
 
         let size = fields.size;
@@ -2265,7 +2347,7 @@ impl Session {
         };
         let model = Model::new(geometry, &self.composites);
         let degree = LAYER_DEGREE as usize;
-        const SAMPLES: usize = 13;
+        const SAMPLES: usize = 7;
         let ts: Vec<f64> = (0..SAMPLES)
             .map(|i| i as f64 / (SAMPLES - 1) as f64)
             .collect();
@@ -2308,6 +2390,73 @@ impl Session {
         (edges, faces)
     }
 
+    /// The nodes of an aero blocking's layers on the plane of symmetry put
+    /// on it, one layer after another: each where the one under it leads.
+    /// Under one on the vehicle's rim — a curve or a corner of both the
+    /// vehicle and the plane — the lowest entity of the plane containing it
+    /// and not on the vehicle: the plane's surface by a curve, the plane's
+    /// curve by a corner. Under one on the plane, the same entity. On the
+    /// last layer, where that meets the far field it was put on.
+    fn put_on_symmetry(
+        &mut self,
+        on_vehicle: &[i32],
+        on_symmetry: &[i32],
+        under: &HashMap<CellId, CellId>,
+        layer_of: &HashMap<CellId, u32>,
+        layers: u32,
+    ) {
+        let Some(geometry) = self.geometry.clone() else {
+            return;
+        };
+        let model = Model::new(&geometry, &self.composites);
+        let up = |e: (u8, i32)| model.containing(e.0, e.1);
+        let of_plane = |e: (u8, i32)| up(e).iter().any(|c| c.0 == 2 && on_symmetry.contains(&c.1));
+        let of_vehicle = |e: (u8, i32)| up(e).iter().any(|c| c.0 == 2 && on_vehicle.contains(&c.1));
+        let mut order: Vec<(u32, CellId)> = layer_of.iter().map(|(n, k)| (*k, *n)).collect();
+        order.sort();
+        for (layer, node) in order {
+            let Some(below) = under.get(&node).and_then(|u| self.blocking.node_class(*u)) else {
+                continue;
+            };
+            let below = (below.dim, below.tag);
+            if !of_plane(below) {
+                continue;
+            }
+            let Some(at) = self.blocking.position(node) else {
+                continue;
+            };
+            let far = |e: &(u8, i32)| model.distance(e.0, e.1, at).unwrap_or(f64::MAX);
+            let mut on = if of_vehicle(below) {
+                let Some(next) = up(below)
+                    .into_iter()
+                    .filter(|e| *e != below && of_plane(*e) && !of_vehicle(*e))
+                    .min_by(|a, b| a.0.cmp(&b.0).then(far(a).total_cmp(&far(b))))
+                else {
+                    continue;
+                };
+                next
+            } else {
+                below
+            };
+            if layer == layers {
+                if let Some(outer) = self.blocking.node_class(node) {
+                    if let Some(meet) = model.destination(&[on, (outer.dim, outer.tag)], at) {
+                        on = meet;
+                    }
+                }
+            }
+            let q = model.project(on.0, on.1, at).unwrap_or(at);
+            let _ = self.blocking.set_node_class(
+                node,
+                Some(On {
+                    dim: on.0,
+                    tag: on.1,
+                }),
+            );
+            let _ = self.blocking.set_position(node, q);
+        }
+    }
+
     /// Every layer's top below the last curved as the layer under it is:
     /// each edge and face whose corners are all on one layer's top, and
     /// all over a cell of the layer under it — the vehicle, for the first —
@@ -2332,7 +2481,7 @@ impl Session {
     ) {
         use gecko_geom::nurbs::Spline;
         const DEGREE: u32 = LAYER_DEGREE;
-        const SAMPLES: usize = 13;
+        const SAMPLES: usize = 7;
         // A corner carried this far from its node, for the cell's size,
         // and the cell is moved rather than carried.
         const FANNED: f64 = 0.1;
@@ -3787,8 +3936,10 @@ impl Session {
                 insertions,
                 wall,
                 segments,
+                symmetry,
             } => self.aero_block(
                 &vehicle, &far, layers, first, resolution, smoothing, insertions, wall, segments,
+                &symmetry,
             ),
             Command::SmoothMesh { rounds, share, .. } => {
                 let Session {
@@ -5668,9 +5819,17 @@ impl Session {
             Ok(options) => options,
             Err(e) => return serde_json::json!({ "error": e }).to_string(),
         };
-        // Above degree 1, the blocks as they are built.
+        // Above degree 1, the blocks as they are built: their edges and
+        // faces, all a picture draws — not their volumes.
         let (edges, faces) = if self.degree > 1 {
-            let (edges, faces, _) = self.curved();
+            let model = self
+                .geometry
+                .as_deref()
+                .map(|g| Model::new(g, &self.composites));
+            let degree = self.degree as usize;
+            let edges = curved::edge_curves(&self.blocking, model.as_ref(), degree, &self.shapes);
+            let faces =
+                curved::face_patches(&self.blocking, model.as_ref(), degree, &edges, &self.shapes);
             (edges, faces)
         } else {
             Default::default()

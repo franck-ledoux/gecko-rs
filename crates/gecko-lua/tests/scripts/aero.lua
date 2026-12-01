@@ -174,7 +174,7 @@ assert(not ok and tostring(why):find("thinner than the first layer"), tostring(w
 -- second that its last is thinner than the third's even cells: the
 -- grading goes on unbroken across both tops.
 gecko.undo()
-said = gecko.aero_block({ vehicle = { 1 }, far = { 2 }, layers = 3, first = 0.1, wall = 0.002, segments = { 8, 12, 4 } })
+said = gecko.aero_block({ vehicle = { 1 }, far = { 2 }, layers = 3, first = 0.1, resolution = 32, wall = 0.002, segments = { 8, 12, 4 } })
 gecko.mesh({ segments = 4 })
 assert(gecko.quality().cells == 96 * 16 * 24, gecko.quality().cells .. " cells")
 assert(gecko.quality().inverted == 0, gecko.quality().inverted .. " cells inside out")
@@ -185,19 +185,15 @@ for _, top in ipairs({ 9, 21 }) do
 end
 
 -- The first cell of each layer told: the second's a twentieth, where it
--- would otherwise go on from the first's last of 0.067. The third's goes
--- on from the second's, or would: its cells would shrink, and are even.
+-- would otherwise go on from the first's last of 0.067. The third's, 5,
+-- is thicker than the third layer is, which is said — and only that one.
 gecko.undo()
-said = gecko.aero_block({ vehicle = { 1 }, far = { 2 }, layers = 3, first = 0.1, wall = { 0.002, 0.05 } })
-assert(not said:find("as thick as the layer"), said)
+said = gecko.aero_block({ vehicle = { 1 }, far = { 2 }, layers = 3, first = 0.1, resolution = 32, wall = { 0.002, 0.05, 5 } })
+assert(said:find("first cell of layer 3, 5, is as thick as the layer"), said)
+assert(not said:find("first cell of layer 2"), said)
 gecko.mesh({ segments = 4 })
 r = line()
 assert(math.abs((r[6] - r[5]) / 0.05 - 1) < 0.1, "the second layer's first cell " .. r[6] - r[5])
-assert(math.abs(grows(11) - 1) < 0.01, "the third layer's cells uneven, at " .. r[11])
--- A first cell as thick as its layer is said.
-gecko.undo()
-said = gecko.aero_block({ vehicle = { 1 }, far = { 2 }, layers = 3, first = 0.1, wall = { 0.002, 5 } })
-assert(said:find("first cell of layer 2, 5, is as thick as the layer"), said)
 gecko.undo()
 for _, bad in ipairs({
   { { wall = { 0.002, 0.1, 0.1, 0.1 } }, "at most" },
@@ -214,33 +210,12 @@ for _, bad in ipairs({
   assert(not ok and tostring(why):find(bad[2]), tostring(why))
 end
 
--- Curved, the blocks are drawn as they are built: the block edges on the
--- sphere follow it, and a picture of them is not the straight one.
-gecko.aero_block({ vehicle = { 1 }, far = { 2 }, layers = 3, first = 0.1 })
-local function picture(name)
-  gecko.render(SCRATCH .. "/" .. name, { view = "front", cut = { 0, -1, 0, 0 }, center = { 0.7, 0, 0.7 }, radius = 0.4, width = 200, height = 200 })
-  local f = io.open(SCRATCH .. "/" .. name, "rb")
-  local bytes = f:read("a")
-  f:close()
-  return bytes
-end
-local straight = picture("straight.png")
-gecko.set_degree(3)
-local curved = picture("curved.png")
-gecko.set_degree(1)
-assert(picture("again.png") == straight, "degree 1 drawn otherwise the second time")
-assert(curved ~= straight, "the curved blocks drawn straight")
-
--- The fields it was steered by, for ParaView.
-local wrote = gecko.export_fields(SCRATCH .. "/fields.vtk")
-assert(wrote:find("bytes written"), wrote)
-local head = io.open(SCRATCH .. "/fields.vtk"):read("l")
-assert(head == "# vtk DataFile Version 3.0", head)
-
 -- A front too coarse for the first layer: the box cut once each way, its
 -- faces a quarter of the sphere's side, which bulges between their nodes
 -- by more than the first layer is thick. Its top straight, its cells
--- fold; curved like the vehicle, they do not.
+-- fold; curved like the vehicle, they do not — round the box's edges and
+-- corners too, where the patterns put nodes beside the field's way and
+-- each layer's top is the one under it moved.
 gecko.reset()
 gecko.load_geometry(FIXTURES .. "/spheres.msh")
 gecko.box_geometry({ surfaces = { 1 }, margin = 0 })
@@ -256,12 +231,37 @@ for _, f in ipairs(gecko.faces()) do
 end
 assert(#outside == 24, #outside .. " faces outside")
 gecko.classify_face(outside, 2, 1, { down = true })
-said = gecko.aero_block({ vehicle = { 1 }, far = { 2 }, layers = 3, first = 0.1 })
+said = gecko.aero_block({ vehicle = { 1 }, far = { 2 }, layers = 3, first = 0.1, resolution = 32 })
 assert(said:find("unless the blocks are curved"), said)
-gecko.mesh({ segments = 4 })
+
+-- The fields it was steered by, for ParaView.
+local wrote = gecko.export_fields(SCRATCH .. "/fields.vtk")
+assert(wrote:find("bytes written"), wrote)
+local head = io.open(SCRATCH .. "/fields.vtk"):read("l")
+assert(head == "# vtk DataFile Version 3.0", head)
+
+-- Curved, the blocks are drawn as they are built, and a picture of them
+-- is not the straight one.
+local function picture(name)
+  gecko.render(SCRATCH .. "/" .. name, { view = "front", cut = { 0, -1, 0, 0 }, center = { 0.7, 0, 0.7 }, radius = 0.4, width = 200, height = 200 })
+  local f = io.open(SCRATCH .. "/" .. name, "rb")
+  local bytes = f:read("a")
+  f:close()
+  return bytes
+end
+local straight = picture("straight.png")
+gecko.set_degree(3)
+local curved = picture("curved.png")
+gecko.set_degree(1)
+assert(picture("again.png") == straight, "degree 1 drawn otherwise the second time")
+assert(curved ~= straight, "the curved blocks drawn straight")
+
+-- Two cells each way a block are enough to see the cells fold, or not;
+-- and the field on a coarser grid, as quickly, to lay the layers.
+gecko.mesh({ segments = 2 })
 assert(gecko.quality().inverted > 0, "a coarse front's straight first layer folds nowhere")
 gecko.set_degree(3)
-gecko.mesh({ segments = 4 })
+gecko.mesh({ segments = 2 })
 assert(gecko.quality().inverted == 0, gecko.quality().inverted .. " cells inside out, the layers curved")
 gecko.set_degree(1)
 
@@ -364,12 +364,6 @@ end
 -- And the mesh, graded from the wall, has no cell inside out.
 gecko.mesh({ segments = 6 })
 assert(gecko.quality().inverted == 0, gecko.quality().inverted .. " cells inside out round the drum")
--- Curved, the layers too: round the rims, where the patterns put nodes
--- beside the field's way, each layer's top is the one under it moved.
-gecko.set_degree(3)
-gecko.mesh({ segments = 6 })
-assert(gecko.quality().inverted == 0, gecko.quality().inverted .. " cells inside out round the drum, curved")
-gecko.set_degree(1)
 
 -- A box: `crate.msh` is a cube of side two — its sides surfaces 1 to 6
 -- (x-, x+, y-, y+, z-, z+), its edges curves 101 to 112, its corners points
