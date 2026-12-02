@@ -80,6 +80,7 @@ shorthand for a call with one table.
 | `gecko.extrude_face(face, block, height)`                                |                                                                                               |
 | `gecko.pillow({ {face, block}, … })`                                     | a bare `face` has its block found                                                             |
 | `gecko.pillow_blocks({ id, … }, { outer = true })`                       | round the blocks, towards them                                                                |
+| `gecko.fun_sheet{ surfaces = { tag, … }, share = 1/3 }`                  | a layer along surfaces, parallel to them — see [Fun sheets](fun-sheets.md)                    |
 | `gecko.remove_chord(face, block)`                                        | the whole thread through a face                                                               |
 | `gecko.pillow_chord(face, block)`                                        | an o-grid along it                                                                            |
 | `gecko.split_sheet(edge, 0.5)`, `gecko.remove_sheet(edge[, close])`      | `close = false` leaves the gap open                                                           |

@@ -125,6 +125,17 @@ pub fn line(command: &Command) -> String {
         } => format!("gecko.pillow_chord({face}, {block}, {{ tolerance = {tolerance} }})"),
         Command::RemoveBlock { block } => format!("gecko.remove_block({block})"),
         Command::RemoveBlocks { blocks } => format!("gecko.remove_blocks({})", numbers(blocks)),
+        Command::FunSheet { surfaces, share } => {
+            if (*share - gecko_core::PILLOW_SHARE).abs() < 1e-15 {
+                format!("gecko.fun_sheet{{ surfaces = {} }}", tags(surfaces))
+            } else {
+                format!(
+                    "gecko.fun_sheet{{ surfaces = {}, share = {} }}",
+                    tags(surfaces),
+                    number(*share)
+                )
+            }
+        }
         Command::PillowBlocks { blocks, outer } => {
             if *outer {
                 format!("gecko.pillow_blocks({})", numbers(blocks))

@@ -284,6 +284,21 @@ fn symmetric(c: &Curve) -> Curve {
 }
 
 /// One edge's curve at `degree`, on its own knots — see the module.
+/// An edge's default curve on its own knots, before its sheet's are merged
+/// in: its chord, or the piece of what it is on between its ends. A
+/// difference taken from it is the same difference on the sheet's knots,
+/// which refine it exactly — so one edge can be worked on without every
+/// edge's curve.
+pub fn default_edge_curve(
+    model: Option<&Model>,
+    on: Option<On>,
+    p: [f64; 3],
+    q: [f64; 3],
+    degree: usize,
+) -> Curve {
+    edge_curve(model, on, p, q, degree)
+}
+
 fn edge_curve(
     model: Option<&Model>,
     on: Option<On>,
@@ -404,7 +419,7 @@ fn samples(degree: usize) -> usize {
 }
 
 /// Chord-length parameters of points in order, on [0, 1].
-fn chord_lengths(points: &[[f64; 3]]) -> Vec<f64> {
+pub(crate) fn chord_lengths(points: &[[f64; 3]]) -> Vec<f64> {
     let mut out = vec![0.0];
     for w in points.windows(2) {
         let last = out[out.len() - 1];
@@ -564,11 +579,28 @@ pub fn face_patches(
     edges: &BTreeMap<CellId, Curve>,
     shapes: &Shapes,
 ) -> BTreeMap<CellId, Patch> {
+    face_patches_of(blocking, model, degree, edges, shapes, |_| true)
+}
+
+/// [`face_patches`] for the faces `wanted` says, and no others: a face on
+/// a surface is fitted onto it, which is most of the cost, and an
+/// operation that reshapes a few faces need not pay it for every one.
+pub fn face_patches_of(
+    blocking: &Blocking,
+    model: Option<&Model>,
+    degree: usize,
+    edges: &BTreeMap<CellId, Curve>,
+    shapes: &Shapes,
+    wanted: impl Fn(CellId) -> bool,
+) -> BTreeMap<CellId, Patch> {
     let mut out = BTreeMap::new();
     if degree <= 1 {
         return out;
     }
     for face in blocking.face_names() {
+        if !wanted(face) {
+            continue;
+        }
         let Some((corners, sides)) = blocking.face_cells(face) else {
             continue;
         };

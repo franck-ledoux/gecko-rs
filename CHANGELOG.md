@@ -3,6 +3,16 @@
 Versions are what a reader can download, and this is what they get. Dates are
 the day a tag was cut.
 
+## Unreleased
+
+- **Fun sheets**: `gecko.fun_sheet{ surfaces, share }` lays a layer of
+  blocks along every face on the surfaces, one distance from them all the
+  way along — the mean of `share` of the blocks behind — turning a corner
+  where two of them meet, its edges sliding on the surfaces beside it.
+  Curved, its inner edges are on the offset of the surfaces too, and it is
+  quick enough to use as you build. A sheet whose faces stop inside the
+  blocking (2-fun) and pairs along curves (3-fun) are next.
+
 ## 0.3.4
 
 - **Blocking around a vehicle**: `gecko.aero_block{ vehicle, far, layers, first }` fills the fluid between a vehicle and a far-field surface with

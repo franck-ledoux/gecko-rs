@@ -3607,6 +3607,30 @@ impl Blocking {
         &mut self,
         patch: &[(CellId, CellId)],
     ) -> Result<Vec<Pulled>, BlockingError> {
+        Ok(self.pillow_drawn(patch, PILLOW_SHARE, false)?.0)
+    }
+
+    /// [`pillow_traced`](Self::pillow_traced), every node drawn in by **one**
+    /// depth: `share` of the blocks behind the surface, measured as there,
+    /// and averaged over the faces — so that the layer is as thick
+    /// everywhere along the surface. Hands back that depth too.
+    pub fn pillow_uniform(
+        &mut self,
+        patch: &[(CellId, CellId)],
+        share: f64,
+    ) -> Result<(Vec<Pulled>, f64), BlockingError> {
+        if !share.is_finite() || share <= 0.0 || share >= 1.0 {
+            return Err(BlockingError::BadParameter(share));
+        }
+        self.pillow_drawn(patch, share, true)
+    }
+
+    fn pillow_drawn(
+        &mut self,
+        patch: &[(CellId, CellId)],
+        share: f64,
+        uniform: bool,
+    ) -> Result<(Vec<Pulled>, f64), BlockingError> {
         if patch.is_empty() {
             return Err(BlockingError::EmptyPatch);
         }
@@ -3665,11 +3689,19 @@ impl Blocking {
                 at,
                 winding,
                 normal.map(|x| -x / length),
-                2.0 * reach * PILLOW_SHARE,
+                2.0 * reach * share,
             ));
         }
 
         self.check_pillow_surface(&plans)?;
+
+        // One depth for all: the mean of what each face would have had.
+        let mean = plans.iter().map(|p| p.4).sum::<f64>() / plans.len() as f64;
+        if uniform {
+            for plan in &mut plans {
+                plan.4 = mean;
+            }
+        }
 
         // What each node of the surface touches before anything moves,
         // bar the surface itself. After the layer is in, what it still
@@ -3802,7 +3834,7 @@ impl Blocking {
             })
             .collect();
         out.sort_by_key(|p| p.node);
-        Ok(out)
+        Ok((out, mean))
     }
 
     /// The edges and faces a node is on, by name, leaving out the ones

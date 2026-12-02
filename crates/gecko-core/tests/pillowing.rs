@@ -709,3 +709,44 @@ fn a_set_of_every_block_has_no_inner_surface() {
     ));
     assert_eq!(b.block_set_surface(&[only], true).unwrap().len(), 6);
 }
+
+#[test]
+fn a_uniform_pillow_draws_every_node_in_by_the_mean_depth() {
+    // A brick 1 × 2 × 4: its face at y = 2 reaches 1 into it, its face at
+    // z = 4 reaches 2. A third of twice each, averaged: exactly 1.
+    let mut b = Blocking::new().unwrap();
+    let corners = cube_corners([0.0, 0.0, 0.0], 1.0).map(|p| [p[0], 2.0 * p[1], 4.0 * p[2]]);
+    b.add_block(corners).unwrap();
+    let patch = [face_at(&b, 1, 2.0), face_at(&b, 2, 4.0)];
+    let (pulled, depth) = b.pillow_uniform(&patch, PILLOW_SHARE).unwrap();
+    assert!((depth - 1.0).abs() < 1e-12, "depth = {depth}");
+    assert_eq!(pulled.len(), 6);
+    for p in &pulled {
+        // In by that one depth from each face it was on — not by each
+        // face's own, which would have been a third and two thirds.
+        let on_y = (p.from[1] - 2.0).abs() < 1e-12;
+        let on_z = (p.from[2] - 4.0).abs() < 1e-12;
+        let expect = [
+            p.from[0],
+            p.from[1] - if on_y { 1.0 } else { 0.0 },
+            p.from[2] - if on_z { 1.0 } else { 0.0 },
+        ];
+        let off = (0..3)
+            .map(|k| (p.to[k] - expect[k]).abs())
+            .fold(0.0, f64::max);
+        assert!(off < 1e-12, "{p:?}");
+    }
+}
+
+#[test]
+fn a_uniform_pillow_wants_a_share_strictly_between_nothing_and_all() {
+    for share in [0.0, 1.0, -0.2, f64::NAN] {
+        let mut b = cube();
+        let patch = [face_at(&b, 2, 1.0)];
+        assert!(matches!(
+            b.pillow_uniform(&patch, share),
+            Err(BlockingError::BadParameter(_))
+        ));
+        assert_eq!(cells(&b), (8, 12, 6, 1), "nothing moved");
+    }
+}

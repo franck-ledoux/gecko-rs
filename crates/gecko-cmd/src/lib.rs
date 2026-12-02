@@ -12,6 +12,7 @@
 pub mod curved;
 pub mod describe;
 pub mod fidelity;
+pub mod fun;
 pub mod groups;
 pub mod inherit;
 pub mod inspect;
@@ -405,6 +406,10 @@ fn closing() -> bool {
     true
 }
 
+fn default_fun_share() -> f64 {
+    gecko_core::PILLOW_SHARE
+}
+
 /// Where a cell is put by hand: one entity of the model, or several of one
 /// dimension taken as one.
 ///
@@ -686,6 +691,14 @@ pub enum Command {
         blocks: Vec<u32>,
         #[serde(default = "closing")]
         outer: bool,
+    },
+    /// Lay a **fun sheet** along surfaces of the model: a layer of blocks
+    /// along every face on them, parallel to them — one distance from them
+    /// all the way along, `share` of the blocks behind on average.
+    FunSheet {
+        surfaces: Vec<i32>,
+        #[serde(default = "default_fun_share")]
+        share: f64,
     },
     /// Grow a new block out of each of these faces, along the normal at the
     /// center of each.
@@ -1440,7 +1453,7 @@ impl Session {
                 self.shapes.edges.remove(edge);
                 self.shapes.edges_on.remove(edge);
             }
-            let (curves, _, _) = self.curved();
+            let curves = self.curves_only();
             for (edge, t) in edges.drain(..) {
                 if let Some(d) = curves.get(&edge) {
                     self.keep_difference(CellKind::Edge, edge, &t, &d.homogeneous());
@@ -1451,7 +1464,8 @@ impl Session {
             for (face, _) in &faces {
                 self.shapes.faces.remove(face);
             }
-            let (_, patches, _) = self.curved();
+            let wanted: BTreeSet<CellId> = faces.iter().map(|(f, _)| *f).collect();
+            let patches = self.patches_only(|f| wanted.contains(&f));
             for (face, t) in faces.drain(..) {
                 if let Some(p) = patches.get(&face) {
                     self.keep_difference(CellKind::Face, face, &t, &p.surface.homogeneous());
@@ -1462,7 +1476,18 @@ impl Session {
             for (block, _) in &blocks {
                 self.shapes.blocks.remove(block);
             }
-            let (_, _, volumes) = self.curved();
+            // Only the faces of these blocks: a volume needs its own six.
+            let wanted: BTreeSet<CellId> = blocks.iter().map(|(b, _)| *b).collect();
+            let faces: BTreeSet<CellId> = self
+                .blocking
+                .hexes()
+                .into_iter()
+                .filter(|h| wanted.contains(&h.block))
+                .flat_map(|h| h.faces)
+                .collect();
+            let patches = self.patches_only(|f| faces.contains(&f));
+            let volumes =
+                curved::block_volumes(&self.blocking, &patches, &self.shapes, self.degree as usize);
             for (block, t) in blocks.drain(..) {
                 if let Some(v) = volumes.get(&block) {
                     self.keep_difference(CellKind::Block, block, &t, &v.homogeneous());
@@ -3307,6 +3332,7 @@ impl Session {
                     view_changed: true,
                 })
             }
+            Command::FunSheet { surfaces, share } => self.fun_sheet(&surfaces, share),
             Command::PillowBlocks { blocks, outer } => {
                 let ids: Vec<CellId> = blocks.iter().map(|b| CellId::from_raw(*b)).collect();
                 let patch = self.blocking.block_set_surface(&ids, outer)?;
@@ -4685,6 +4711,235 @@ impl Session {
         Ok(())
     }
 
+    /// See [`Command::FunSheet`].
+    fn fun_sheet(&mut self, surfaces: &[i32], share: f64) -> Result<Outcome, SessionError> {
+        if self.geometry.is_none() {
+            return Err(SessionError::NoGeometry);
+        }
+        let named = |tags: &[i32]| {
+            tags.iter()
+                .map(|t| format!("S{t}"))
+                .collect::<Vec<_>>()
+                .join(", ")
+        };
+        // Every face on the surfaces, and for each node of them which of
+        // the surfaces it lies along: what it is kept that far from.
+        let mut faces: Vec<(CellId, Option<CellId>)> = Vec::new();
+        let mut along: BTreeMap<CellId, Vec<i32>> = BTreeMap::new();
+        let all: Vec<CellId> = self.blocking.faces().map(|(f, _)| f).collect();
+        for face in all {
+            let Some(On { dim: 2, tag }) = self.blocking.face_class(face) else {
+                continue;
+            };
+            if !surfaces.contains(&tag) {
+                continue;
+            }
+            faces.push((face, None));
+            if let Some((nodes, _)) = self.blocking.face_cells(face) {
+                for n in nodes {
+                    let tags = along.entry(n).or_default();
+                    if !tags.contains(&tag) {
+                        tags.push(tag);
+                    }
+                }
+            }
+        }
+        if faces.is_empty() {
+            return Err(SessionError::Unplaceable(format!(
+                "no face of the blocking is on {}",
+                named(surfaces)
+            )));
+        }
+        let patch = self.blocking.pillow_sides(&faces)?;
+
+        // Nothing of the old curved shapes is read: every cell with a corner
+        // drawn in is made parallel below or goes back to its default, and
+        // the rest — the copies along the wall — is the wall's. Reading
+        // them is most of what a pillowing costs, curved.
+        let (pulled, depth) = match self.blocking.pillow_uniform(&patch, share) {
+            Err(BlockingError::PillowEndsInside(edge)) => {
+                return Err(SessionError::Unplaceable(format!(
+                    "the faces on {} stop inside the blocking, at edge {}: \
+                     a 2-fun sheet, which is not done yet",
+                    named(surfaces),
+                    edge.get().unwrap_or(u32::MAX)
+                )))
+            }
+            other => other?,
+        };
+        self.settle_pulled(&pulled)?;
+
+        // Parallel: each node drawn in, `depth` from every surface it lay
+        // along, on whatever it slides on.
+        let mut worst = 0.0_f64;
+        {
+            let geometry = self.geometry.as_deref().expect("checked above");
+            let model = Model::new(geometry, &self.composites);
+            let mut moved: Vec<(CellId, [f64; 3])> = Vec::new();
+            for p in &pulled {
+                let Some(from) = along.get(&p.node) else {
+                    continue;
+                };
+                let Some(x) = self.blocking.position(p.node) else {
+                    continue;
+                };
+                let on = self.blocking.node_class(p.node).map(|o| (o.dim, o.tag));
+                let inward = [0, 1, 2].map(|k| p.to[k] - p.from[k]);
+                let (at, err) =
+                    fun::offset(x, depth, from, on, inward, |d, t, q| model.project(d, t, q));
+                worst = worst.max(err);
+                moved.push((p.node, at));
+            }
+            for (node, at) in moved {
+                self.blocking.set_position(node, at)?;
+            }
+        }
+        self.settle_classification();
+        self.parallel_shapes(&along, depth);
+        Ok(Outcome {
+            script: None,
+            message: format!(
+                "a 1-fun sheet along {}: {} face{}, {} thick{} — \
+                 {} nodes, {} edges, {} faces, {} blocks",
+                named(surfaces),
+                patch.len(),
+                if patch.len() == 1 { "" } else { "s" },
+                number_short(depth),
+                if worst > 1e-6 * depth {
+                    format!(" (to within {})", number_short(worst))
+                } else {
+                    String::new()
+                },
+                self.blocking.nb_nodes(),
+                self.blocking.nb_edges(),
+                self.blocking.nb_faces(),
+                self.blocking.nb_blocks(),
+            ),
+            view_changed: true,
+        })
+    }
+
+    /// Curved, a fun sheet's inner side parallel to the surfaces it runs
+    /// along, not only at its corners: every edge of it made the offset of
+    /// those surfaces by `depth`, fitted through points of it pulled there,
+    /// and every face of it the Coons patch of its edges. Near enough for
+    /// the structure, and quick: fitting the faces too costs ten times as
+    /// much and gains a few hundredths of the depth, which a smoothing
+    /// takes up. `along` is, for each node drawn in, the surfaces it
+    /// lay along. What joins the wall to the inner side — the edges across
+    /// the layer, the faces between its blocks, every block with a corner
+    /// drawn in — goes back to its default, built on what it joins: the
+    /// shapes it inherited were from where the inner side used to be.
+    fn parallel_shapes(&mut self, along: &BTreeMap<CellId, Vec<i32>>, depth: f64) {
+        if self.degree <= 1 || self.geometry.is_none() {
+            return;
+        }
+        // The surfaces every one of these nodes lay along.
+        let common = |cells: &[CellId]| -> Vec<i32> {
+            let mut out: Option<Vec<i32>> = None;
+            for c in cells {
+                let Some(tags) = along.get(c) else {
+                    return Vec::new();
+                };
+                out = Some(match out {
+                    None => tags.clone(),
+                    Some(o) => o.into_iter().filter(|t| tags.contains(t)).collect(),
+                });
+            }
+            out.unwrap_or_default()
+        };
+        let inside = |cells: &[CellId]| cells.iter().filter(|c| along.contains_key(c)).count();
+
+        // --- what joins the wall to the inner side: its default ---------
+        let edges: Vec<(CellId, [CellId; 2], Option<On>)> = self
+            .blocking
+            .edges_in_full()
+            .map(|(e, ends, _, on)| (e, ends, on))
+            .collect();
+        // And the inner side's own edges, made below from their defaults:
+        // cleared here, so that the one pass over the curves that follows
+        // gives the defaults, and no second one is needed.
+        for (e, ends, on) in &edges {
+            if on.is_none_or(|o| o.dim == gecko_geom::SURFACE) && inside(ends) > 0 {
+                self.shapes.edges.remove(e);
+                self.shapes.edges_on.remove(e);
+            }
+        }
+        for face in self.blocking.face_names() {
+            let Some((corners, _)) = self.blocking.face_cells(face) else {
+                continue;
+            };
+            let n = inside(&corners);
+            if self.blocking.face_class(face).is_none() && n > 0 && n < 4 {
+                self.shapes.faces.remove(&face);
+            }
+        }
+        for hex in self.blocking.hexes() {
+            if inside(&hex.corners) > 0 {
+                self.shapes.blocks.remove(&hex.block);
+            }
+        }
+
+        let geometry = self.geometry.clone().expect("checked above");
+        let composites = self.composites.clone();
+        let model = Model::new(&geometry, &composites);
+        let project = |d: u8, t: i32, q: [f64; 3]| model.project(d, t, q);
+
+        // --- the inner edges, onto the offset ----------------------------
+        // Each from its own default: no other edge's curve is needed.
+        let degree = self.degree as usize;
+        let mut targets: Vec<(CellId, inherit::Made, gecko_geom::nurbs::Spline)> = Vec::new();
+        for (e, ends, on) in &edges {
+            if on.is_some_and(|o| o.dim != gecko_geom::SURFACE) {
+                continue;
+            }
+            let from = common(ends);
+            if from.is_empty() {
+                continue;
+            }
+            let (Some(p), Some(q)) = (
+                self.blocking.position(ends[0]),
+                self.blocking.position(ends[1]),
+            ) else {
+                continue;
+            };
+            let c = &curved::default_edge_curve(Some(&model), *on, p, q, degree);
+            let slide = on.map(|o| (o.dim, o.tag));
+            // Fitted on knots of its own, four even spans, at chord-length
+            // parameters: the sheet's knots have spans too short to hold a
+            // sample, and the old curve's parameters run unevenly along the
+            // offset, being the old block's. The sheet takes the new knots
+            // on, exactly, as it does any difference's.
+            const SPANS: usize = 4;
+            let mut knots = vec![0.0; c.degree() + 1];
+            knots.extend((1..SPANS).map(|k| k as f64 / SPANS as f64));
+            knots.extend(vec![1.0; c.degree() + 1]);
+            let n = 2 * (c.degree() + 1) * SPANS;
+            let points: Vec<[f64; 3]> = (0..=n)
+                .map(|i| {
+                    let x = c.eval(i as f64 / n as f64);
+                    if i == 0 || i == n {
+                        x
+                    } else {
+                        fun::offset(x, depth, &from, slide, [0.0; 3], project).0
+                    }
+                })
+                .collect();
+            let params = curved::chord_lengths(&points);
+            let r = gecko_geom::nurbs::Curve::fit(c.degree(), knots, &params, &points, None);
+            if let Ok(fitted) = r {
+                targets.push((
+                    *e,
+                    inherit::Made::Exact(fitted.homogeneous()),
+                    c.homogeneous(),
+                ));
+            }
+        }
+        for (e, made, default) in targets {
+            self.keep_difference(CellKind::Edge, e, &made, &default);
+        }
+    }
+
     /// Lay the layer along a pillow surface whose sides are known.
     fn pillow_patch(&mut self, patch: &[(CellId, CellId)]) -> Result<(), SessionError> {
         // Kept to try the blocks behind instead, should this one be
@@ -5411,6 +5666,40 @@ impl Session {
 
     /// The curved blocking at its degree: every edge's curve, every face's
     /// patch, every block's volume. Empty at degree 1.
+    /// Every edge's curve, and nothing else of [`curved`](Self::curved):
+    /// the faces and the blocks cost far more, and are not always wanted.
+    fn curves_only(&self) -> BTreeMap<CellId, gecko_geom::nurbs::Curve> {
+        let model = self
+            .geometry
+            .as_deref()
+            .map(|g| Model::new(g, &self.composites));
+        curved::edge_curves(
+            &self.blocking,
+            model.as_ref(),
+            self.degree as usize,
+            &self.shapes,
+        )
+    }
+
+    /// The patches of the faces `wanted` says, without the blocks' volumes
+    /// or any other face's patch.
+    fn patches_only(&self, wanted: impl Fn(CellId) -> bool) -> BTreeMap<CellId, curved::Patch> {
+        let model = self
+            .geometry
+            .as_deref()
+            .map(|g| Model::new(g, &self.composites));
+        let degree = self.degree as usize;
+        let edges = curved::edge_curves(&self.blocking, model.as_ref(), degree, &self.shapes);
+        curved::face_patches_of(
+            &self.blocking,
+            model.as_ref(),
+            degree,
+            &edges,
+            &self.shapes,
+            wanted,
+        )
+    }
+
     pub fn curved(
         &self,
     ) -> (
@@ -6052,4 +6341,12 @@ fn name_of(on: On) -> String {
         _ => "surface",
     };
     format!("{what} {}", on.tag)
+}
+
+/// A length for a message: four significant figures.
+fn number_short(x: f64) -> String {
+    format!("{:.4}", x)
+        .trim_end_matches('0')
+        .trim_end_matches('.')
+        .to_string()
 }
