@@ -590,6 +590,14 @@ pub enum BlockingError {
          open pillow surface has to end on the outer boundary"
     )]
     PillowEndsInside(CellId),
+    /// A face asked to be on the outer boundary that has a block on each
+    /// side.
+    #[error("face {0} is not on the outer boundary of the block structure")]
+    NotOnBoundary(CellId),
+    #[error("edge {0} is not an edge of face {1}")]
+    EdgeNotOnFace(CellId, CellId),
+    #[error("a share of the blocks has to be strictly between 0 and 1, not {0}")]
+    BadShare(f64),
     /// Along an edge, two faces of the pillow surface picked from opposite
     /// sides of it: the edge, then each face with the block it was picked
     /// on.

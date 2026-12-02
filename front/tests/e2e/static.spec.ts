@@ -5915,6 +5915,75 @@ test("the page's Lua and the terminal's agree, byte for byte", async ({
   expect(errors).toEqual([]);
 });
 
+test("P lays a fun sheet along the surfaces picked on the geometry", async ({
+  page,
+}) => {
+  // An L of three cubes on step.gcad, its faces left as the cubes had
+  // them. The bottom under the right cube goes on flush under the left
+  // one, so a sheet along it alone cannot end there and turns up between
+  // the cubes: a 2-fun sheet. With both halves of the bottom, its border
+  // is convex all round: a 1-fun sheet.
+  const errors = await boot(page);
+  const gcad = await readFile(
+    new URL("../../../crates/gecko-geom/tests/data/step.gcad", import.meta.url),
+  );
+  await page.locator("#msh").setInputFiles({
+    name: "step.gcad",
+    mimeType: "application/json",
+    buffer: gcad,
+  });
+  await expect(page.locator("#status")).toContainText(
+    "step.gcad loaded, exact",
+  );
+  await openConsole(page);
+  await lua(
+    page,
+    `for _, o in ipairs({ {0,0,0}, {1,0,0}, {0,0,1} }) do gecko.create_cube{ origin = o, size = 1 } end
+local function glue(axis, at, other)
+  local pair = {}
+  for _, f in ipairs(gecko.faces()) do
+    if math.abs(f.center[axis] - at) < 1e-9 and f.center[other] < 1 then pair[#pair + 1] = f.id end
+  end
+  gecko.glue_faces(pair[1], pair[2])
+end
+glue(1, 1, 3)
+glue(3, 1, 1)
+gecko.classify()`,
+  );
+  await expect(page.locator("[data-test=blocks]")).toHaveText("3");
+
+  // The bottom under the right cube, picked on the geometry: P.
+  await page.evaluate(() =>
+    (window as any).__gecko.selectGeom([{ dim: 2, tag: 13 }]),
+  );
+  await page.evaluate(() => (window as any).__gecko.run("pillow"));
+  await expect(page.locator("#status")).toContainText(
+    "a 2-fun sheet along S13: 1 face and 1 through the blocks",
+  );
+  await expect(page.locator("[data-test=blocks]")).toHaveText("5");
+  expect(
+    await page.evaluate(() => (window as any).__gecko.geomSelection()),
+    "the surfaces are let go once the sheet is laid",
+  ).toEqual([]);
+
+  // Back, and both halves of the bottom.
+  await page.evaluate(() => (window as any).__gecko.run("undo"));
+  await expect(page.locator("[data-test=blocks]")).toHaveText("3");
+  await page.evaluate(() =>
+    (window as any).__gecko.selectGeom([
+      { dim: 2, tag: 9 },
+      { dim: 2, tag: 13 },
+    ]),
+  );
+  await page.evaluate(() => (window as any).__gecko.run("pillow"));
+  await expect(page.locator("#status")).toContainText(
+    "a 1-fun sheet along S9, S13: 2 faces",
+  );
+  await expect(page.locator("[data-test=blocks]")).toHaveText("5");
+
+  expect(errors).toEqual([]);
+});
+
 test("a .gcad opens as an exact geometry, and the two hosts agree on its mesh", async ({
   page,
 }) => {

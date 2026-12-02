@@ -10,8 +10,11 @@ the day a tag was cut.
   way along — the mean of `share` of the blocks behind — turning a corner
   where two of them meet, its edges sliding on the surfaces beside it.
   Curved, its inner edges are on the offset of the surfaces too, and it is
-  quick enough to use as you build. A sheet whose faces stop inside the
-  blocking (2-fun) and pairs along curves (3-fun) are next.
+  quick enough to use as you build. Where the surface's border is flush
+  with the next face or concave, the sheet cannot end there and goes on
+  through the blocks, as straight as it can, to where it can: a 2-fun
+  sheet. On the page, `P` with surfaces of the geometry picked. Pairs along
+  curves (3-fun) are next.
 
 ## 0.3.4
 

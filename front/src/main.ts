@@ -1910,6 +1910,11 @@ async function boot() {
       !something ||
       entities.length === 0 ||
       entities.some((s) => s.dim !== entities[0].dim);
+    // P lays a fun sheet along picked surfaces, as it pillows picked faces.
+    $<HTMLButtonElement>("pillow").disabled =
+      viewer.selection.length === 0 &&
+      viewer.selectedBlocks.length === 0 &&
+      pickedSurfaces().length === 0;
   }
 
   function clearSelection() {
@@ -2064,7 +2069,7 @@ async function boot() {
         : now.length === 1
           ? `${spotName(now[0])} selected` +
             (now[0].dim === 2 && now[0].tag > 0
-              ? " — Q lays a quadrangle on it"
+              ? " — Q lays a quadrangle on it, P a fun sheet along it"
               : "")
           : `${now.length} entities selected`,
     );
@@ -2726,7 +2731,14 @@ async function boot() {
     $<HTMLButtonElement>("glue").disabled = faces !== 2;
     $<HTMLButtonElement>("remove").disabled =
       faces === 0 && blocks === 0 && viewer.selectedEdge === null;
-    $<HTMLButtonElement>("pillow").disabled = faces === 0 && blocks === 0;
+    $<HTMLButtonElement>("pillow").disabled =
+      faces === 0 && blocks === 0 && pickedSurfaces().length === 0;
+  }
+
+  /** The surfaces of the geometry picked, by tag: what a fun sheet goes
+   *  along. */
+  function pickedSurfaces(): number[] {
+    return viewer.geomSelection.filter((s) => s.dim === 2).map((s) => s.tag);
   }
 
   /**
@@ -2848,6 +2860,17 @@ async function boot() {
   async function pillowSelection() {
     const picked = viewer.selection;
     const blocks = viewer.selectedBlocks;
+    // Surfaces of the geometry and nothing of the blocking: a fun sheet,
+    // the layer along every face on them, parallel to them — and on
+    // through the blocks where it cannot end on the surfaces' border.
+    const surfaces = pickedSurfaces();
+    if (!picked.length && !blocks.length && surfaces.length) {
+      const reply = await send({ op: "fun_sheet", surfaces });
+      if (reply.ok) viewer.selectGeom([]);
+      message = reply.message;
+      await refresh();
+      return;
+    }
     if (!picked.length && !blocks.length) return;
     // Blocks: the layer goes round them, towards them. Faces: the side of
     // the first one, as it was clicked, and the kernel carries that side

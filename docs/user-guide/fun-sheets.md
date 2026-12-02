@@ -6,6 +6,9 @@ surface: one layer of blocks per surface, which is what a fundamental
 blocking asks for (Ledoux & Shepherd, *Topological and geometrical
 properties of hexahedral meshes*, Engineering with Computers, 2010).
 
+On the page: `M` to pick on the geometry, click the surfaces, `P`. From a
+script:
+
 ```lua
 gecko.fun_sheet{ surfaces = { 4 } }            -- along surface 4
 gecko.fun_sheet{ surfaces = { 4, 7 }, share = 0.25 }
@@ -37,6 +40,36 @@ On a cylinder, boxed, its box's corners on the rims, a sheet along the
 wall puts the four inner corners on one smaller circle; with the top too,
 the corners round the top go as far below it as they are in from the wall.
 
+## When it cannot end on the surface: a 2-fun sheet
+
+At each edge of its border the sheet ends on the face of the outer
+boundary beyond, and its nodes slide along that face. That works where the
+edge is **convex** — one block round it, a box's edge. Where the face
+beyond is **flush** with the sheet's, or rises from it at a **concave**
+edge, a node would have to leave it; the sheet cannot end there.
+
+So it goes on into the blocks, through the faces between them, until it
+reaches the outer boundary somewhere it can end, or comes round to itself:
+a **2-fun sheet**, some of its blocks inside the model. It goes on **as
+straight as it can**, as a sheet of hexahedra does: round each edge it is
+stuck at, of the faces between blocks on the layer's side, it takes the
+one nearest a half turn from its own. Round an edge with four blocks that
+is the face opposite, so every block along the edge keeps its right
+angles and the edge its four blocks; only where nothing straight is there
+does it turn. It does not depend on how finely the blocks are cut.
+
+On an L of three cubes:
+
+| Along                           | The sheet                                                                                     |
+| ------------------------------- | --------------------------------------------------------------------------------------------- |
+| the floor of the step           | straight on under the tower, at the floor's level, to the far side                            |
+| the bottom under the right cube | a quarter turn up between the cubes — flush, nothing straight — then straight up to the floor |
+| the bottom under the left cube  | up between the cubes, then under the tower: straight up would end flush with its wall         |
+| both halves of the bottom       | stays on them: a 1-fun sheet, its border convex all round                                     |
+
+The depth is still the surface's: `share` of the blocks along it,
+averaged over its faces alone.
+
 ## Curved
 
 At a degree above 1, every edge of the inner side is put on the offset of
@@ -49,8 +82,12 @@ release build on a laptop — so that it can be used as you build.
 
 ## What is not done yet
 
-- **A 2-fun sheet**: faces on the surfaces that stop inside the blocking,
-  away from its outer boundary. The sheet is refused, naming the edge where
-  they stop; it will be closed by the shortest surface through the blocks.
 - **3-fun sheets**, a pair along a series of curves.
-- The page: for now, from a script.
+
+## Trying it
+
+`docs/tutorials/fun-sheets/` has the two models above and a script for
+each, to paste into the page's console once the model is open
+(`gecko.load_cad("step.gcad")` from there, or the Open button):
+`cylinder.lua` for 1-fun sheets, `step.lua` for 2-fun ones. Each says
+which surfaces to pick and what `P` does with them.

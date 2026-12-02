@@ -59,3 +59,31 @@ rimmed()
 local ok, err = pcall(gecko.fun_sheet, { surfaces = { 42 } })
 assert(not ok and tostring(err):find("no face of the blocking is on S42", 1, true), tostring(err))
 assert(gecko.stats().blocks == 1)
+
+-- A 2-fun sheet: an L of three unit cubes (step.gcad), the sheet along the
+-- bottom of the right one. The bottom goes on flush under the left cube,
+-- so the sheet cannot end there: it turns up between the two cubes, the
+-- only way on, and goes straight up to the floor of the step.
+local STEP = FIXTURES .. "/../../../gecko-geom/tests/data/step.gcad"
+gecko.reset()
+gecko.load_cad(STEP)
+for _, origin in ipairs({ { 0, 0, 0 }, { 1, 0, 0 }, { 0, 0, 1 } }) do
+  gecko.create_cube{ origin = origin, size = 1 }
+end
+local function glue(axis, at, other)
+  local pair = {}
+  for _, face in ipairs(gecko.faces()) do
+    if math.abs(face.center[axis] - at) < 1e-9 and face.center[other] < 1 then
+      pair[#pair + 1] = face.id
+    end
+  end
+  gecko.glue_faces(pair[1], pair[2])
+end
+glue(1, 1, 3)
+glue(3, 1, 1)
+gecko.classify()
+local under = gecko.closest({ 1.5, 0.5, 0 }).surface.tag
+said = gecko.fun_sheet{ surfaces = { under } }
+assert(said:find("2-fun sheet along S" .. under .. ": 1 face and 1 through the blocks", 1, true), said)
+gecko.mesh{ segments = 2 }
+assert(gecko.quality().inverted == 0)

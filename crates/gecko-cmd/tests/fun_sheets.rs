@@ -346,3 +346,142 @@ fn curved_round_a_sphere_the_inner_side_is_near_parallel_and_quick() {
     let q: Value = serde_json::from_str(&s.quality_json_named("")).unwrap();
     assert_eq!(q["inverted"], 0, "{q}");
 }
+
+// --- 2-fun sheets ---------------------------------------------------------
+//
+// step.gcad: an L of three unit cubes, its faces left as the cubes had
+// them. Surface 9 is the bottom under the left cube and 13 under the right
+// one, flush with it; 11 is the floor of the step, which meets the wall of
+// the tower (7) in a concave edge.
+
+/// The L's three cubes, glued, on step.gcad.
+fn l_shape() -> Session {
+    let mut s = Session::new().unwrap();
+    apply(
+        &mut s,
+        json!({ "op": "load_cad", "gcad": fixture("gecko-geom/tests/data/step.gcad"), "name": "step.gcad" }),
+    );
+    for origin in [[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 0.0, 1.0]] {
+        apply(
+            &mut s,
+            json!({ "op": "create_cube", "origin": origin, "size": 1.0 }),
+        );
+    }
+    let glue = |s: &mut Session, axis: usize, at: f64, other: usize, below: f64| {
+        let faces: Vec<Value> = serde_json::from_str(&s.faces_json()).unwrap();
+        let pair: Vec<u64> = faces
+            .iter()
+            .filter(|f| {
+                let c = |k: usize| f["center"][k].as_f64().unwrap();
+                (c(axis) - at).abs() < 1e-9 && c(other) < below
+            })
+            .map(|f| f["id"].as_u64().unwrap())
+            .collect();
+        assert_eq!(pair.len(), 2);
+        apply(
+            s,
+            json!({ "op": "glue_faces", "first": pair[0], "second": pair[1] }),
+        );
+    };
+    glue(&mut s, 0, 1.0, 2, 1.0);
+    glue(&mut s, 2, 1.0, 0, 1.0);
+    apply(&mut s, json!({ "op": "classify" }));
+    s
+}
+
+/// Lay the sheet, mesh it, and say what it said and how many cells came
+/// out inside out.
+fn laid(s: &mut Session, surfaces: &[i32]) -> (String, u64) {
+    let reply = apply(s, json!({ "op": "fun_sheet", "surfaces": surfaces }));
+    let message = reply["outcome"]["message"].as_str().unwrap().to_string();
+    apply(s, json!({ "op": "mesh", "segments": 2 }));
+    let q: Value = serde_json::from_str(&s.quality_json_named("")).unwrap();
+    (message, q["inverted"].as_u64().unwrap())
+}
+
+#[test]
+fn along_a_surface_flush_with_the_next_the_sheet_turns_into_the_blocks() {
+    // Under the right cube: towards the left one the bottom goes on flush,
+    // so the sheet cannot end there. It goes up between the two cubes, to
+    // the floor of the step.
+    let mut s = l_shape();
+    let (message, inverted) = laid(&mut s, &[13]);
+    assert!(
+        message.starts_with("a 2-fun sheet along S13: 1 face and 1 through the blocks"),
+        "{message}"
+    );
+    assert!(message.ends_with("5 blocks"), "{message}");
+    assert_eq!(inverted, 0);
+    // A third of a unit cube's depth, measured on the surface's own face:
+    // its nodes drawn in are that far above the bottom, and those of the
+    // face between the cubes that far to its right.
+    let d = 1.0 / 3.0;
+    let ps: Vec<[f64; 3]> = nodes(&s).into_iter().map(|(_, p)| p).collect();
+    let above = ps
+        .iter()
+        .filter(|p| p[0] > 1.0 + 1e-9 && (p[2] - d).abs() < 1e-9)
+        .count();
+    let right = ps
+        .iter()
+        .filter(|p| (p[0] - (1.0 + d)).abs() < 1e-9)
+        .count();
+    assert_eq!(above, 4, "{ps:?}");
+    assert_eq!(right, 4, "{ps:?}");
+}
+
+#[test]
+fn along_the_floor_of_a_step_the_sheet_goes_straight_on_under_the_tower() {
+    // The floor meets the tower's wall in a concave edge. Straight on is
+    // under the tower, at the floor's own level: one layer across the whole
+    // foot, a right angle in every block along the edge — not a turn down
+    // between the cubes.
+    let mut s = l_shape();
+    let (message, inverted) = laid(&mut s, &[11]);
+    assert!(
+        message.starts_with("a 2-fun sheet along S11: 1 face and 1 through the blocks"),
+        "{message}"
+    );
+    assert_eq!(inverted, 0);
+    let d = 1.0 / 3.0;
+    let ps: Vec<[f64; 3]> = nodes(&s).into_iter().map(|(_, p)| p).collect();
+    let level: Vec<f64> = ps
+        .iter()
+        .filter(|p| (p[2] - (1.0 - d)).abs() < 1e-9)
+        .map(|p| p[0])
+        .collect();
+    // Under the floor and under the tower, from one end of the foot to the
+    // other: x = 0, 1 and 2, front and back.
+    assert_eq!(level.len(), 6, "{ps:?}");
+    assert!(level.iter().any(|x| x.abs() < 1e-9) && level.iter().any(|x| (x - 2.0).abs() < 1e-9));
+    assert!(
+        !ps.iter().any(|p| (p[0] - (1.0 + d)).abs() < 1e-9),
+        "nothing turned down between the cubes: {ps:?}"
+    );
+}
+
+#[test]
+fn a_closing_surface_that_would_end_flush_with_a_wall_goes_on_round_it() {
+    // Under the left cube: the least surface goes up between the cubes, but
+    // ends there flush with the wall of the tower, where nothing can slide;
+    // it goes on under the tower to the outside instead.
+    let mut s = l_shape();
+    let (message, inverted) = laid(&mut s, &[9]);
+    assert!(
+        message.starts_with("a 2-fun sheet along S9: 1 face and 2 through the blocks"),
+        "{message}"
+    );
+    assert!(message.ends_with("6 blocks"), "{message}");
+    assert_eq!(inverted, 0);
+}
+
+#[test]
+fn the_whole_bottom_together_is_a_1_fun_sheet() {
+    // Both halves of the bottom: its border all convex, nothing to close.
+    let mut s = l_shape();
+    let (message, inverted) = laid(&mut s, &[9, 13]);
+    assert!(
+        message.starts_with("a 1-fun sheet along S9, S13: 2 faces"),
+        "{message}"
+    );
+    assert_eq!(inverted, 0);
+}

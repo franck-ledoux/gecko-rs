@@ -29,7 +29,7 @@
 //!   nothing to keep in agreement, because there is nothing in two places.
 
 use std::cell::RefCell;
-use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 
 use crate::arena::{index, Arena};
 use crate::cells::{
@@ -40,6 +40,7 @@ use crate::cells::{
 use crate::ids::CellId;
 
 mod advance;
+mod closing;
 pub use advance::{Fold, Laid, Toward};
 
 index!(NodeId);
@@ -3607,7 +3608,20 @@ impl Blocking {
         &mut self,
         patch: &[(CellId, CellId)],
     ) -> Result<Vec<Pulled>, BlockingError> {
-        Ok(self.pillow_drawn(patch, PILLOW_SHARE, false)?.0)
+        Ok(self.pillow_drawn(patch, PILLOW_SHARE, None)?.0)
+    }
+
+    /// [`pillow_traced`](Self::pillow_traced), every node drawn in by the
+    /// one `depth` given — the faces' own blocks not consulted.
+    pub fn pillow_at(
+        &mut self,
+        patch: &[(CellId, CellId)],
+        depth: f64,
+    ) -> Result<Vec<Pulled>, BlockingError> {
+        if !depth.is_finite() || depth <= 0.0 {
+            return Err(BlockingError::BadHeight(depth));
+        }
+        Ok(self.pillow_drawn(patch, PILLOW_SHARE, Some(depth))?.0)
     }
 
     /// [`pillow_traced`](Self::pillow_traced), every node drawn in by **one**
@@ -3619,17 +3633,15 @@ impl Blocking {
         patch: &[(CellId, CellId)],
         share: f64,
     ) -> Result<(Vec<Pulled>, f64), BlockingError> {
-        if !share.is_finite() || share <= 0.0 || share >= 1.0 {
-            return Err(BlockingError::BadParameter(share));
-        }
-        self.pillow_drawn(patch, share, true)
+        let depth = self.pillow_depth(patch, share)?;
+        Ok((self.pillow_drawn(patch, share, Some(depth))?.0, depth))
     }
 
     fn pillow_drawn(
         &mut self,
         patch: &[(CellId, CellId)],
         share: f64,
-        uniform: bool,
+        fixed: Option<f64>,
     ) -> Result<(Vec<Pulled>, f64), BlockingError> {
         if patch.is_empty() {
             return Err(BlockingError::EmptyPatch);
@@ -3695,11 +3707,11 @@ impl Blocking {
 
         self.check_pillow_surface(&plans)?;
 
-        // One depth for all: the mean of what each face would have had.
+        // One depth for all, when one is given.
         let mean = plans.iter().map(|p| p.4).sum::<f64>() / plans.len() as f64;
-        if uniform {
+        if let Some(depth) = fixed {
             for plan in &mut plans {
-                plan.4 = mean;
+                plan.4 = depth;
             }
         }
 

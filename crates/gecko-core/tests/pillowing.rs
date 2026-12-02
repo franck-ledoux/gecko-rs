@@ -745,7 +745,7 @@ fn a_uniform_pillow_wants_a_share_strictly_between_nothing_and_all() {
         let patch = [face_at(&b, 2, 1.0)];
         assert!(matches!(
             b.pillow_uniform(&patch, share),
-            Err(BlockingError::BadParameter(_))
+            Err(BlockingError::BadShare(_))
         ));
         assert_eq!(cells(&b), (8, 12, 6, 1), "nothing moved");
     }

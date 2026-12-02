@@ -4751,22 +4751,23 @@ impl Session {
             )));
         }
         let patch = self.blocking.pillow_sides(&faces)?;
+        // The depth is the surfaces' own: measured on their faces alone,
+        // whatever the sheet goes on through.
+        let depth = self.blocking.pillow_depth(&patch, share)?;
+
+        // Where the sheet cannot end — an edge of its border where the face
+        // of the outer boundary beyond is flush with it or rises from it,
+        // and its nodes cannot slide — it goes on through the blocks, as
+        // straight as it can: a 2-fun sheet.
+        let through = self.blocking.straight_on(&patch)?;
+        let mut whole = patch.clone();
+        whole.extend(through.iter().copied());
 
         // Nothing of the old curved shapes is read: every cell with a corner
         // drawn in is made parallel below or goes back to its default, and
         // the rest — the copies along the wall — is the wall's. Reading
         // them is most of what a pillowing costs, curved.
-        let (pulled, depth) = match self.blocking.pillow_uniform(&patch, share) {
-            Err(BlockingError::PillowEndsInside(edge)) => {
-                return Err(SessionError::Unplaceable(format!(
-                    "the faces on {} stop inside the blocking, at edge {}: \
-                     a 2-fun sheet, which is not done yet",
-                    named(surfaces),
-                    edge.get().unwrap_or(u32::MAX)
-                )))
-            }
-            other => other?,
-        };
+        let pulled = self.blocking.pillow_at(&whole, depth)?;
         self.settle_pulled(&pulled)?;
 
         // Parallel: each node drawn in, `depth` from every surface it lay
@@ -4799,11 +4800,17 @@ impl Session {
         Ok(Outcome {
             script: None,
             message: format!(
-                "a 1-fun sheet along {}: {} face{}, {} thick{} — \
+                "a {}-fun sheet along {}: {} face{}{}, {} thick{} — \
                  {} nodes, {} edges, {} faces, {} blocks",
+                if through.is_empty() { 1 } else { 2 },
                 named(surfaces),
                 patch.len(),
                 if patch.len() == 1 { "" } else { "s" },
+                match through.len() {
+                    0 => String::new(),
+                    1 => " and 1 through the blocks".to_string(),
+                    n => format!(" and {n} through the blocks"),
+                },
                 number_short(depth),
                 if worst > 1e-6 * depth {
                     format!(" (to within {})", number_short(worst))

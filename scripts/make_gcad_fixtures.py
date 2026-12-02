@@ -16,6 +16,9 @@ https://gitlab.com/franck.ledoux/mambo).
 - cylinder.gcad: radius 1, height 2 — a seam, two discs;
 - sphere.gcad: radius 1.5 — a seam, and two degenerate edges at its poles;
 - cone.gcad: radius 1 to a point, height 2 — an apex;
+- step.gcad: an L of three unit cubes fused, its faces left as the cubes
+  had them — the bottom two coplanar faces meeting along x = 1, and the
+  floor of the step meeting the wall of the tower in a concave edge;
 - B10.gcad, B47.gcad: Mambo parts.
 
 Each is tessellated within a two-hundredth of its diagonal: coarse, to keep
@@ -28,7 +31,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).parent))
 import step_to_gcad as g  # noqa: E402
 
-from OCP.BRepAlgoAPI import BRepAlgoAPI_Cut  # noqa: E402
+from OCP.BRepAlgoAPI import BRepAlgoAPI_Cut, BRepAlgoAPI_Fuse  # noqa: E402
 from OCP.BRepPrimAPI import (  # noqa: E402
     BRepPrimAPI_MakeBox,
     BRepPrimAPI_MakeCone,
@@ -48,6 +51,19 @@ def plate():
     return cut.Shape()
 
 
+def stepped():
+    # Fused without unifying, so the faces the cubes had stay apart: two on
+    # the bottom, side by side, and the floor of the step on its own.
+    def cube(x, z):
+        return BRepPrimAPI_MakeBox(gp_Pnt(x, 0, z), 1, 1, 1).Shape()
+
+    fused = BRepAlgoAPI_Fuse(cube(0, 0), cube(1, 0))
+    fused.Build()
+    tower = BRepAlgoAPI_Fuse(fused.Shape(), cube(0, 1))
+    tower.Build()
+    return tower.Shape()
+
+
 def fixture(name: str, shape, source: str):
     doc = g.gcad(shape, g.diagonal(shape) / 200.0, source=source)
     g.write(doc, OUT / f"{name}.gcad")
@@ -60,6 +76,7 @@ def main():
     fixture("cylinder", BRepPrimAPI_MakeCylinder(1, 2).Shape(), "made by make_gcad_fixtures.py")
     fixture("sphere", BRepPrimAPI_MakeSphere(1.5).Shape(), "made by make_gcad_fixtures.py")
     fixture("cone", BRepPrimAPI_MakeCone(1, 0, 2).Shape(), "made by make_gcad_fixtures.py")
+    fixture("step", stepped(), "an L of three cubes, made by make_gcad_fixtures.py")
     if len(sys.argv) > 1:
         mambo = Path(sys.argv[1])
         for part in ("B10", "B47"):
