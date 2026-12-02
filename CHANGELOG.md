@@ -3,7 +3,7 @@
 Versions are what a reader can download, and this is what they get. Dates are
 the day a tag was cut.
 
-## Unreleased
+## 0.3.4
 
 - **Blocking around a vehicle**: `gecko.aero_block{ vehicle, far, layers, first }` fills the fluid between a vehicle and a far-field surface with
   layers of blocks, from the faces on the vehicle outwards — the
