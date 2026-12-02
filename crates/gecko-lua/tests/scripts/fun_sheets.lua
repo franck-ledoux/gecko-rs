@@ -87,3 +87,26 @@ said = gecko.fun_sheet{ surfaces = { under } }
 assert(said:find("2-fun sheet along S" .. under .. ": 1 face and 1 through the blocks", 1, true), said)
 gecko.mesh{ segments = 2 }
 assert(gecko.quality().inverted == 0)
+
+-- A pair of 3-fun sheets: two cubes side by side (twin.gcad), every face of
+-- each kept. Under the box, the curve where the two bottoms meet flush;
+-- round it, a sheet either side of the face between the cubes, the two
+-- touching all along it.
+gecko.reset()
+gecko.load_cad(FIXTURES .. "/../../../gecko-geom/tests/data/twin.gcad")
+gecko.create_cube{ origin = { 0, 0, 0 }, size = 1 }
+gecko.create_cube{ origin = { 1, 0, 0 }, size = 1 }
+local between = {}
+for _, face in ipairs(gecko.faces()) do
+  if math.abs(face.center[1] - 1) < 1e-9 then between[#between + 1] = face.id end
+end
+gecko.glue_faces(between[1], between[2])
+gecko.classify()
+local flat = gecko.closest({ 1, 0.5, 0 }).curve.tag
+said = gecko.fun_sheet{ curves = { flat } }
+assert(said:find("a pair of 3-fun sheets round C" .. flat .. ": 1 face between them", 1, true), said)
+assert(gecko.stats().blocks == 4)
+-- Round the box's own edge, one block holds both sides: no pair.
+local box_edge = gecko.closest({ 0, 0.5, 0 }).curve.tag
+ok, err = pcall(gecko.fun_sheet, { curves = { box_edge } })
+assert(not ok and tostring(err):find("one block round it", 1, true), tostring(err))

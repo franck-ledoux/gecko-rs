@@ -86,10 +86,29 @@ impl Blocking {
     /// layer goes into — goes on through, each with the block on the
     /// layer's side, so that it ends only where it can: see the module.
     /// Nothing when it can end where it is.
+    ///
+    /// `ends` are edges it may end at whatever stands round them. With
+    /// `both`, the surface carries a layer on each side — a pair of 3-fun
+    /// sheets — and an edge is an end only where both can end: the faces
+    /// round it are looked through from whichever side cannot.
     pub fn straight_on(
         &self,
         patch: &[(CellId, CellId)],
+        ends: &[CellId],
+        both: bool,
     ) -> Result<Vec<(CellId, CellId)>, BlockingError> {
+        let ends: HashSet<EdgeId> = ends.iter().filter_map(|e| self.edge_at(*e)).collect();
+        // The block across a face from `block`: the other layer's side.
+        let across = |f: FaceId, block: BlockId| -> Option<BlockId> {
+            self.faces
+                .get(f)
+                .expect("live")
+                .sides
+                .iter()
+                .flatten()
+                .find(|s| s.block != block)
+                .map(|s| s.block)
+        };
         let mut sheet: BTreeMap<FaceId, BlockId> = BTreeMap::new();
         for (face, block) in patch {
             let (f, b) = self
@@ -114,21 +133,35 @@ impl Blocking {
         // circles.
         let mut budget = self.faces.len() + 1;
         while let Some((f, e)) = open.pop_front() {
-            if count.get(&e) != Some(&1) {
+            if count.get(&e) != Some(&1) || ends.contains(&e) {
                 continue;
             }
             let b = sheet[&f];
-            // Round the edge on the layer's side: every face between blocks
-            // until the outer boundary, each with the block before it.
+            // From the side that cannot end here: the layer's, or with
+            // `both` the other one's.
+            let stuck = |from: BlockId| -> Result<bool, BlockingError> {
+                Ok(self.step_round(f, from, e)?.1.is_some())
+            };
+            let other = if both { across(f, b) } else { None };
+            let (from, flip) = if stuck(b)? {
+                (b, false)
+            } else if let Some(o) = other.filter(|o| stuck(*o).unwrap_or(false)) {
+                (o, true)
+            } else {
+                continue;
+            };
+            // Round the edge on that side: every face between blocks until
+            // the outer boundary, each with the block on the layer's side —
+            // the one before it, or across it when looking from the other.
             let mut candidates: Vec<(FaceId, BlockId)> = Vec::new();
-            let (mut at, mut block) = (f, b);
+            let (mut at, mut block) = (f, from);
             loop {
-                let (g, across) = self.step_round(at, block, e)?;
-                let Some(next) = across else { break };
+                let (g, next) = self.step_round(at, block, e)?;
+                let Some(next) = next else { break };
                 if g == f || candidates.len() > self.blocks.len() {
                     break;
                 }
-                candidates.push((g, block));
+                candidates.push((g, if flip { next } else { block }));
                 at = g;
                 block = next;
             }
@@ -169,12 +202,87 @@ impl Blocking {
         // on through: the sheet would stop inside.
         for (f, b) in &sheet {
             for e in self.faces.get(*f).expect("live").edges {
-                if count.get(&e) == Some(&1) && self.step_round(*f, *b, e)?.1.is_some() {
-                    return Err(BlockingError::PillowEndsInside(self.edge_name(e)));
+                if count.get(&e) != Some(&1) || ends.contains(&e) {
+                    continue;
+                }
+                let mut sides = vec![*b];
+                if both {
+                    sides.extend(across(*f, *b));
+                }
+                for side in sides {
+                    if self.step_round(*f, side, e)?.1.is_some() {
+                        return Err(BlockingError::PillowEndsInside(self.edge_name(e)));
+                    }
                 }
             }
         }
         Ok(added)
+    }
+
+    /// Where a pair of 3-fun sheets along `edge` starts: of the faces
+    /// between blocks round the edge, from one face of the outer boundary
+    /// along it to the other, the one nearest the bisector of the two —
+    /// the sheets either side of it each take an even share of the angle.
+    /// Nothing at a convex edge, one block holding both faces: there is no
+    /// face between blocks to start from.
+    pub fn bisecting_face(&self, edge: CellId) -> Result<Option<CellId>, BlockingError> {
+        let e = self.edge_at(edge).ok_or(BlockingError::NoSuchEdge(edge))?;
+        let start = self
+            .faces
+            .iter()
+            .find(|(_, f)| f.edges.contains(&e) && f.sides.iter().flatten().count() == 1)
+            .map(|(id, f)| (id, f.sides.iter().flatten().next().expect("one").block))
+            .ok_or(BlockingError::EdgeInside(edge))?;
+        let mut inside: Vec<FaceId> = Vec::new();
+        let (mut at, mut block) = start;
+        let end = loop {
+            let (g, next) = self.step_round(at, block, e)?;
+            let Some(next) = next else { break g };
+            if inside.len() > self.blocks.len() {
+                return Err(BlockingError::LostFace);
+            }
+            inside.push(g);
+            at = g;
+            block = next;
+        };
+        // Angles round the edge from the first face of the outer boundary,
+        // the way the walk went: a concave edge spans more than a half
+        // turn, which only a signed angle sees.
+        let at = |n: NodeId| self.nodes.get(n).expect("live").at;
+        let [p, q] = self.edges.get(e).expect("live").ends.map(at);
+        let axis = [0, 1, 2].map(|k| q[k] - p[k]);
+        let a = self.away(start.0, e);
+        let turn = |v: [f64; 3]| {
+            let c = [
+                a[1] * v[2] - a[2] * v[1],
+                a[2] * v[0] - a[0] * v[2],
+                a[0] * v[1] - a[1] * v[0],
+            ];
+            let t = dot(c, axis).atan2(dot(a, v));
+            if t < 0.0 {
+                t + std::f64::consts::TAU
+            } else {
+                t
+            }
+        };
+        let mut angles: Vec<f64> = inside.iter().map(|g| turn(self.away(*g, e))).collect();
+        let mut total = turn(self.away(end, e));
+        // Walked the other way round: measure that way.
+        if angles.first().is_some_and(|t| *t > total) {
+            for t in angles.iter_mut() {
+                *t = std::f64::consts::TAU - *t;
+            }
+            total = std::f64::consts::TAU - total;
+        }
+        Ok(inside
+            .into_iter()
+            .zip(angles)
+            .min_by(|x, y| {
+                (x.1 - total / 2.0)
+                    .abs()
+                    .total_cmp(&(y.1 - total / 2.0).abs())
+            })
+            .map(|(g, _)| self.face_name(g)))
     }
 
     /// The unit direction from the middle of `edge` into `face`, square to

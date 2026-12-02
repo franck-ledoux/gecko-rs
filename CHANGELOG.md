@@ -13,8 +13,11 @@ the day a tag was cut.
   quick enough to use as you build. Where the surface's border is flush
   with the next face or concave, the sheet cannot end there and goes on
   through the blocks, as straight as it can, to where it can: a 2-fun
-  sheet. On the page, `P` with surfaces of the geometry picked. Pairs along
-  curves (3-fun) are next.
+  sheet. On the page, `P` with surfaces of the geometry picked. With
+  `curves`, a **pair of 3-fun sheets** round them, laid at once and
+  touching all along the faces between them, going on through the blocks
+  until both can end; round a convex curve, or a concave one with three
+  blocks, it is refused. `P` lays it with curves picked.
 
 ## 0.3.4
 

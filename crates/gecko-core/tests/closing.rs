@@ -63,7 +63,7 @@ fn along_the_floor_of_the_step_the_sheet_goes_straight_on_under_the_tower() {
     for tall in [1.0, 2.0, 0.5] {
         let (b, [left, right, _]) = l_shape(tall);
         let floor = face_of(&b, right, 2, tall);
-        let on = b.straight_on(&[(floor, right)]).unwrap();
+        let on = b.straight_on(&[(floor, right)], &[], false).unwrap();
         assert_eq!(
             on,
             vec![(face_of(&b, left, 2, tall), left)],
@@ -80,7 +80,7 @@ fn where_only_a_turn_will_do_it_turns_and_then_goes_straight() {
     // right brick has the floor: it ends.
     let (b, [_, right, _]) = l_shape(1.0);
     let bottom = face_of(&b, right, 2, 0.0);
-    let on = b.straight_on(&[(bottom, right)]).unwrap();
+    let on = b.straight_on(&[(bottom, right)], &[], false).unwrap();
     assert_eq!(on, vec![(face_of(&b, right, 0, 1.0), right)]);
 }
 
@@ -101,7 +101,9 @@ fn cut_finer_the_sheet_goes_the_same_way() {
             })
         })
         .unwrap();
-    let on = b.straight_on(&[(bottom.face, bottom.block)]).unwrap();
+    let on = b
+        .straight_on(&[(bottom.face, bottom.block)], &[], false)
+        .unwrap();
     assert_eq!(on.len(), 2, "{on:?}");
     for (face, _) in &on {
         let (nodes, _) = b.face_cells(*face).unwrap();
@@ -119,7 +121,10 @@ fn where_it_can_end_nothing_is_added() {
     // The top of the tower: convex all round.
     let (b, [_, _, tower]) = l_shape(1.0);
     let top = face_of(&b, tower, 2, 2.0);
-    assert!(b.straight_on(&[(top, tower)]).unwrap().is_empty());
+    assert!(b
+        .straight_on(&[(top, tower)], &[], false)
+        .unwrap()
+        .is_empty());
 }
 
 #[test]
@@ -132,4 +137,39 @@ fn beyond_a_face_round_an_edge_is_the_next_block_or_the_outside() {
     assert_eq!(b.block_beyond(between, left, top).unwrap(), Some(tower));
     // From the right one: the floor of the step, on the outside.
     assert_eq!(b.block_beyond(between, right, top).unwrap(), None);
+}
+
+#[test]
+fn a_pair_starts_from_the_face_that_splits_the_angle_and_never_at_a_convex_edge() {
+    let (b, [left, right, tower]) = l_shape(1.0);
+    // Under the foot, where its two bricks meet flush: the face between
+    // them, straight up the middle of the half turn.
+    let bottom = face_of(&b, left, 2, 0.0);
+    let flush = edge_of(&b, bottom, |p| (p[0] - 1.0).abs() < 1e-9);
+    assert_eq!(
+        b.bisecting_face(flush).unwrap(),
+        Some(face_of(&b, right, 0, 1.0))
+    );
+    // The top of the tower: one block holds both faces of the edge.
+    let top = face_of(&b, tower, 2, 2.0);
+    let rim = edge_of(&b, top, |p| p[0].abs() < 1e-9);
+    assert_eq!(b.bisecting_face(rim).unwrap(), None);
+}
+
+#[test]
+fn a_pair_goes_on_from_whichever_side_cannot_end() {
+    // The face between the foot's bricks, from the right brick, ending at
+    // the bottom by request: at its top the right brick has the floor of
+    // the step, but the left one has the face under the tower — the left
+    // sheet cannot end there, and the pair goes on under the tower.
+    let (b, [left, right, _]) = l_shape(1.0);
+    let between = face_of(&b, right, 0, 1.0);
+    let bottom = edge_of(&b, between, |p| p[2].abs() < 1e-9);
+    let alone = b
+        .straight_on(&[(between, right)], &[bottom], false)
+        .unwrap();
+    assert!(alone.is_empty(), "one sheet ends at the floor: {alone:?}");
+    let pair = b.straight_on(&[(between, right)], &[bottom], true).unwrap();
+    assert_eq!(pair.len(), 1, "{pair:?}");
+    assert_eq!(pair[0].0, face_of(&b, left, 2, 1.0));
 }

@@ -80,14 +80,35 @@ blocks are valid; their shape is the smoothing's to take further. It is
 quick on purpose — under two seconds for 384 faces round a sphere, in a
 release build on a laptop — so that it can be used as you build.
 
-## What is not done yet
+## Round curves: a pair of 3-fun sheets
 
-- **3-fun sheets**, a pair along a series of curves.
+```lua
+gecko.fun_sheet{ curves = { 12 } }        -- or several: a series of curves
+```
+
+On the page: `M`, click the curves, `P`.
+
+Two sheets are laid at once, **touching**: every block of one shares a face
+with a block of the other, and those faces make one surface. It starts at
+every edge on the curves, from the face between blocks nearest the
+bisector of the two faces of the model along the edge, and goes on through
+the blocks as straight as it can, as a 2-fun sheet does — until both
+sheets can end, one on each side of it. At the curves, each sheet ends on
+the faces of the model on its own side, its nodes sliding on them.
+
+| Round                                    | The pair                                                                                                                                     |
+| ---------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------- |
+| a flat curve, two blocks round each edge | starts from the face between them, one sheet each side                                                                                       |
+| a convex curve, one block round an edge  | refused: no face between blocks to start from — split the blocks first                                                                       |
+| a concave curve, three blocks round it   | refused: the face nearest the middle is flush with one side, which that sheet could not end on — cut the blocks so that one splits the angle |
+
+A pair that runs into somewhere it cannot go on — on the L, up between the
+cubes into the corner of the step — is refused, and nothing is left of it.
 
 ## Trying it
 
-`docs/tutorials/fun-sheets/` has the two models above and a script for
-each, to paste into the page's console once the model is open
+`docs/tutorials/fun-sheets/` has the models above and a script for each,
+to paste into the page's console once the model is open
 (`gecko.load_cad("step.gcad")` from there, or the Open button):
-`cylinder.lua` for 1-fun sheets, `step.lua` for 2-fun ones. Each says
-which surfaces to pick and what `P` does with them.
+`cylinder.lua` for 1-fun sheets, `step.lua` for 2-fun ones, `twin.lua` for
+a pair of 3-fun sheets. Each says what to pick and what `P` does with it.

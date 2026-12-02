@@ -155,7 +155,7 @@ pub fn open(lua: &Lua, kernel: Rc<dyn Kernel>) -> mlua::Result<()> {
         Ok(with(
             json!({ "op": "fun_sheet" }),
             &o,
-            &["surfaces", "share"],
+            &["surfaces", "curves", "share"],
         ))
     })?;
     command(lua, &gecko, &kernel, "glue_faces", |lua, a| {

@@ -696,7 +696,12 @@ pub enum Command {
     /// along every face on them, parallel to them — one distance from them
     /// all the way along, `share` of the blocks behind on average.
     FunSheet {
+        #[serde(default)]
         surfaces: Vec<i32>,
+        /// Curves instead of surfaces: a **pair** of 3-fun sheets round
+        /// them, laid at once, touching all along the faces between them.
+        #[serde(default)]
+        curves: Vec<i32>,
         #[serde(default = "default_fun_share")]
         share: f64,
     },
@@ -3332,7 +3337,17 @@ impl Session {
                     view_changed: true,
                 })
             }
-            Command::FunSheet { surfaces, share } => self.fun_sheet(&surfaces, share),
+            Command::FunSheet {
+                surfaces,
+                curves,
+                share,
+            } => match (surfaces.is_empty(), curves.is_empty()) {
+                (false, true) => self.fun_sheet(&surfaces, share),
+                (true, false) => self.fun_pair(&curves, share),
+                _ => Err(SessionError::BadCommand(
+                    "a fun sheet goes along surfaces or round curves: one of the two".to_string(),
+                )),
+            },
             Command::PillowBlocks { blocks, outer } => {
                 let ids: Vec<CellId> = blocks.iter().map(|b| CellId::from_raw(*b)).collect();
                 let patch = self.blocking.block_set_surface(&ids, outer)?;
@@ -4759,7 +4774,7 @@ impl Session {
         // of the outer boundary beyond is flush with it or rises from it,
         // and its nodes cannot slide — it goes on through the blocks, as
         // straight as it can: a 2-fun sheet.
-        let through = self.blocking.straight_on(&patch)?;
+        let through = self.blocking.straight_on(&patch, &[], false)?;
         let mut whole = patch.clone();
         whole.extend(through.iter().copied());
 
@@ -4817,6 +4832,154 @@ impl Session {
                 } else {
                     String::new()
                 },
+                self.blocking.nb_nodes(),
+                self.blocking.nb_edges(),
+                self.blocking.nb_faces(),
+                self.blocking.nb_blocks(),
+            ),
+            view_changed: true,
+        })
+    }
+
+    /// See [`Command::FunSheet`], with curves: a pair of 3-fun sheets.
+    ///
+    /// The faces between them start, at every edge on the curves, from the
+    /// face between blocks nearest the bisector of the two faces of the
+    /// outer boundary along it, and go on through the blocks as straight as
+    /// they can until both sheets can end. One sheet is laid on one side of
+    /// them, and the other on the far side of that one: the two share
+    /// those faces, block for block. At the curves each one's nodes slide
+    /// onto the faces of the outer boundary on its own side.
+    fn fun_pair(&mut self, curves: &[i32], share: f64) -> Result<Outcome, SessionError> {
+        if self.geometry.is_none() {
+            return Err(SessionError::NoGeometry);
+        }
+        let named = |tags: &[i32]| {
+            tags.iter()
+                .map(|t| format!("C{t}"))
+                .collect::<Vec<_>>()
+                .join(", ")
+        };
+        let along: Vec<CellId> = self
+            .blocking
+            .edges_in_full()
+            .filter(|(_, _, _, on)| on.is_some_and(|o| o.dim == 1 && curves.contains(&o.tag)))
+            .map(|(e, _, _, _)| e)
+            .collect();
+        if along.is_empty() {
+            return Err(SessionError::Unplaceable(format!(
+                "no edge of the blocking is on {}",
+                named(curves)
+            )));
+        }
+        let mut start: Vec<(CellId, Option<CellId>)> = Vec::new();
+        for e in &along {
+            match self.blocking.bisecting_face(*e)? {
+                Some(f) => {
+                    // Each sheet ends at the curve on the face of the outer
+                    // boundary on its own side, its nodes sliding on it: the
+                    // block next to the face it starts from must have that
+                    // face. Round a concave edge with three blocks, the face
+                    // between them is flush with one side's: that sheet
+                    // would have to leave its face.
+                    for side in self.blocking.face_blocks(f).into_iter().flatten().flatten() {
+                        if self.blocking.block_beyond(f, side, *e)?.is_some() {
+                            return Err(SessionError::Unplaceable(format!(
+                                "round edge {} on {}, no face between the blocks leaves \
+                                 both sheets a face of the model to end on: the one \
+                                 nearest the middle, {}, is flush with one side — cut \
+                                 the blocks round the curve so that one splits the angle",
+                                e.get().unwrap_or(u32::MAX),
+                                named(curves),
+                                f.get().unwrap_or(u32::MAX)
+                            )));
+                        }
+                    }
+                    if !start.iter().any(|(g, _)| *g == f) {
+                        start.push((f, None));
+                    }
+                }
+                None => {
+                    return Err(SessionError::Unplaceable(format!(
+                        "edge {} on {} has one block round it, holding the faces either \
+                         side: split the blocks along the curve first",
+                        e.get().unwrap_or(u32::MAX),
+                        named(curves)
+                    )))
+                }
+            }
+        }
+        let patch = self.blocking.pillow_sides(&start)?;
+        let through = self.blocking.straight_on(&patch, &along, true)?;
+        let mut faces: Vec<(CellId, Option<CellId>)> =
+            patch.iter().map(|(f, _)| (*f, None)).collect();
+        faces.extend(through.iter().map(|(f, _)| (*f, None)));
+        // The sides again, over the whole: the faces gone on through were
+        // each found from one side or the other.
+        let first = patch[0];
+        faces[0].1 = Some(first.1);
+        let whole = self.blocking.pillow_sides(&faces)?;
+        let depth = self.blocking.pillow_depth(&patch, share)?;
+
+        // Where each face is, and the block on its far side: the second
+        // sheet is laid along the face the first leaves there, from that
+        // block.
+        let mut far: Vec<([[f64; 3]; 4], CellId)> = Vec::new();
+        for (face, block) in &whole {
+            let Some(([a, b], (nodes, _))) = self
+                .blocking
+                .face_blocks(*face)
+                .zip(self.blocking.face_cells(*face))
+            else {
+                continue;
+            };
+            let other = if a == Some(*block) { b } else { a };
+            let Some(other) = other else { continue };
+            let at = nodes.map(|n| self.blocking.position(n).unwrap_or([f64::NAN; 3]));
+            far.push((at, other));
+        }
+
+        let pulled = self.blocking.pillow_at(&whole, depth)?;
+        self.settle_pulled(&pulled)?;
+
+        let same = |p: [f64; 3], q: [f64; 3]| {
+            (0..3).all(|k| (p[k] - q[k]).abs() <= 1e-12 * (1.0 + p[k].abs()))
+        };
+        let mut second: Vec<(CellId, CellId)> = Vec::new();
+        for side in self.blocking.block_faces() {
+            let at = side
+                .nodes
+                .map(|n| self.blocking.position(n).unwrap_or([f64::NAN; 3]));
+            let found = far.iter().any(|(was, block)| {
+                *block == side.block && at.iter().all(|p| was.iter().any(|q| same(*p, *q)))
+            });
+            if found && !second.contains(&(side.face, side.block)) {
+                second.push((side.face, side.block));
+            }
+        }
+        if second.len() != whole.len() {
+            return Err(SessionError::Unplaceable(format!(
+                "the second sheet found {} faces of the {} it was to go along",
+                second.len(),
+                whole.len()
+            )));
+        }
+        let pulled = self.blocking.pillow_at(&second, depth)?;
+        self.settle_pulled(&pulled)?;
+        self.settle_classification();
+        Ok(Outcome {
+            script: None,
+            message: format!(
+                "a pair of 3-fun sheets round {}: {} face{} between them{}, {} thick — \
+                 {} nodes, {} edges, {} faces, {} blocks",
+                named(curves),
+                whole.len(),
+                if whole.len() == 1 { "" } else { "s" },
+                match through.len() {
+                    0 => String::new(),
+                    n => format!(", {n} of them on through the blocks"),
+                },
+                number_short(depth),
                 self.blocking.nb_nodes(),
                 self.blocking.nb_edges(),
                 self.blocking.nb_faces(),

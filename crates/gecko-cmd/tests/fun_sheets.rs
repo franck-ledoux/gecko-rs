@@ -485,3 +485,120 @@ fn the_whole_bottom_together_is_a_1_fun_sheet() {
     );
     assert_eq!(inverted, 0);
 }
+
+// --- pairs of 3-fun sheets -------------------------------------------------
+//
+// twin.gcad: two unit cubes side by side, every face of each kept, so that
+// along x = 1 the bottom, the top, the front and the back each have a flat
+// curve where two faces meet.
+
+/// The twin's two cubes, glued, on twin.gcad.
+fn twin() -> Session {
+    let mut s = Session::new().unwrap();
+    apply(
+        &mut s,
+        json!({ "op": "load_cad", "gcad": fixture("gecko-geom/tests/data/twin.gcad"), "name": "twin.gcad" }),
+    );
+    for origin in [[0.0, 0.0, 0.0], [1.0, 0.0, 0.0]] {
+        apply(
+            &mut s,
+            json!({ "op": "create_cube", "origin": origin, "size": 1.0 }),
+        );
+    }
+    let faces: Vec<Value> = serde_json::from_str(&s.faces_json()).unwrap();
+    let pair: Vec<u64> = faces
+        .iter()
+        .filter(|f| (f["center"][0].as_f64().unwrap() - 1.0).abs() < 1e-9)
+        .map(|f| f["id"].as_u64().unwrap())
+        .collect();
+    apply(
+        &mut s,
+        json!({ "op": "glue_faces", "first": pair[0], "second": pair[1] }),
+    );
+    apply(&mut s, json!({ "op": "classify" }));
+    s
+}
+
+fn curve_at(s: &Session, p: [f64; 3]) -> i64 {
+    let closest: Value =
+        serde_json::from_str(&s.closest_json(&json!({ "point": p }).to_string())).unwrap();
+    closest["curve"]["tag"].as_i64().unwrap()
+}
+
+fn refused(s: &mut Session, command: Value) -> String {
+    let reply: Value = serde_json::from_str(&s.apply_json(&command.to_string())).unwrap();
+    assert_eq!(reply["ok"], false, "{reply}");
+    reply["error"].as_str().unwrap().to_string()
+}
+
+#[test]
+fn round_a_flat_curve_a_pair_of_sheets_touch_all_along_the_face_between_them() {
+    let mut s = twin();
+    let bottom = curve_at(&s, [1.0, 0.5, 0.0]);
+    let reply = apply(&mut s, json!({ "op": "fun_sheet", "curves": [bottom] }));
+    let message = reply["outcome"]["message"].as_str().unwrap();
+    assert!(
+        message.starts_with(&format!(
+            "a pair of 3-fun sheets round C{bottom}: 1 face between them"
+        )),
+        "{message}"
+    );
+    // The two cubes and a sheet of one block on each side of x = 1, each a
+    // third of its cube thick, touching along the face that was between.
+    assert!(message.ends_with("4 blocks"), "{message}");
+    let ps: Vec<[f64; 3]> = nodes(&s).into_iter().map(|(_, p)| p).collect();
+    for x in [2.0 / 3.0, 4.0 / 3.0] {
+        let n = ps.iter().filter(|p| (p[0] - x).abs() < 1e-9).count();
+        assert_eq!(n, 4, "x = {x}: {ps:?}");
+    }
+    apply(&mut s, json!({ "op": "mesh", "segments": 2 }));
+    let q: Value = serde_json::from_str(&s.quality_json_named("")).unwrap();
+    assert_eq!(q["inverted"], 0, "{q}");
+    assert!(
+        s.script()
+            .contains(&format!("gecko.fun_sheet{{ curves = {{{bottom}}} }}")),
+        "{}",
+        s.script()
+    );
+}
+
+#[test]
+fn round_a_convex_curve_there_is_no_pair() {
+    // The twin's left end meets its bottom in a box's edge: one block.
+    let mut s = twin();
+    let edge = curve_at(&s, [0.0, 0.5, 0.0]);
+    let error = refused(&mut s, json!({ "op": "fun_sheet", "curves": [edge] }));
+    assert!(error.contains("one block round it"), "{error}");
+}
+
+#[test]
+fn round_a_concave_curve_with_three_blocks_there_is_no_pair_either() {
+    // The floor of the L's step against its tower: the face nearest the
+    // middle is flush with one side, which that sheet could not end on.
+    let mut s = l_shape();
+    let corner = curve_at(&s, [1.0, 0.5, 1.0]);
+    let error = refused(&mut s, json!({ "op": "fun_sheet", "curves": [corner] }));
+    assert!(error.contains("is flush with one side"), "{error}");
+}
+
+#[test]
+fn a_pair_refused_part_way_leaves_nothing_behind() {
+    // Under the L's foot the pair starts well, goes up between the cubes and
+    // runs into the corner of the step, where it cannot go on: refused after
+    // the first sheet was in, and the blocking is as it was.
+    let mut s = l_shape();
+    let before = s.stats_json();
+    let flat = curve_at(&s, [1.0, 0.5, 0.0]);
+    refused(&mut s, json!({ "op": "fun_sheet", "curves": [flat] }));
+    assert_eq!(s.stats_json(), before);
+}
+
+#[test]
+fn surfaces_and_curves_together_are_refused() {
+    let mut s = twin();
+    let error = refused(
+        &mut s,
+        json!({ "op": "fun_sheet", "surfaces": [1], "curves": [1] }),
+    );
+    assert!(error.contains("one of the two"), "{error}");
+}

@@ -1910,11 +1910,13 @@ async function boot() {
       !something ||
       entities.length === 0 ||
       entities.some((s) => s.dim !== entities[0].dim);
-    // P lays a fun sheet along picked surfaces, as it pillows picked faces.
+    // P lays a fun sheet along picked surfaces, or a pair round picked
+    // curves, as it pillows picked faces.
     $<HTMLButtonElement>("pillow").disabled =
       viewer.selection.length === 0 &&
       viewer.selectedBlocks.length === 0 &&
-      pickedSurfaces().length === 0;
+      pickedSurfaces().length === 0 &&
+      pickedCurves().length === 0;
   }
 
   function clearSelection() {
@@ -2070,7 +2072,9 @@ async function boot() {
           ? `${spotName(now[0])} selected` +
             (now[0].dim === 2 && now[0].tag > 0
               ? " — Q lays a quadrangle on it, P a fun sheet along it"
-              : "")
+              : now[0].dim === 1 && now[0].tag > 0
+                ? " — P lays a pair of 3-fun sheets round it"
+                : "")
           : `${now.length} entities selected`,
     );
   }
@@ -2732,13 +2736,22 @@ async function boot() {
     $<HTMLButtonElement>("remove").disabled =
       faces === 0 && blocks === 0 && viewer.selectedEdge === null;
     $<HTMLButtonElement>("pillow").disabled =
-      faces === 0 && blocks === 0 && pickedSurfaces().length === 0;
+      faces === 0 &&
+      blocks === 0 &&
+      pickedSurfaces().length === 0 &&
+      pickedCurves().length === 0;
   }
 
   /** The surfaces of the geometry picked, by tag: what a fun sheet goes
    *  along. */
   function pickedSurfaces(): number[] {
     return viewer.geomSelection.filter((s) => s.dim === 2).map((s) => s.tag);
+  }
+
+  /** The curves of the geometry picked, by tag: what a pair of 3-fun
+   *  sheets goes round. */
+  function pickedCurves(): number[] {
+    return viewer.geomSelection.filter((s) => s.dim === 1).map((s) => s.tag);
   }
 
   /**
@@ -2863,9 +2876,16 @@ async function boot() {
     // Surfaces of the geometry and nothing of the blocking: a fun sheet,
     // the layer along every face on them, parallel to them — and on
     // through the blocks where it cannot end on the surfaces' border.
+    // Curves: a pair of 3-fun sheets round them. Both: the kernel says
+    // which it wants.
     const surfaces = pickedSurfaces();
-    if (!picked.length && !blocks.length && surfaces.length) {
-      const reply = await send({ op: "fun_sheet", surfaces });
+    const curves = pickedCurves();
+    if (
+      !picked.length &&
+      !blocks.length &&
+      (surfaces.length || curves.length)
+    ) {
+      const reply = await send({ op: "fun_sheet", surfaces, curves });
       if (reply.ok) viewer.selectGeom([]);
       message = reply.message;
       await refresh();

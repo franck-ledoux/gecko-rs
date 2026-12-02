@@ -19,6 +19,8 @@ https://gitlab.com/franck.ledoux/mambo).
 - step.gcad: an L of three unit cubes fused, its faces left as the cubes
   had them — the bottom two coplanar faces meeting along x = 1, and the
   floor of the step meeting the wall of the tower in a concave edge;
+- twin.gcad: two unit cubes side by side, fused, their faces left apart —
+  a flat curve along x = 1 on each side of the box;
 - B10.gcad, B47.gcad: Mambo parts.
 
 Each is tessellated within a two-hundredth of its diagonal: coarse, to keep
@@ -64,6 +66,17 @@ def stepped():
     return tower.Shape()
 
 
+def twin():
+    # Two cubes, every face of each kept: the curves where two of them meet
+    # flush are the flat edges a pair of 3-fun sheets is laid round.
+    fused = BRepAlgoAPI_Fuse(
+        BRepPrimAPI_MakeBox(gp_Pnt(0, 0, 0), 1, 1, 1).Shape(),
+        BRepPrimAPI_MakeBox(gp_Pnt(1, 0, 0), 1, 1, 1).Shape(),
+    )
+    fused.Build()
+    return fused.Shape()
+
+
 def fixture(name: str, shape, source: str):
     doc = g.gcad(shape, g.diagonal(shape) / 200.0, source=source)
     g.write(doc, OUT / f"{name}.gcad")
@@ -77,6 +90,7 @@ def main():
     fixture("sphere", BRepPrimAPI_MakeSphere(1.5).Shape(), "made by make_gcad_fixtures.py")
     fixture("cone", BRepPrimAPI_MakeCone(1, 0, 2).Shape(), "made by make_gcad_fixtures.py")
     fixture("step", stepped(), "an L of three cubes, made by make_gcad_fixtures.py")
+    fixture("twin", twin(), "two cubes side by side, made by make_gcad_fixtures.py")
     if len(sys.argv) > 1:
         mambo = Path(sys.argv[1])
         for part in ("B10", "B47"):

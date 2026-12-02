@@ -594,6 +594,8 @@ pub enum BlockingError {
     /// side.
     #[error("face {0} is not on the outer boundary of the block structure")]
     NotOnBoundary(CellId),
+    #[error("edge {0} is not on the outer boundary of the block structure")]
+    EdgeInside(CellId),
     #[error("edge {0} is not an edge of face {1}")]
     EdgeNotOnFace(CellId, CellId),
     #[error("a share of the blocks has to be strictly between 0 and 1, not {0}")]

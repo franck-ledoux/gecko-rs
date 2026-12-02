@@ -5984,6 +5984,50 @@ gecko.classify()`,
   expect(errors).toEqual([]);
 });
 
+test("P lays a pair of 3-fun sheets round the curves picked on the geometry", async ({
+  page,
+}) => {
+  // Two cubes side by side on twin.gcad, every face of each kept: under the
+  // box, the curve where the two bottoms meet flush. Round it, a pair of
+  // sheets either side of the face between the cubes.
+  const errors = await boot(page);
+  const gcad = await readFile(
+    new URL("../../../crates/gecko-geom/tests/data/twin.gcad", import.meta.url),
+  );
+  await page.locator("#msh").setInputFiles({
+    name: "twin.gcad",
+    mimeType: "application/json",
+    buffer: gcad,
+  });
+  await expect(page.locator("#status")).toContainText(
+    "twin.gcad loaded, exact",
+  );
+  await openConsole(page);
+  await lua(
+    page,
+    `gecko.create_cube{ origin = {0, 0, 0}, size = 1 }
+gecko.create_cube{ origin = {1, 0, 0}, size = 1 }
+local pair = {}
+for _, f in ipairs(gecko.faces()) do
+  if math.abs(f.center[1] - 1) < 1e-9 then pair[#pair + 1] = f.id end
+end
+gecko.glue_faces(pair[1], pair[2])
+gecko.classify()`,
+  );
+  await expect(page.locator("[data-test=blocks]")).toHaveText("2");
+
+  await page.evaluate(() =>
+    (window as any).__gecko.selectGeom([{ dim: 1, tag: 12 }]),
+  );
+  await page.evaluate(() => (window as any).__gecko.run("pillow"));
+  await expect(page.locator("#status")).toContainText(
+    "a pair of 3-fun sheets round C12: 1 face between them",
+  );
+  await expect(page.locator("[data-test=blocks]")).toHaveText("4");
+
+  expect(errors).toEqual([]);
+});
+
 test("a .gcad opens as an exact geometry, and the two hosts agree on its mesh", async ({
   page,
 }) => {

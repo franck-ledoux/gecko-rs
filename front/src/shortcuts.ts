@@ -152,7 +152,7 @@ export const SHORTCUTS: readonly Shortcut[] = [
     show: "P",
     key: "p",
     action: "pillow",
-    does: "pillow the selected faces, round the selected blocks, or a fun sheet along the selected surfaces",
+    does: "pillow the selected faces or blocks; fun sheets on picked surfaces or curves",
     group: "Edit",
   },
   {
