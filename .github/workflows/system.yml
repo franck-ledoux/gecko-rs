@@ -1,0 +1,45 @@
+name: System tests
+
+# The heavy tier, `./system.sh`: whole models, too slow for every push.
+#
+# On demand — Actions → System tests → Run workflow, on any branch — and on
+# a tag, so no release goes out without it. Not on a schedule: a nightly
+# run on a day nothing changed proves nothing.
+on:
+  workflow_dispatch:
+  push:
+    tags: ["v*"]
+
+concurrency:
+  group: system-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  system:
+    name: System tests
+    # Linux only: what these check is geometry, which is the same on every
+    # platform. Building on the others is the main workflow's job.
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install the Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Every system test and tutorial
+        run: ./system.sh
+
+      # What a failed script wrote: its output, and the pictures it drew.
+      - name: Keep what the scripts wrote
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: system
+          path: target/system
+          retention-days: 7

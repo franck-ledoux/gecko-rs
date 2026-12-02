@@ -10,6 +10,9 @@ tested twice.
 | Decode and scene   | Vitest + **`NullEngine`** | decoding, scene building, picking, the camera       | ~0.6 s |
 | The whole page     | Playwright + SwiftShader  | the app, in a browser, with a real mouse            | ~35 s  |
 
+`./check.sh` runs all four. A fifth, heavier tier does not run on every push:
+see [System tests](#system-tests).
+
 ## `NullEngine` is the one that earns its keep
 
 Babylon will build a complete scene graph with no rendering context at all, in
@@ -47,6 +50,24 @@ Playwright reuses a server already listening rather than starting its own, so
 a `vite preview` left running from an earlier look will serve a **stale**
 bundle to the whole suite. It has caught me three times, each time as a test
 that passed when it should not have. Stop the leftover first.
+
+## System tests
+
+```bash
+./system.sh          # every system test and tutorial script, ~40 s
+./system.sh half     # only those whose path contains "half"
+```
+
+A whole model, built, blocked and meshed, seconds each: too slow for every
+push. Each is a Lua script that checks what it claims with `assert`, run by
+the release `gecko` in a scratch copy of its own directory, under
+`target/system`. The scripts are in `tests/system/`, and every tutorial
+script under `docs/tutorials/` is one too, so a number a tutorial quotes
+cannot silently stop being true.
+
+CI runs them on Linux only, on a tag and on demand (Actions → System tests →
+Run workflow), not on a push. Run `./system.sh` yourself before a change that
+touches blocking or meshing goes in.
 
 ## Two things the tests had to be taught
 

@@ -12,6 +12,7 @@ end
 local function report(what)
   local q = gecko.quality()
   print(string.format("%s: %d cells, %d inside out, scaled Jacobian from %.2f", what, q.cells, q.inverted, q.min))
+  return q
 end
 -- In section: the half with y < 0 left out.
 local function section(file, more)
@@ -32,7 +33,7 @@ section("sphere-layers.png", { show = { "blocks" } })
 gecko.undo()
 gecko.aero_block({ vehicle = { 2 }, far = { 1 }, layers = 3, first = 0.1, wall = 0.002 })
 gecko.mesh({ segments = 6 })
-report("wall = 0.002")
+assert(report("wall = 0.002").inverted == 0, "a cell inside out at the wall")
 section("sphere-wall.png", { center = { 0.72, 0, 0.72 }, radius = 0.06 })
 
 -- segments: how many cells across each layer. The thickness of each cell
@@ -82,7 +83,9 @@ print(gecko.aero_block({ vehicle = { 2 }, far = { 1 }, layers = 3, first = 0.1, 
 for _, degree in ipairs({ 1, 3 }) do
   gecko.set_degree(degree)
   gecko.mesh({ segments = 4 })
-  report("degree " .. degree)
+  local q = report("degree " .. degree)
+  -- Straight blocks cross the sphere; curved ones follow it.
+  assert((q.inverted == 0) == (degree == 3), "degree " .. degree .. ": " .. q.inverted .. " inside out")
   section("sphere-degree-" .. degree .. ".png", { below = 0, center = { 0, 0, 0 }, radius = 1.5 })
 end
 section("sphere-curved.png", { show = { "blocks" }, center = { 0, 0, 0 }, radius = 1.5 })
