@@ -125,6 +125,7 @@ pub fn line(command: &Command) -> String {
         } => format!("gecko.pillow_chord({face}, {block}, {{ tolerance = {tolerance} }})"),
         Command::RemoveBlock { block } => format!("gecko.remove_block({block})"),
         Command::RemoveBlocks { blocks } => format!("gecko.remove_blocks({})", numbers(blocks)),
+        Command::CollapseChord { a, b } => format!("gecko.collapse_chord({a}, {b})"),
         Command::FunSheet {
             surfaces,
             curves,

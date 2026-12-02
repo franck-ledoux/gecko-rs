@@ -5,6 +5,12 @@ the day a tag was cut.
 
 ## Unreleased
 
+- **Collapsing a chord**: select two opposite corners of a face and press
+  `⇧C`, or `gecko.collapse_chord(a, b)`. The column of blocks through the
+  face flattens along that diagonal and goes, the blocks either side glued
+  face to face; each pair of nodes made one goes onto what their two
+  entities share, and where they share nothing the collapse is refused.
+
 - **Fun sheets**: `gecko.fun_sheet{ surfaces, share }` lays a layer of
   blocks along every face on the surfaces, one distance from them all the
   way along — the mean of `share` of the blocks behind — turning a corner

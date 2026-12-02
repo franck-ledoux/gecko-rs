@@ -75,6 +75,37 @@ cells beside it are on, and an o-grid that would take one of them off the
 model is refused. The `tolerance` is no longer read; scripts that pass it
 still run.
 
+## Collapsing a chord
+
+Select two nodes that are **opposite corners of a face** and press `⇧C`:
+
+```lua
+gecko.collapse_chord(a, b)
+```
+
+The chord through that face is flattened along that diagonal and goes. In
+each of its blocks, the two edges along the chord that start from the
+diagonal's corners become one, so the block is flat. Its four sides close
+onto each other two by two, each pair sharing the edge that was not on the
+diagonal, and the blocks either side of them are glued face to face. A
+side on the outside closes onto its partner, which is on the outside
+afterwards. In a section, every quadrangle of the chord folds along a
+diagonal.
+
+Each pair of nodes made one goes where the model lets it:
+
+| The two nodes are on            | The node they become                                  |
+| ------------------------------- | ----------------------------------------------------- |
+| nothing                         | halfway between them                                  |
+| one thing, or one on nothing    | on it, projected from halfway                         |
+| two things that share something | on what they share: the curve between two surfaces, … |
+| two things that share nothing   | **refused**: the top and bottom rims of a cylinder    |
+
+A frozen node stays where it is, and two frozen ones apart refuse the
+collapse. So does a block or a face outside the chord that holds both nodes
+of a pair: it would be flattened too. Refused, nothing changes. Opening a
+chord, the other way round, is to come.
+
 ## Chords and sheets together
 
 |                     | sheet                                    | chord                                   |

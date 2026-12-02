@@ -22,7 +22,7 @@ pub mod mesh;
 pub mod quality;
 pub mod smoothing;
 
-pub use blocking::{Blocking, Fold, Grading, Laid, Toward};
+pub use blocking::{Blocking, Collapsed, Corner, Fold, Grading, Laid, Toward};
 /// The vocabulary: the plain data the structure is spoken in. See [`cells`].
 pub use cells::{
     across, best_pairing, cube_corners, flatness, mitre, quad_normal, scaled_jacobian, BlockFace,

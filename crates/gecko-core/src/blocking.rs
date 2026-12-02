@@ -41,7 +41,10 @@ use crate::ids::CellId;
 
 mod advance;
 mod closing;
+mod collapse;
+
 pub use advance::{Fold, Laid, Toward};
+pub use collapse::{Collapsed, Corner};
 
 index!(NodeId);
 index!(EdgeId);

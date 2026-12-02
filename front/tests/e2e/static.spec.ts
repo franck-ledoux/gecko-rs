@@ -5984,6 +5984,55 @@ gecko.classify()`,
   expect(errors).toEqual([]);
 });
 
+test("⇧C collapses the chord along two opposite corners of a face", async ({
+  page,
+}) => {
+  // Two cubes side by side along y. The front one's chord along x is the
+  // cube itself; the diagonal of its end face from (0, 0, 0) to (0, 1, 1)
+  // folds it away, and the back cube keeps a corner moved halfway.
+  const errors = await boot(page);
+  await openConsole(page);
+  await lua(
+    page,
+    `gecko.create_cube{ origin = {0, 0, 0}, size = 1 }
+gecko.create_cube{ origin = {0, 1, 0}, size = 1 }
+local pair = {}
+for _, f in ipairs(gecko.faces()) do
+  if math.abs(f.center[2] - 1) < 1e-9 then pair[#pair + 1] = f.id end
+end
+gecko.glue_faces(pair[1], pair[2])`,
+  );
+  await expect(page.locator("[data-test=blocks]")).toHaveText("2");
+  const corners = (await page.evaluate(() => {
+    const nodes = (window as any).__gecko.query("nodes") as {
+      id: number;
+      pos: number[];
+    }[];
+    const at = (p: number[]) =>
+      nodes.find((n) => n.pos.every((x, k) => Math.abs(x - p[k]) < 1e-9))!.id;
+    return [at([0, 0, 0]), at([0, 1, 1])];
+  })) as number[];
+
+  // One node only: W says what it wants.
+  await page.evaluate(
+    (n) => (window as any).__gecko.selectNodes(n),
+    [corners[0]],
+  );
+  await page.evaluate(() => (window as any).__gecko.run("collapse-chord"));
+  await expect(page.locator("#status")).toContainText("two opposite corners");
+
+  // The two corners, and the key itself.
+  await page.evaluate((n) => (window as any).__gecko.selectNodes(n), corners);
+  await page.locator("#view").focus();
+  await page.keyboard.press("Shift+C");
+  await expect(page.locator("#status")).toContainText(
+    "1 block gone, 2 pairs of nodes made one",
+  );
+  await expect(page.locator("[data-test=blocks]")).toHaveText("1");
+
+  expect(errors).toEqual([]);
+});
+
 test("P lays a pair of 3-fun sheets round the curves picked on the geometry", async ({
   page,
 }) => {

@@ -692,6 +692,13 @@ pub enum Command {
         #[serde(default = "closing")]
         outer: bool,
     },
+    /// Collapse the chord through the face two nodes are opposite corners
+    /// of, along that diagonal: in every block of the column the two edges
+    /// along it from those corners become one, and the blocks are gone.
+    CollapseChord {
+        a: u32,
+        b: u32,
+    },
     /// Lay a **fun sheet** along surfaces of the model: a layer of blocks
     /// along every face on them, parallel to them — one distance from them
     /// all the way along, `share` of the blocks behind on average.
@@ -3337,6 +3344,9 @@ impl Session {
                     view_changed: true,
                 })
             }
+            Command::CollapseChord { a, b } => {
+                self.collapse_chord(CellId::from_raw(a), CellId::from_raw(b))
+            }
             Command::FunSheet {
                 surfaces,
                 curves,
@@ -4832,6 +4842,87 @@ impl Session {
                 } else {
                     String::new()
                 },
+                self.blocking.nb_nodes(),
+                self.blocking.nb_edges(),
+                self.blocking.nb_faces(),
+                self.blocking.nb_blocks(),
+            ),
+            view_changed: true,
+        })
+    }
+
+    /// See [`Command::CollapseChord`].
+    ///
+    /// Each pair of nodes made one goes where the model lets it: on
+    /// nothing, halfway; one of them on something, onto that; both, onto
+    /// what the two share — the curve between two surfaces, the corner at
+    /// the end of two curves — and with nothing shared the collapse is
+    /// refused. A frozen node stays where it is, and two frozen in
+    /// different places refuse it too.
+    fn collapse_chord(&mut self, a: CellId, b: CellId) -> Result<Outcome, SessionError> {
+        let face = self
+            .blocking
+            .face_names()
+            .into_iter()
+            .find(|f| {
+                self.blocking.face_cells(*f).is_some_and(|(nodes, _)| {
+                    let (i, j) = (
+                        nodes.iter().position(|n| *n == a),
+                        nodes.iter().position(|n| *n == b),
+                    );
+                    matches!((i, j), (Some(i), Some(j)) if (i + 4 - j) % 4 == 2)
+                })
+            })
+            .ok_or_else(|| {
+                SessionError::Unplaceable(format!(
+                    "nodes {} and {} are not opposite corners of any face",
+                    a.get().unwrap_or(u32::MAX),
+                    b.get().unwrap_or(u32::MAX)
+                ))
+            })?;
+        let model = self
+            .geometry
+            .as_deref()
+            .map(|g| Model::new(g, &self.composites));
+        let merge = |p: gecko_core::Corner, q: gecko_core::Corner| -> Option<gecko_core::Corner> {
+            let middle = [0, 1, 2].map(|k| 0.5 * (p.0[k] + q.0[k]));
+            let frozen = p.2 || q.2;
+            let held = match (p.2, q.2) {
+                (true, true) if (0..3).any(|k| (p.0[k] - q.0[k]).abs() > 1e-12) => return None,
+                (true, _) => Some(p.0),
+                (_, true) => Some(q.0),
+                _ => None,
+            };
+            let on = match (p.1, q.1) {
+                (None, None) => None,
+                (Some(o), None) | (None, Some(o)) => Some(o),
+                (Some(x), Some(y)) if x == y => Some(x),
+                (Some(x), Some(y)) => {
+                    let (dim, tag) = model
+                        .as_ref()?
+                        .destination(&[(x.dim, x.tag), (y.dim, y.tag)], middle)?;
+                    Some(On { dim, tag })
+                }
+            };
+            let at = held.unwrap_or_else(|| {
+                on.and_then(|o| model.as_ref()?.project(o.dim, o.tag, middle))
+                    .unwrap_or(middle)
+            });
+            Some((at, on, frozen))
+        };
+        let done = self.blocking.collapse_chord(face, a, b, merge)?;
+        self.settle_classification();
+        self.shapes.retain_live(&self.blocking);
+        Ok(Outcome {
+            script: None,
+            message: format!(
+                "collapsed the chord through face {}: {} block{} gone, {} pair{} of nodes made one — \
+                 {} nodes, {} edges, {} faces, {} blocks",
+                face.get().unwrap_or(u32::MAX),
+                done.blocks.len(),
+                if done.blocks.len() == 1 { "" } else { "s" },
+                done.merged.len(),
+                if done.merged.len() == 1 { "" } else { "s" },
                 self.blocking.nb_nodes(),
                 self.blocking.nb_edges(),
                 self.blocking.nb_faces(),

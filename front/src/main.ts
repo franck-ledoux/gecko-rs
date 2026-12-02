@@ -2853,6 +2853,27 @@ async function boot() {
     await refresh();
   }
 
+  /**
+   * Collapse the chord through the face two selected nodes are opposite
+   * corners of, along that diagonal: the column of blocks flattens and
+   * goes, and the blocks either side are glued face to face.
+   */
+  async function collapseChord() {
+    const nodes = viewer.selectedNodes;
+    if (nodes.length !== 2) {
+      say("pick two opposite corners of a face — two nodes — then ⇧C");
+      return;
+    }
+    const reply = await send({
+      op: "collapse_chord",
+      a: nodes[0],
+      b: nodes[1],
+    });
+    if (reply.ok) clearSelection();
+    message = reply.message;
+    await refresh();
+  }
+
   /** Lay an o-grid all along that chord. */
   async function pillowChord() {
     const pick = soleFace();
@@ -3751,6 +3772,7 @@ async function boot() {
     "smooth-mesh": smoothMesh,
     "face-on-surface": faceOnSurface,
     "remove-chord": removeChord,
+    "collapse-chord": collapseChord,
     "pillow-chord": pillowChord,
     // One "never mind", and the layer is the outer of the two things to
     // let go of: inside one, this is the way out, and outside one it is

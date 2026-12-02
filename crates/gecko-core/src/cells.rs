@@ -594,6 +594,16 @@ pub enum BlockingError {
     /// side.
     #[error("face {0} is not on the outer boundary of the block structure")]
     NotOnBoundary(CellId),
+    #[error("nodes {1} and {2} are not opposite corners of face {0}")]
+    NotADiagonal(CellId, CellId, CellId),
+    /// A cell outside the chord holding both nodes of a pair a collapse
+    /// would merge: it would be flattened too.
+    #[error("{0} holds both nodes of a pair the collapse would merge, and would be flattened")]
+    CollapseFlattens(CellId),
+    /// Two nodes a collapse would merge on things of the model nothing
+    /// joins them on.
+    #[error("nodes {0} and {1} cannot be made one: they are on different parts of the model")]
+    CollapseRefused(CellId, CellId),
     #[error("edge {0} is not on the outer boundary of the block structure")]
     EdgeInside(CellId),
     #[error("edge {0} is not an edge of face {1}")]

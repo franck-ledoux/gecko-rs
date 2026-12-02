@@ -38,6 +38,7 @@ export const ACTIONS = [
   "smooth-mesh",
   "face-on-surface",
   "remove-chord",
+  "collapse-chord",
   "pillow-chord",
   "clear",
   "layer",
@@ -152,7 +153,7 @@ export const SHORTCUTS: readonly Shortcut[] = [
     show: "P",
     key: "p",
     action: "pillow",
-    does: "pillow the selected faces or blocks; fun sheets on picked surfaces or curves",
+    does: "pillow, or a fun sheet on picked geometry",
     group: "Edit",
   },
   {
@@ -184,6 +185,14 @@ export const SHORTCUTS: readonly Shortcut[] = [
     shift: true,
     action: "remove-chord",
     does: "",
+    group: "Edit",
+  },
+  {
+    show: "⇧C",
+    key: "c",
+    shift: true,
+    action: "collapse-chord",
+    does: "collapse a chord between two opposite corners",
     group: "Edit",
   },
   {

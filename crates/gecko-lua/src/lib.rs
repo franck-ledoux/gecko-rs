@@ -150,6 +150,13 @@ pub fn open(lua: &Lua, kernel: Rc<dyn Kernel>) -> mlua::Result<()> {
             &["outer"],
         ))
     })?;
+    command(lua, &gecko, &kernel, "collapse_chord", |lua, a| {
+        Ok(json!({
+            "op": "collapse_chord",
+            "a": at(lua, &a, 0)?,
+            "b": at(lua, &a, 1)?,
+        }))
+    })?;
     command(lua, &gecko, &kernel, "fun_sheet", |lua, a| {
         let o = options(lua, &a, 0)?;
         Ok(with(
