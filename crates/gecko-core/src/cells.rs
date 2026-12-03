@@ -254,6 +254,12 @@ pub struct Settling<'a> {
     /// edge has none. What says whether a face is **over** a surface or
     /// beside it: see where the session settles classifications.
     pub normal: Option<[f64; 3]>,
+    /// A face's four sides, each by the middle of its straight chord and
+    /// what the side is classified on; an edge has none. Projected, they
+    /// give the middle of the face as it will lie on the geometry, which
+    /// is what the **over** test measures from: across a bend, the middle
+    /// of the four corners is off the inside of the bend.
+    pub sides: Option<[([f64; 3], Option<On>); 4]>,
 }
 
 /// One edge of a sheet, with the direction the cut parameter runs in.

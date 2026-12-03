@@ -161,6 +161,39 @@ fn over_surface(model: &Model, tag: i32, middle: [f64; 3], normal: [f64; 3]) -> 
     cos >= OVER_SURFACE_DEGREES.to_radians().cos()
 }
 
+/// The middle of a face as it will lie on the geometry: the middle of the
+/// Coons patch on its four sides, each side's middle projected onto what
+/// the side is on. From its corners and sides at `t = 1/2` the patch's
+/// middle is the sum of the sides' middles halved, less the corners'.
+///
+/// What [`over_surface`] measures from when the corners' middle fails it.
+/// The corners' middle is enough on
+/// a face that is small against the curvature, but a coarse face across
+/// a bend of a flat surface — a quarter of an annulus in the top of a
+/// curved wall — has its corners' middle inside the bend, beside the
+/// surface in the surface's own plane, and would read as over nothing.
+/// The patch follows the arcs its sides run along and sits on it.
+///
+/// A side on nothing keeps its straight middle, and a face over a hole
+/// keeps its middle in the hole: its sides run round the rim.
+fn on_the_geometry(
+    model: &Model,
+    corners: [f64; 3],
+    sides: &[([f64; 3], Option<On>); 4],
+) -> [f64; 3] {
+    let mut at = corners.map(|c| -c);
+    for (middle, on) in sides {
+        let foot = on
+            .filter(|on| on.dim >= 1)
+            .and_then(|on| model.project(on.dim, on.tag, *middle))
+            .unwrap_or(*middle);
+        for k in 0..3 {
+            at[k] += foot[k] / 2.0;
+        }
+    }
+    at
+}
+
 /// Where a node a pillowing pulled in goes, and what it is then on — or
 /// why it cannot go anywhere. See [`Session::settle_pulled`].
 fn place_pulled(
@@ -5451,12 +5484,25 @@ impl Session {
             // face cut from one that was, or across a hole the surface
             // has, keeps every boundary that allows the surface and lies
             // where the surface is not (see [`over_surface`]).
+            //
+            // Measured from the corners' middle, and failing that from
+            // where the face will lie (see [`on_the_geometry`]): a face
+            // across a bend of a flat surface is over it by the second
+            // only, and one on a cylinder by the first — its projected
+            // middle is on the surface within the faceting, and that gap
+            // points nowhere in particular. Over a hole both fail.
             let rough = model.faceted();
+            let lies = std::cell::OnceCell::new();
             let over = |e: &(u8, i32)| {
                 e.0 != 2
-                    || cell
-                        .normal
-                        .is_none_or(|n| over_surface(&rough, e.1, cell.middle, n))
+                    || cell.normal.is_none_or(|n| {
+                        over_surface(&rough, e.1, cell.middle, n)
+                            || cell.sides.as_ref().is_some_and(|sides| {
+                                let middle = *lies
+                                    .get_or_init(|| on_the_geometry(&rough, cell.middle, sides));
+                                over_surface(&rough, e.1, middle, n)
+                            })
+                    })
             };
             let allowed: Vec<(u8, i32)> = model.shared(&pairs).into_iter().filter(over).collect();
             let shared: Vec<(u8, i32)> = allowed

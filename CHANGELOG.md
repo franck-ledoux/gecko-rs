@@ -25,6 +25,12 @@ the day a tag was cut.
   until both can end; round a convex curve, or a concave one with three
   blocks, it is refused. `P` lays it with curves picked.
 
+- Fixed: a coarse face across a bend of a flat surface — a block over a
+  quarter of an annulus in the top of a curved wall — was put on nothing
+  since 0.3.2, its corners' middle lying inside the bend. Such a face is
+  measured again from where it will lie, its sides on the arcs, and is on
+  the surface.
+
 ## 0.3.4
 
 - **Blocking around a vehicle**: `gecko.aero_block{ vehicle, far, layers, first }` fills the fluid between a vehicle and a far-field surface with

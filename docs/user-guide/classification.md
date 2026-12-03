@@ -252,7 +252,18 @@ surface, the way has to run along the face's normal, give or take 60°:
 - a face **in front of a wall** has its nearest point straight ahead,
   sideways too.
 
-The last two are on nothing. A face cut from one that was on a surface —
+The last two are on nothing.
+
+A coarse face across a **bend of a flat surface** — one block over a
+quarter of an annulus in the top of a curved wall — has its corners'
+middle inside the bend, beside the surface in the surface's own plane, and
+would read as in front of a wall. So when the corners' middle fails, the
+face is measured again from where it will lie: the middle of the patch on
+its four sides, each side's middle put on the curve or surface the side is
+on. Its sides run along the arcs, and that middle is on the surface. A
+face over a hole fails both ways, its sides running round the rim.
+
+A face cut from one that was on a surface —
 the half of it that lies over the hole — is let go the same way.
 
 That is what makes the chord up a chimney pillowable. The face between the
