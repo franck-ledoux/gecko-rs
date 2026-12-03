@@ -3,7 +3,7 @@
 Versions are what a reader can download, and this is what they get. Dates are
 the day a tag was cut.
 
-## Unreleased
+## 0.3.5
 
 - **Collapsing a chord**: select two opposite corners of a face and press
   `⇧C`, or `gecko.collapse_chord(a, b)`. The column of blocks through the
