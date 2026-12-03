@@ -591,6 +591,16 @@ pub enum BlockingError {
     PillowApart(CellId),
     #[error("edge {0} is shared by more than two faces of the pillow surface")]
     PillowBranches(CellId),
+    /// A sheet that could not end at a border edge, went on through the
+    /// blocks, and came back onto itself: the edge it could not end at, the
+    /// face of the outer boundary beyond it, how that face stands to the
+    /// sheet and what it is on, then where it came back and through what.
+    #[error(
+        "the sheet cannot end at edge {0}: face {1} of the outer boundary beyond \
+         it is {2} and {3}. Going on through the blocks from there, as straight as \
+         it can, it comes back onto itself at edge {4}, through face {5}"
+    )]
+    SheetComesBack(CellId, CellId, String, String, CellId, CellId),
     #[error(
         "the pillow surface stops at edge {0}, inside the block structure — an \
          open pillow surface has to end on the outer boundary"

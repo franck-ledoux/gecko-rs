@@ -70,6 +70,15 @@ On an L of three cubes:
 The depth is still the surface's: `share` of the blocks along it,
 averaged over its faces alone.
 
+Going on can bring the sheet back onto itself — onto an edge that
+already has two faces of it — and a sheet that branches cannot be laid,
+so it is refused. The refusal says where it started going on: the edge
+it could not end at, the face of the outer boundary beyond, how that face
+stands and what it is on. A face beyond that is **flush and on nothing**
+is usually part of the model no block fills — a branch pipe with no
+blocks in it, its mouth a face in the wall of the pipe it leaves. Give
+that part its blocks, and the sheet ends where it meets them.
+
 ## Curved
 
 At a degree above 1, every edge of the inner side is put on the offset of

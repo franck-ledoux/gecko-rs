@@ -3,6 +3,14 @@
 Versions are what a reader can download, and this is what they get. Dates are
 the day a tag was cut.
 
+## Unreleased
+
+- A fun sheet that goes on through the blocks and comes back onto itself
+  is refused saying why it went on: the edge it could not end at, and the
+  face of the outer boundary beyond it — flush or concave, and on what.
+  It said only which edge had three faces of the sheet, often far from
+  the cause.
+
 ## 0.3.5
 
 - **Collapsing a chord**: select two opposite corners of a face and press

@@ -2,7 +2,7 @@
 //! cannot: as straight as it can.
 
 use gecko_core::ids::CellId;
-use gecko_core::{cube_corners, Blocking};
+use gecko_core::{cube_corners, Blocking, BlockingError};
 
 /// A box from `low`, `size` along each axis.
 fn brick(b: &mut Blocking, low: [f64; 3], size: [f64; 3]) -> CellId {
@@ -114,6 +114,46 @@ fn cut_finer_the_sheet_goes_the_same_way() {
             "a face off the plane x = 1"
         );
     }
+}
+
+#[test]
+fn a_sheet_that_comes_back_onto_itself_says_where_it_could_not_end() {
+    // Two bricks side by side, the sheet along the top of the left one and
+    // the bottom of both. The top's edge at x = 1 is flush with the top of
+    // the right brick, which is not in the sheet: it cannot end there, and
+    // goes straight down between the bricks — onto the bottom, along an
+    // edge that already has two faces of the sheet. Refused, and the
+    // refusal names the edge it could not end at and the face beyond it,
+    // not only the edge where it branched: that face is what to change.
+    let mut b = Blocking::new().unwrap();
+    let left = brick(&mut b, [0.0, 0.0, 0.0], [1.0, 1.0, 1.0]);
+    let right = brick(&mut b, [1.0, 0.0, 0.0], [1.0, 1.0, 1.0]);
+    let (l, r) = (face_of(&b, left, 0, 1.0), face_of(&b, right, 0, 1.0));
+    b.glue_onto(l, r).unwrap();
+    let blocks = b.blocks();
+    let (left, right) = (blocks[0], blocks[1]);
+    let top = face_of(&b, left, 2, 1.0);
+    let patch = [
+        (top, left),
+        (face_of(&b, left, 2, 0.0), left),
+        (face_of(&b, right, 2, 0.0), right),
+    ];
+    let err = b.straight_on(&patch, &[], false).unwrap_err();
+    let between = face_of(&b, left, 0, 1.0);
+    let stuck = edge_of(&b, top, |p| (p[0] - 1.0).abs() < 1e-9);
+    let back = edge_of(&b, between, |p| p[2].abs() < 1e-9);
+    let BlockingError::SheetComesBack(at, beyond, stands, on, came, through) = &err else {
+        panic!("not the refusal expected: {err}");
+    };
+    assert_eq!((*at, *beyond), (stuck, face_of(&b, right, 2, 1.0)));
+    assert_eq!(
+        (stands.as_str(), on.as_str()),
+        ("flush with it", "on nothing")
+    );
+    assert_eq!((*came, *through), (back, between));
+    let said = err.to_string();
+    assert!(said.contains("cannot end at edge"), "{said}");
+    assert!(said.contains("flush with it and on nothing"), "{said}");
 }
 
 #[test]

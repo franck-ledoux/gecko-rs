@@ -129,6 +129,10 @@ impl Blocking {
             .flat_map(|f| self.faces.get(*f).expect("live").edges.map(|e| (*f, e)))
             .collect();
         let mut added: Vec<(CellId, CellId)> = Vec::new();
+        // For each face gone on through, the border edge its way started
+        // from and the face of the outer boundary beyond that edge: what a
+        // sheet that comes back onto itself is told about.
+        let mut origin: HashMap<FaceId, (EdgeId, FaceId)> = HashMap::new();
         // A face at most once each: past that, something goes round in
         // circles.
         let mut budget = self.faces.len() + 1;
@@ -155,9 +159,13 @@ impl Blocking {
             // the one before it, or across it when looking from the other.
             let mut candidates: Vec<(FaceId, BlockId)> = Vec::new();
             let (mut at, mut block) = (f, from);
+            let mut outer: Option<FaceId> = None;
             loop {
                 let (g, next) = self.step_round(at, block, e)?;
-                let Some(next) = next else { break };
+                let Some(next) = next else {
+                    outer = Some(g);
+                    break;
+                };
                 if g == f || candidates.len() > self.blocks.len() {
                     break;
                 }
@@ -191,10 +199,23 @@ impl Blocking {
                 continue;
             }
             budget = budget.checked_sub(1).ok_or(BlockingError::LostFace)?;
+            let start = origin.get(&f).copied().or(outer.map(|o| (e, o)));
             sheet.insert(g, side);
             added.push((self.face_name(g), self.block_name(side)));
+            if let Some(start) = start {
+                origin.insert(g, start);
+            }
             for e2 in self.faces.get(g).expect("live").edges {
-                *count.entry(e2).or_default() += 1;
+                let n = count.entry(e2).or_default();
+                *n += 1;
+                // A third face along an edge: the sheet would branch there,
+                // which no pillowing takes. Said here, where it is known
+                // why the sheet went on through the blocks at all.
+                if *n > 2 {
+                    if let Some((edge, beyond)) = start {
+                        return Err(self.comes_back(edge, beyond, e2, g));
+                    }
+                }
                 open.push_back((g, e2));
             }
         }
@@ -217,6 +238,51 @@ impl Blocking {
             }
         }
         Ok(added)
+    }
+
+    /// What a sheet that came back onto itself is told: why it could not
+    /// end at `edge` — how the face `beyond` it stands, and what that face
+    /// is on — and where it came back.
+    fn comes_back(
+        &self,
+        edge: EdgeId,
+        beyond: FaceId,
+        at: EdgeId,
+        through: FaceId,
+    ) -> BlockingError {
+        // The sheet's own face along `edge`: the one of the original
+        // sheet, which has the edge on its border.
+        let stands = self
+            .faces
+            .iter()
+            .find(|(g, face)| {
+                *g != beyond
+                    && face.sides.iter().flatten().count() == 1
+                    && face.edges.contains(&edge)
+            })
+            .map(|(g, _)| {
+                // Flush within some ten degrees of a straight line.
+                if dot(self.away(g, edge), self.away(beyond, edge)) < -0.98 {
+                    "flush with it"
+                } else {
+                    "at a concave angle to it"
+                }
+            })
+            .unwrap_or("flush with it or past it");
+        let on = match self.faces.get(beyond).expect("live").on {
+            None => "on nothing".to_string(),
+            Some(On { dim: 0, tag }) => format!("on corner {tag}"),
+            Some(On { dim: 1, tag }) => format!("on curve {tag}"),
+            Some(On { tag, .. }) => format!("on surface {tag}"),
+        };
+        BlockingError::SheetComesBack(
+            self.edge_name(edge),
+            self.face_name(beyond),
+            stands.to_string(),
+            on,
+            self.edge_name(at),
+            self.face_name(through),
+        )
     }
 
     /// Where a pair of 3-fun sheets along `edge` starts: of the faces
