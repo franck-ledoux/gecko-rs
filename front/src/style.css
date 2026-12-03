@@ -337,11 +337,15 @@ kbd {
    the pixel on one machine and wanted twenty-five more on another, because
    a different font engine sets the same words to a different height. What
    has to fit is not a number measured here. */
-@media (max-height: 780px) {
+@media (max-height: 820px) {
   /* Wider as well as shorter: a column that wraps less is a column that is
      shorter, and the margin round the card is the cheapest place to find
      the width. Twenty-four pixels less of it was twenty-five off the card
-     at 900 by 700. */
+     at 900 by 700.
+
+     At 820 rather than 780 since a chord-collapse key took the card to
+     716 pixels on the runner at 1280 by 800, twenty past its margin,
+     where this machine set it to fit. */
   #help-card { padding: 14px 20px; width: min(980px, calc(100vw - 24px)); }
   #help-who { margin-bottom: 6px; }
   #help-groups > * { margin-bottom: 3px; }
