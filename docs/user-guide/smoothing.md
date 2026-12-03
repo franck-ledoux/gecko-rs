@@ -109,6 +109,48 @@ classification the node cannot satisfy without spoiling the cells round it
 leaves it where it is: the smoother will not tear a blocking to satisfy a
 curve.
 
+## Smoothing by averaging
+
+The score above is not convex, and from a start that is a little off — two
+cuts put down not quite either side of the middle — or a start with blocks
+inside out, it can settle somewhere a symmetric part would not have it: on a
+pipe with a branch, a blocking a twentieth of the radius off its mirror came
+out of thirty rounds lopsided by half the radius. For that there is a second
+smoother, picked in the settings panel under *smoother*, or from a script:
+
+```lua
+gecko.smooth{ rounds = 30, share = 0.5, method = "laplace" }
+```
+
+Each node goes `share` of the way towards the **middle of the nodes an edge
+joins it to**, every move worked out from the same positions: a plain
+average, one answer whatever the start, and a symmetric blocking stays
+symmetric. What a node follows, it is averaged along — a node on a curve
+over its neighbours along that curve, one on a surface over those along
+that surface, and put back onto it; a node inside takes every neighbour. The
+same nodes move as for the other smoother.
+
+An average knows nothing of right angles, and at a concave corner it can
+lie outside the blocks round the node. So it is guarded: a node whose move
+would leave one of its blocks with a corner below a scaled Jacobian of 0.5 —
+or, for a block already below that, worse than it was — stays where it was
+that round. Half and not lower, because an average pulls an o-grid's blocks
+towards the pipe's axis, and with a floor of 0.2 it took them there.
+
+On the pipe with a branch, cut a twentieth off the middle, through the same
+script of eleven smoothings of 30 rounds — how far the furthest node ends
+from its mirror image, radius 1:
+
+| every smoothing                       | off its mirror | worst block |
+| ------------------------------------- | -------------- | ----------- |
+| towards cubes                         | 0.10           | 0.55        |
+| by averaging                          | 0.07           | 0.44        |
+| by averaging, then 30 rounds of cubes | 0.06           | 0.53        |
+
+Averaging first, then a round of the other to square the blocks up, is the
+way to use it. At a degree above 1 it moves the corners only, and each
+cell's shape follows them as it does a move.
+
 ## Smoothing the mesh
 
 `R` smooths the **blocking**: a few dozen corners, each block towards a

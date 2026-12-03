@@ -122,6 +122,7 @@ fn a_blocking_with_nowhere_to_move_says_so_rather_than_nothing() {
         .apply(Command::Smooth {
             rounds: 5,
             share: 1.0,
+            method: Default::default(),
         })
         .expect("a smoothing");
     assert!(out.message.contains("nothing moved"), "{}", out.message);
@@ -139,6 +140,7 @@ fn a_blocking_already_as_good_as_it_gets_says_it_has_settled() {
         .apply(Command::Smooth {
             rounds: 5,
             share: 1.0,
+            method: Default::default(),
         })
         .expect("a smoothing");
     assert_eq!(

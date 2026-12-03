@@ -72,7 +72,7 @@ shorthand for a call with one table.
 | `gecko.add_slab({ {x,y,z}, … }, { thickness = … })`                      | a thin block on four points, welded the same way                                              |
 | `gecko.remove_face(id)`                                                  | one face of a patch                                                                           |
 | `gecko.extrude_patch(face, 0.5)`                                         | the whole sheet, into blocks; ± either way                                                    |
-| `gecko.smooth{ rounds = 5, share = 0.5 }`                                | every block towards a cube, geometry respected                                                |
+| `gecko.smooth{ rounds = 5, share = 0.5 }`                                | every block towards a cube, geometry respected; `method = "laplace"` averages instead         |
 | `gecko.smooth_mesh{ rounds = 5, share = 0.5 }`                           | every node of the mesh likewise; the blocking untouched                                       |
 | `gecko.aero_block{ vehicle = {1}, far = {2}, layers = 4, first = 0.05 }` | layers of blocks from the vehicle to the far field — see [Blocking around a vehicle](aero.md) |
 | `gecko.remove_block(id)`, `gecko.glue_faces(a, b)`                       |                                                                                               |

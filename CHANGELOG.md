@@ -5,6 +5,21 @@ the day a tag was cut.
 
 ## Unreleased
 
+- **Smoothing by averaging**: `gecko.smooth{ method = "laplace" }`, or
+  *smoother* in the settings panel for `R`. Each node towards the middle
+  of its neighbours along what it follows, every move from the same
+  positions — one answer whatever the start, so a symmetric blocking stays
+  symmetric — and guarded: no block left with a corner below a scaled
+  Jacobian of 0.5 that was above it. Best followed by a round of the usual
+  smoothing, which it gives a sound start.
+
+- Fixed: a fun sheet could turn blocks inside out, fourteen on a pipe with
+  a branch. The faces a 2-fun sheet goes on through are drawn in no deeper
+  than their own blocks allow; and a sheet that would still invert blocks
+  is laid again thinner, and says how thick it is. On a boxed cylinder a
+  sheet half as deep as the blocks used to put its four corners at the
+  right radius and all on one side, four blocks of five inside out.
+
 - A fun sheet that goes on through the blocks and comes back onto itself
   is refused saying why it went on: the edge it could not end at, and the
   face of the outer boundary beyond it — flush or concave, and on what.

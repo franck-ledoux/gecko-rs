@@ -6905,6 +6905,64 @@ test("R smooths the blocking, by what the sliders say", async ({ page }) => {
   expect(errors).toEqual([]);
 });
 
+test("the smoother picked in the panel is the one R runs", async ({ page }) => {
+  // The other smoother, averaging: picked in the settings, sent with R,
+  // said in the status line, and written into the script.
+  const errors = await boot(page);
+  await openConsole(page);
+  await lua(
+    page,
+    `for i = 0, 1 do for j = 0, 1 do for k = 0, 1 do
+       gecko.create_cube{ origin = {i, j, k} }
+     end end end
+     local seen, both = {}, {}
+     for _, f in ipairs(gecko.faces()) do
+       local key = string.format("%.3f/%.3f/%.3f", f.center[1], f.center[2], f.center[3])
+       if seen[key] then both[#both + 1] = { seen[key], f.id } else seen[key] = f.id end
+     end
+     for _, pair in ipairs(both) do gecko.glue_faces(pair[1], pair[2]) end
+     for _, n in ipairs(gecko.nodes()) do
+       if math.abs(n.pos[1] - 1) < 1e-9 and math.abs(n.pos[2] - 1) < 1e-9
+         and math.abs(n.pos[3] - 1) < 1e-9 then
+         gecko.move_node(n.id, {1.4, 1.3, 1.2})
+       end
+     end`,
+  );
+  await page.waitForFunction(
+    () => (window as any).__gecko.stats().blocks === 8,
+  );
+
+  await openParams(page);
+  await page.locator("[data-test=smooth-rounds]").fill("20");
+  await page.locator("[data-test=smooth-share]").fill("1");
+  await page.locator("[data-test=smooth-method]").selectOption("laplace");
+  await page.evaluate(() =>
+    (document.activeElement as HTMLElement | null)?.blur(),
+  );
+  await page.keyboard.press("r");
+  await expect(page.locator("#status")).toContainText(
+    "smoothed by averaging 20 times by 100%",
+  );
+
+  // The one node inside goes to the middle of its six neighbours: where it
+  // started.
+  const back = (await page.evaluate(() => {
+    const g = (window as any).__gecko;
+    return g
+      .names()
+      .map((n: number) => g.nodePosition(n))
+      .find((p: number[]) => p.every((x) => Math.abs(x - 1) < 1e-6));
+  })) as number[] | undefined;
+  expect(back, "the node should be back at (1, 1, 1)").toBeDefined();
+
+  // Kept for next time, like the sliders.
+  await page.reload();
+  await boot(page);
+  await openParams(page);
+  await expect(page.locator("[data-test=smooth-method]")).toHaveValue("laplace");
+  expect(errors).toEqual([]);
+});
+
 /**
  * Three blocks in an L, which is the smallest thing with a corner that
  * shades: two walls meeting at 270 degrees. A cube on its own is convex all

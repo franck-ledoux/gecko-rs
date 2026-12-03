@@ -27,7 +27,7 @@ fills the space. The rules there all hold — the copies left on the surface
 keep its classification, and a node drawn in slides on what the cells
 beside it are on, or the sheet is refused.
 
-Two things differ:
+Three things differ:
 
 - **One depth.** Each face would give a depth of its own, `share` of its
   block; the sheet takes their mean, everywhere.
@@ -35,6 +35,14 @@ Two things differ:
   was on: straight in from one, to where the offsets of two cross at a
   corner, and along a neighbouring surface it slides on to where it is
   that far from the surface it left.
+- **Never inside out.** That depth is a share of the blocks' mean reach,
+  face to face; at their corners they can be far thinner — the ring of an
+  o-grid round a small pipe, at the corners of the square inside it. A
+  sheet that would leave more blocks inside out than there were is laid
+  again thinner, by 0.7 each time, and says so: *0.1552 thick, thinner
+  than 0.2217 so that no block turns inside out*. Where a 2-fun sheet goes
+  on through the blocks, those faces are drawn in no deeper than their own
+  blocks allow, whatever the surface's depth.
 
 On a cylinder, boxed, its box's corners on the rims, a sheet along the
 wall puts the four inner corners on one smaller circle; with the top too,

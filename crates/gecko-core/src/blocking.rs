@@ -42,9 +42,11 @@ use crate::ids::CellId;
 mod advance;
 mod closing;
 mod collapse;
+mod laplace;
 
 pub use advance::{Fold, Laid, Toward};
 pub use collapse::{Collapsed, Corner};
+pub use laplace::LAPLACE_FLOOR;
 
 index!(NodeId);
 index!(EdgeId);
@@ -3620,7 +3622,7 @@ impl Blocking {
         &mut self,
         patch: &[(CellId, CellId)],
     ) -> Result<Vec<Pulled>, BlockingError> {
-        Ok(self.pillow_drawn(patch, PILLOW_SHARE, None)?.0)
+        Ok(self.pillow_drawn(patch, PILLOW_SHARE, None, &[])?.0)
     }
 
     /// [`pillow_traced`](Self::pillow_traced), every node drawn in by the
@@ -3633,7 +3635,29 @@ impl Blocking {
         if !depth.is_finite() || depth <= 0.0 {
             return Err(BlockingError::BadHeight(depth));
         }
-        Ok(self.pillow_drawn(patch, PILLOW_SHARE, Some(depth))?.0)
+        Ok(self.pillow_drawn(patch, PILLOW_SHARE, Some(depth), &[])?.0)
+    }
+
+    /// [`pillow_at`](Self::pillow_at), but the faces in `capped` are drawn
+    /// in no further than `share` of their own block, should that be less
+    /// than `depth`: the faces a sheet goes on through the blocks by, which
+    /// can be far thinner than those along the surface it was laid for.
+    /// Drawn in by the surface's depth, the nodes of a thin block cross
+    /// each other and turn it inside out.
+    pub fn pillow_at_capped(
+        &mut self,
+        patch: &[(CellId, CellId)],
+        depth: f64,
+        capped: &[CellId],
+        share: f64,
+    ) -> Result<Vec<Pulled>, BlockingError> {
+        if !depth.is_finite() || depth <= 0.0 {
+            return Err(BlockingError::BadHeight(depth));
+        }
+        if !(share > 0.0 && share < 1.0) {
+            return Err(BlockingError::BadShare(share));
+        }
+        Ok(self.pillow_drawn(patch, share, Some(depth), capped)?.0)
     }
 
     /// [`pillow_traced`](Self::pillow_traced), every node drawn in by **one**
@@ -3646,7 +3670,7 @@ impl Blocking {
         share: f64,
     ) -> Result<(Vec<Pulled>, f64), BlockingError> {
         let depth = self.pillow_depth(patch, share)?;
-        Ok((self.pillow_drawn(patch, share, Some(depth))?.0, depth))
+        Ok((self.pillow_drawn(patch, share, Some(depth), &[])?.0, depth))
     }
 
     fn pillow_drawn(
@@ -3654,6 +3678,7 @@ impl Blocking {
         patch: &[(CellId, CellId)],
         share: f64,
         fixed: Option<f64>,
+        capped: &[CellId],
     ) -> Result<(Vec<Pulled>, f64), BlockingError> {
         if patch.is_empty() {
             return Err(BlockingError::EmptyPatch);
@@ -3719,11 +3744,17 @@ impl Blocking {
 
         self.check_pillow_surface(&plans)?;
 
-        // One depth for all, when one is given.
+        // One depth for all, when one is given — bar the capped faces,
+        // which keep their own where it is the less.
         let mean = plans.iter().map(|p| p.4).sum::<f64>() / plans.len() as f64;
         if let Some(depth) = fixed {
+            let capped: HashSet<FaceId> = capped.iter().filter_map(|f| self.face_at(*f)).collect();
             for plan in &mut plans {
-                plan.4 = depth;
+                plan.4 = if capped.contains(&plan.0) {
+                    plan.4.min(depth)
+                } else {
+                    depth
+                };
             }
         }
 

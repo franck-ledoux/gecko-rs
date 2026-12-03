@@ -1685,6 +1685,7 @@ fn an_edge_is_put_on_two_curves_taken_as_one_and_keeps_them() {
     s.apply(Command::Smooth {
         rounds: 5,
         share: 0.5,
+        method: Default::default(),
     })
     .unwrap();
     assert_eq!(s.blocking().edge_class(cell), Some(on));
@@ -1799,6 +1800,7 @@ fn a_face_is_put_on_two_surfaces_taken_as_one() {
     s.apply(Command::Smooth {
         rounds: 5,
         share: 0.5,
+        method: Default::default(),
     })
     .unwrap();
     assert_eq!(
@@ -1856,6 +1858,7 @@ fn a_face_on_two_surfaces_may_be_bounded_by_an_edge_on_two_curves() {
     s.apply(Command::Smooth {
         rounds: 5,
         share: 0.5,
+        method: Default::default(),
     })
     .unwrap();
     let face = s
@@ -1939,6 +1942,7 @@ fn an_edge_taken_off_the_model_stays_off_until_told_otherwise() {
     s.apply(Command::Smooth {
         rounds: 5,
         share: 0.5,
+        method: Default::default(),
     })
     .unwrap();
     assert_eq!(s.blocking().edge_class(cell), None, "kept off");
@@ -1997,6 +2001,7 @@ fn a_face_taken_off_the_model_stays_off_and_leaves_its_edges_alone() {
     s.apply(Command::Smooth {
         rounds: 5,
         share: 0.5,
+        method: Default::default(),
     })
     .unwrap();
     assert_eq!(s.blocking().face_class(cell), None, "kept off");

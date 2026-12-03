@@ -41,6 +41,20 @@ use thiserror::Error;
 
 pub use view::{GeometryBuffer, MeshBuffer, NodeBuffer, ViewBuffer};
 
+/// Which smoothing of the blocking: towards cubes, or a guarded average.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Smoother {
+    /// Every block towards a cube: square corners, even spacing. The
+    /// default, and the better shape — from a sound start.
+    #[default]
+    Cubes,
+    /// Each node towards the middle of its neighbours, guarded against
+    /// leaving a block worse than `gecko_core::LAPLACE_FLOOR`: one answer
+    /// whatever the start, and a symmetric blocking stays symmetric.
+    Laplace,
+}
+
 /// Which kind of cell a command is about, where it could be any.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -781,11 +795,17 @@ pub enum Command {
     /// configuration stays symmetric; `share` is how far the first round
     /// goes. Frozen nodes, nodes on a geometric corner, and nodes on the
     /// blocking's boundary that follow nothing all stay where they are.
+    ///
+    /// With `method = laplace`, each node towards the middle of the nodes an
+    /// edge joins it to instead — see [`Smoother::Laplace`]; `share` is
+    /// then how far every round goes towards it.
     Smooth {
         #[serde(default = "default_rounds")]
         rounds: u32,
         #[serde(default = "default_share")]
         share: f64,
+        #[serde(default)]
+        method: Smoother,
     },
     /// Smooth the mesh rather than the blocking: every node of it towards
     /// where each hexahedron is as near a cube as it can be, sliding along
@@ -1250,6 +1270,12 @@ struct State {
     /// everything anybody ever tried.
     journal: usize,
 }
+
+/// How many times a fun sheet is laid, each thinner than the last, before
+/// it is left as it is with the blocks it inverted.
+const FUN_SHEET_TRIES: usize = 6;
+/// How much thinner each time.
+const FUN_SHEET_THINNER: f64 = 0.7;
 
 impl Session {
     pub fn new() -> Result<Self, SessionError> {
@@ -3473,7 +3499,11 @@ impl Session {
                     view_changed: true,
                 })
             }
-            Command::Smooth { rounds, share } => {
+            Command::Smooth {
+                rounds,
+                share,
+                method,
+            } => {
                 let Session {
                     blocking,
                     geometry,
@@ -3481,17 +3511,24 @@ impl Session {
                     ..
                 } = self;
                 let model = geometry.as_deref().map(|g| Model::new(g, composites));
-                let first = blocking.smooth(
-                    Smoothing {
-                        rounds,
-                        share,
-                        held: &[],
-                    },
-                    |on, at| model.and_then(|m| m.project(on.dim, on.tag, at)),
-                );
-                // Curved, the nodes and the control points together, from
-                // where the nodes alone settled.
-                let furthest = first.max(self.smooth_nets(rounds, share)?);
+                let how = Smoothing {
+                    rounds,
+                    share,
+                    held: &[],
+                };
+                let project = |on: On, at| model.and_then(|m| m.project(on.dim, on.tag, at));
+                let furthest = match method {
+                    Smoother::Cubes => {
+                        let first = blocking.smooth(how, project);
+                        // Curved, the nodes and the control points together,
+                        // from where the nodes alone settled.
+                        first.max(self.smooth_nets(rounds, share)?)
+                    }
+                    // The corners only: a curved cell's shape follows its
+                    // corners as it does a move, and smoothing the control
+                    // nets would be the other smoothing again.
+                    Smoother::Laplace => blocking.smooth_laplace(how, project),
+                };
                 let blocking = &self.blocking;
                 Ok(Outcome {
                     script: None,
@@ -3511,7 +3548,8 @@ impl Session {
                         )
                     } else {
                         format!(
-                            "smoothed {rounds} time{} by {:.0}% — the furthest any node went was {furthest:.4}",
+                            "smoothed{} {rounds} time{} by {:.0}% — the furthest any node went was {furthest:.4}",
+                            if method == Smoother::Laplace { " by averaging" } else { "" },
                             if rounds == 1 { "" } else { "s" },
                             share * 100.0,
                         )
@@ -4821,18 +4859,99 @@ impl Session {
         let mut whole = patch.clone();
         whole.extend(through.iter().copied());
 
+        // The faces gone on through are drawn in no further than their own
+        // blocks allow: one depth for the surface, but a block inside can be
+        // far thinner than those along it, and drawn in by the surface's
+        // depth its nodes would cross.
+        let inside: Vec<CellId> = through.iter().map(|(f, _)| *f).collect();
+
+        // And the depth itself no deeper than the blocks along the surface
+        // take without turning inside out. Their mean reach says how thick
+        // they are face to face, not at their corners: the ring of an
+        // o-grid round a small pipe is far thinner at the corners of the
+        // square inside it, and a third of its mean draws the layer past
+        // them. So it is laid, looked at, and laid again thinner while it
+        // leaves more blocks inverted than there were — the structure is
+        // what matters here, and a smoothing evens the thickness later.
+        let inverted_before = self.inverted_blocks();
+        let (kept_blocking, kept_shapes) = (self.blocking.clone(), self.shapes.clone());
+        let mut laid = depth;
+        let mut worst;
+        let mut tries = 0;
+        loop {
+            worst = self.lay_parallel(&whole, &inside, &along, laid, share)?;
+            tries += 1;
+            if self.inverted_blocks() <= inverted_before || tries == FUN_SHEET_TRIES {
+                break;
+            }
+            self.blocking = kept_blocking.clone();
+            self.shapes = kept_shapes.clone();
+            laid *= FUN_SHEET_THINNER;
+        }
+        let thinner = if laid < depth {
+            format!(
+                ", thinner than {} so that no block turns inside out",
+                number_short(depth)
+            )
+        } else {
+            String::new()
+        };
+        Ok(Outcome {
+            script: None,
+            message: format!(
+                "a {}-fun sheet along {}: {} face{}{}, {} thick{}{} — \
+                 {} nodes, {} edges, {} faces, {} blocks",
+                if through.is_empty() { 1 } else { 2 },
+                named(surfaces),
+                patch.len(),
+                if patch.len() == 1 { "" } else { "s" },
+                match through.len() {
+                    0 => String::new(),
+                    1 => " and 1 through the blocks".to_string(),
+                    n => format!(" and {n} through the blocks"),
+                },
+                number_short(laid),
+                if worst > 1e-6 * laid {
+                    format!(" (to within {})", number_short(worst))
+                } else {
+                    String::new()
+                },
+                thinner,
+                self.blocking.nb_nodes(),
+                self.blocking.nb_edges(),
+                self.blocking.nb_faces(),
+                self.blocking.nb_blocks(),
+            ),
+            view_changed: true,
+        })
+    }
+
+    /// One laying of a fun sheet along `whole`, `depth` deep — the faces in
+    /// `inside` no deeper than their own blocks — and each node drawn in
+    /// from a surface put `depth` from every surface it lay along. Returns
+    /// how far off that the furthest one stayed.
+    fn lay_parallel(
+        &mut self,
+        whole: &[(CellId, CellId)],
+        inside: &[CellId],
+        along: &BTreeMap<CellId, Vec<i32>>,
+        depth: f64,
+        share: f64,
+    ) -> Result<f64, SessionError> {
         // Nothing of the old curved shapes is read: every cell with a corner
         // drawn in is made parallel below or goes back to its default, and
         // the rest — the copies along the wall — is the wall's. Reading
         // them is most of what a pillowing costs, curved.
-        let pulled = self.blocking.pillow_at(&whole, depth)?;
+        let pulled = self
+            .blocking
+            .pillow_at_capped(whole, depth, inside, share)?;
         self.settle_pulled(&pulled)?;
 
         // Parallel: each node drawn in, `depth` from every surface it lay
         // along, on whatever it slides on.
         let mut worst = 0.0_f64;
         {
-            let geometry = self.geometry.as_deref().expect("checked above");
+            let geometry = self.geometry.as_deref().expect("checked by the caller");
             let model = Model::new(geometry, &self.composites);
             let mut moved: Vec<(CellId, [f64; 3])> = Vec::new();
             for p in &pulled {
@@ -4854,34 +4973,24 @@ impl Session {
             }
         }
         self.settle_classification();
-        self.parallel_shapes(&along, depth);
-        Ok(Outcome {
-            script: None,
-            message: format!(
-                "a {}-fun sheet along {}: {} face{}{}, {} thick{} — \
-                 {} nodes, {} edges, {} faces, {} blocks",
-                if through.is_empty() { 1 } else { 2 },
-                named(surfaces),
-                patch.len(),
-                if patch.len() == 1 { "" } else { "s" },
-                match through.len() {
-                    0 => String::new(),
-                    1 => " and 1 through the blocks".to_string(),
-                    n => format!(" and {n} through the blocks"),
-                },
-                number_short(depth),
-                if worst > 1e-6 * depth {
-                    format!(" (to within {})", number_short(worst))
-                } else {
-                    String::new()
-                },
-                self.blocking.nb_nodes(),
-                self.blocking.nb_edges(),
-                self.blocking.nb_faces(),
-                self.blocking.nb_blocks(),
-            ),
-            view_changed: true,
-        })
+        self.parallel_shapes(along, depth);
+        Ok(worst)
+    }
+
+    /// How many blocks are turned inside out: a corner with a scaled
+    /// Jacobian below zero. Patches are not blocks.
+    fn inverted_blocks(&self) -> usize {
+        let patches: BTreeSet<CellId> = self.blocking.patches().into_iter().collect();
+        self.blocking
+            .blocks()
+            .into_iter()
+            .filter(|b| !patches.contains(b))
+            .filter_map(|b| self.blocking.hex_corners(b))
+            .filter(|corners| {
+                let at = corners.map(|n| self.blocking.position(n).unwrap_or([0.0; 3]));
+                gecko_core::quality::hex_quality(&at) < 0.0
+            })
+            .count()
     }
 
     /// See [`Command::CollapseChord`].
@@ -5063,7 +5172,12 @@ impl Session {
             far.push((at, other));
         }
 
-        let pulled = self.blocking.pillow_at(&whole, depth)?;
+        // As for a 2-fun sheet: the faces gone on through, no deeper than
+        // their own blocks.
+        let inside: Vec<CellId> = through.iter().map(|(f, _)| *f).collect();
+        let pulled = self
+            .blocking
+            .pillow_at_capped(&whole, depth, &inside, share)?;
         self.settle_pulled(&pulled)?;
 
         let same = |p: [f64; 3], q: [f64; 3]| {
@@ -5088,7 +5202,12 @@ impl Session {
                 whole.len()
             )));
         }
-        let pulled = self.blocking.pillow_at(&second, depth)?;
+        // The second sheet lies wholly inside, along the first: every face
+        // of it no deeper than its own block.
+        let all: Vec<CellId> = second.iter().map(|(f, _)| *f).collect();
+        let pulled = self
+            .blocking
+            .pillow_at_capped(&second, depth, &all, share)?;
         self.settle_pulled(&pulled)?;
         self.settle_classification();
         Ok(Outcome {

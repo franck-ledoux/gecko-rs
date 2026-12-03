@@ -1224,6 +1224,14 @@ async function boot() {
     savePrefs(prefs);
   });
 
+  // Which smoothing R runs. Kept with the other two, and sent with them.
+  const method = $<HTMLSelectElement>("smooth-method");
+  method.value = prefs.smooth.method;
+  method.addEventListener("change", () => {
+    prefs.smooth.method = method.value as typeof prefs.smooth.method;
+    savePrefs(prefs);
+  });
+
   const outer = $<HTMLInputElement>("pillow-outer");
   outer.checked = prefs.pillow.outer;
   outer.addEventListener("change", () => {
@@ -2443,9 +2451,10 @@ async function boot() {
 
   /**
    * Smooth the blocking: every block towards a cube — square corners, even
-   * spacing — as far as what the nodes follow allows.
+   * spacing — as far as what the nodes follow allows; or, with the other
+   * smoother picked, each node towards the middle of its neighbours.
    *
-   * How many passes and how far each one goes are the two sliders in the
+   * How many passes, how far each one goes and which smoother are in the
    * settings panel, sent with the command rather than kept by the kernel.
    */
   async function smooth() {
@@ -2453,6 +2462,7 @@ async function boot() {
       op: "smooth",
       rounds: prefs.smooth.rounds,
       share: prefs.smooth.share,
+      method: prefs.smooth.method,
     });
     message = reply.message;
     // Not framed: the model is where it was, only tidier.

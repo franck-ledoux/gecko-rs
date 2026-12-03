@@ -38,15 +38,24 @@ assert(radius and radius < 1, "nodes drawn in")
 
 -- Thicker: `share` of the blocks behind, a third by default.
 rimmed()
-gecko.fun_sheet{ surfaces = { wall }, share = 0.5 }
+gecko.fun_sheet{ surfaces = { wall }, share = 0.4 }
 for _, node in ipairs(gecko.nodes()) do
   local r = math.sqrt(node.pos[1] ^ 2 + node.pos[2] ^ 2)
   if math.abs(r - 1) > 1e-6 then
-    assert(math.abs((1 - r) / (1 - radius) - 1.5) < 1e-9, "half, not a third: r = " .. r)
+    assert(math.abs((1 - r) / (1 - radius) - 1.2) < 1e-9, "0.4, not a third: r = " .. r)
   end
 end
-assert(gecko.script():find("gecko.fun_sheet{ surfaces = {" .. wall .. "}, share = 0.5 }", 1, true),
+assert(gecko.script():find("gecko.fun_sheet{ surfaces = {" .. wall .. "}, share = 0.4 }", 1, true),
   gecko.script())
+
+-- Half is too thick for one block: its corners, drawn in from two sides
+-- at once, would meet on the axis and come out of it anywhere — four of
+-- the five blocks inside out, every node at the right radius. It is laid
+-- thinner, and says so.
+rimmed()
+local said = gecko.fun_sheet{ surfaces = { wall }, share = 0.5 }
+assert(said:find("thinner than 0.7071 so that no block turns inside out", 1, true), said)
+assert(gecko.blocking().summary.inverted_blocks == 0, said)
 
 -- Along the wall and the top together: one sheet turning the corner.
 rimmed()

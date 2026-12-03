@@ -750,3 +750,22 @@ fn a_uniform_pillow_wants_a_share_strictly_between_nothing_and_all() {
         assert_eq!(cells(&b), (8, 12, 6, 1), "nothing moved");
     }
 }
+
+#[test]
+fn a_capped_face_is_drawn_in_no_deeper_than_its_own_block_allows() {
+    // A unit cube, its top drawn in by 0.8: most of the block. Capped at a
+    // quarter of the block, 2 × 0.5 × 0.25, it goes 0.25 — the faces a fun
+    // sheet goes on through are capped so, the blocks inside being thinner
+    // than the depth the surface asked for.
+    for (capped, z) in [(true, 0.75), (false, 0.2)] {
+        let mut b = cube();
+        let top = face_at(&b, 2, 1.0);
+        let names: Vec<CellId> = if capped { vec![top.0] } else { vec![] };
+        let pulled = b.pillow_at_capped(&[top], 0.8, &names, 0.25).unwrap();
+        assert_eq!(pulled.len(), 4);
+        for p in pulled {
+            let at = b.position(p.node).unwrap();
+            assert!((at[2] - z).abs() < 1e-12, "capped {capped}: z = {}", at[2]);
+        }
+    }
+}

@@ -246,7 +246,11 @@ pub fn open(lua: &Lua, kernel: Rc<dyn Kernel>) -> mlua::Result<()> {
 
     command(lua, &gecko, &kernel, "smooth", |lua, a| {
         let o = options(lua, &a, 0)?;
-        Ok(with(json!({ "op": "smooth" }), &o, &["rounds", "share"]))
+        Ok(with(
+            json!({ "op": "smooth" }),
+            &o,
+            &["rounds", "share", "method"],
+        ))
     })?;
     command(lua, &gecko, &kernel, "aero_block", |lua, a| {
         let o = options(lua, &a, 0)?;

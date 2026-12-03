@@ -65,9 +65,17 @@ pub fn line(command: &Command) -> String {
         }
         Command::FaceOnSurface { surface } => format!("gecko.face_on_surface({surface})"),
         Command::RemoveFace { face } => format!("gecko.remove_face({face})"),
-        Command::Smooth { rounds, share } => format!(
-            "gecko.smooth{{ rounds = {rounds}, share = {} }}",
-            number(*share)
+        Command::Smooth {
+            rounds,
+            share,
+            method,
+        } => format!(
+            "gecko.smooth{{ rounds = {rounds}, share = {}{} }}",
+            number(*share),
+            match method {
+                crate::Smoother::Cubes => "",
+                crate::Smoother::Laplace => ", method = \"laplace\"",
+            }
         ),
         Command::SmoothMesh { rounds, share, .. } => format!(
             "gecko.smooth_mesh{{ rounds = {rounds}, share = {} }}",

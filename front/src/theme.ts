@@ -195,6 +195,9 @@ export const MAX_SEGMENTS = 60;
 export const SMOOTH_ROUNDS = 5;
 export const MAX_SMOOTH_ROUNDS = 30;
 export const SMOOTH_SHARE = 0.5;
+/** The smoothings of the blocks the kernel knows, by the name it takes. */
+export const SMOOTH_METHODS = ["cubes", "laplace"] as const;
+export type SmoothMethod = (typeof SMOOTH_METHODS)[number];
 
 export interface ViewPrefs {
   theme: Theme;
@@ -242,9 +245,11 @@ export interface ViewPrefs {
   box: { margin: number; snap: number };
   /** How many segments a sheet nobody has set is meshed into. */
   segments: number;
-  /** What a smoothing does: how many rounds, and how far the first of
-   *  them goes. */
-  smooth: { rounds: number; share: number };
+  /** What a smoothing does: how many rounds, how far the first of them
+   *  goes, and which smoothing of the blocks — towards cubes, or each node
+   *  to the middle of its neighbours. A smoothing of the mesh is always the
+   *  first. */
+  smooth: { rounds: number; share: number; method: SmoothMethod };
   /** Whether pillowing a set of blocks lays the layer along their faces on
    *  the outer boundary as well as along the ones between them and the
    *  rest. */
@@ -297,7 +302,7 @@ export const DEFAULTS: ViewPrefs = {
   history: HISTORY_STEPS,
   box: { margin: BOX_MARGIN, snap: SNAP_SHARE },
   segments: SEGMENTS,
-  smooth: { rounds: SMOOTH_ROUNDS, share: SMOOTH_SHARE },
+  smooth: { rounds: SMOOTH_ROUNDS, share: SMOOTH_SHARE, method: "cubes" },
   pillow: { outer: true },
   merge: { angle: MERGE_ANGLE },
   // By their classification to begin with: putting the blocking onto the
@@ -445,6 +450,9 @@ export function loadPrefs(): ViewPrefs {
             ? Math.min(MAX_SMOOTH_ROUNDS, Math.max(1, Math.round(stored.smooth.rounds)))
             : DEFAULTS.smooth.rounds,
         share: within(stored.smooth?.share, 1, DEFAULTS.smooth.share),
+        method: SMOOTH_METHODS.includes(stored.smooth?.method as SmoothMethod)
+          ? (stored.smooth?.method as SmoothMethod)
+          : DEFAULTS.smooth.method,
       },
       nodes: {
         visible:
