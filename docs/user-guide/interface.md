@@ -53,6 +53,11 @@ it.
 The box that turns it off is in **Display → Colors**, beside the triad. Off
 is for a figure.
 
+Where several things are under the pointer, a click takes the **node**, then
+the **edge**, then the **face**: the smallest target first, each being the
+thing you had to aim at to hit it. An edge is reached within a few pixels of
+it, however far away the camera is.
+
 ## Keyboard
 
 `H` or `?` shows the card, which is generated from the same table the keys are
@@ -78,6 +83,7 @@ cannot disagree with the release it was built from.
 | `M`                      | aim at the geometry, or back at the blocks                                    |
 | `B`                      | box the geometry, or the selected surfaces                                    |
 | `K`                      | put the blocking on the geometry                                              |
+| `⇧K`                     | merge what meets smoothly in the geometry, or the selected pieces             |
 | `A`                      | put the selected nodes on the selected entity                                 |
 | `Q`                      | lay a quadrangle on the selected surface                                      |
 | `⇧Q`                     | lay a quadrangle on four corners you click                                    |
@@ -96,6 +102,9 @@ cannot disagree with the release it was built from.
 | `⇧R`                     | smooth the mesh, leaving the blocks as they are                               |
 | `⇧P`                     | o-grid all along that chord                                                   |
 | `⇧C`                     | collapse the chord between the two selected nodes, opposite corners of a face |
+| `E`                      | mesh every block, or take the mesh away                                       |
+| `⇧E`                     | write the mesh out, as VTK                                                    |
+| `=` `-`                  | a segment more or fewer along every sheet nobody has set                      |
 | `⌘Z`                     | take back the last change (ctrl `Z` on a PC)                                  |
 | `Esc`                    | clear the selection                                                           |
 | `⇧Esc`                   | drop the last thing picked, and keep the rest                                 |
@@ -109,6 +118,7 @@ cannot disagree with the release it was built from.
 | `I`                      | internal faces                                                                |
 | `Tab`                    | display: colors, cells, geometry                                              |
 | `,`                      | settings: what the operations do                                              |
+| `;`                      | the script console                                                            |
 | `⇧Tab`                   | hide everything                                                               |
 | `S`                      | save a picture                                                                |
 | `H` `?`                  | the card                                                                      |
@@ -153,14 +163,19 @@ kernel's own constant is what you get when nobody says, and these are
 somebody saying. The ones under *Drawing* never go near the kernel at all —
 they are about the picture.
 
-| Setting        | What it changes                                                                                                                                                                                                                                       |
-| -------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **box margin** | how much room a bounding box leaves round the geometry, as a share of each half-side. 0 rests it exactly on the model, 2% is the default — a box that hugs the model, since pulling its faces onto the surfaces nearby is the first thing done to one |
-| **snap**       | how near a node has to come to a geometric entity to be taken by it, as a share of the geometry's own size. Used by `K` and by a node you drop by hand; 0 means a dropped node stays where you put it                                                 |
-| **segments**   | how many segments a sheet nobody has set is meshed into — see [Meshing](meshing.md)                                                                                                                                                                   |
-| **handles**    | how many pixels across a node of the blocking is drawn, 1 to 24. A target you can hit with a pointer, against a model you can still see                                                                                                               |
-| **edges**      | how many pixels wide an edge of the blocking is drawn, 1 to 8. The wireframe is a ribbon rather than a GL line, which is one pixel wide whatever anybody asks                                                                                         |
-| **steps**      | how far back `⌘Z` can go — see below                                                                                                                                                                                                                  |
+| Setting                                      | What it changes                                                                                                                                                                                                                                       |
+| -------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **box margin**                               | how much room a bounding box leaves round the geometry, as a share of each half-side. 0 rests it exactly on the model, 2% is the default — a box that hugs the model, since pulling its faces onto the surfaces nearby is the first thing done to one |
+| **snap**                                     | how near a node has to come to a geometric entity to be taken by it, as a share of the geometry's own size. Used by `K` and by a node you drop by hand; 0 means a dropped node stays where you put it                                                 |
+| **merge within**                             | how far from smooth two curves or two surfaces may meet and still be merged by `⇧K` — see [Geometry](geometry.md#merging-pieces-of-it)                                                                                                                |
+| **smoothing**, **…by**                       | how many rounds `R` and `⇧R` run, and how far each one goes — see [Smoothing](smoothing.md)                                                                                                                                                           |
+| **smoother**                                 | what `R` does: every block towards a cube, or each node to the middle of its neighbours — see [Smoothing by averaging](smoothing.md#smoothing-by-averaging)                                                                                           |
+| **pillowing blocks takes their outer faces** | whether `P` on picked blocks lays the layer along their faces on the outside as well — see [Pillowing](pillowing.md)                                                                                                                                  |
+| **segments**                                 | how many segments a sheet nobody has set is meshed into — see [Meshing](meshing.md)                                                                                                                                                                   |
+| **degree**                                   | the degree every block is built at, 1 to 8: 1 for straight edges, more for NURBS that follow the geometry — see [Curved blocks](curved.md)                                                                                                            |
+| **handles**                                  | how many pixels across a node of the blocking is drawn, 1 to 24. A target you can hit with a pointer, against a model you can still see                                                                                                               |
+| **edges**                                    | how many pixels wide an edge of the blocking is drawn, 1 to 8. The wireframe is a ribbon rather than a GL line, which is one pixel wide whatever anybody asks                                                                                         |
+| **steps**                                    | how far back `⌘Z` can go — see below                                                                                                                                                                                                                  |
 
 Both shares are of the model rather than lengths, because a tolerance in
 millimeters is right for exactly one geometry.

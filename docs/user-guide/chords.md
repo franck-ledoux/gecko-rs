@@ -11,8 +11,8 @@ face and hold `⇧`, and the chord through it lights up.
 
 ## What the walk is
 
-In at a face, out at the face opposite, across β₃ into the next block, and
-again. It stops in two ways:
+In at a face, out at the face opposite, through it into the block glued on
+the other side, and again. It stops in two ways:
 
 - at the **boundary**, where nothing is glued on to go to. The walk goes both
   ways from the face it was asked about, so a chord ending at two boundaries
@@ -39,6 +39,10 @@ Select a face and press `⇧Del`. Every block the chord crosses goes, one
 was glued to comes out closed again. A chord taken out of the middle of a
 blocking leaves a **tunnel** with sound walls, not a hole needing repair.
 
+![A slab of three by three blocks.](img/chord-slab.png){ width="49%" } ![The row through its middle removed: a tunnel.](img/chord-removed.png){ width="49%" }
+
+*A slab of nine blocks, and the chord through the middle of its left side removed.*
+
 From a script:
 
 ```lua
@@ -57,6 +61,10 @@ space, so a cross-section of the chord goes from one block to five.
 
 That is the o-grid — the pattern for putting a boundary layer round a hole, or
 for getting a decent mesh out of a cylinder.
+
+![Three by three by three blocks seen end on, the middle row wrapped in an o-grid.](img/chord-ogrid.png)
+
+*The middle row of a 3 × 3 × 3 grid, end on, after `⇧P`: each of its blocks is now five.*
 
 ```lua
 gecko.pillow_chord(face, block)
@@ -91,6 +99,13 @@ diagonal, and the blocks either side of them are glued face to face. A
 side on the outside closes onto its partner, which is on the outside
 afterwards. In a section, every quadrangle of the chord folds along a
 diagonal.
+
+![The slab from above: nine blocks.](img/chord-slab-top.png){ width="49%" }
+![The middle block collapsed along the diagonal of its top face.](img/chord-collapsed-top.png){ width="49%" }
+
+![The slab after the collapse: eight blocks, one piece.](img/chord-collapsed.png)
+
+*A slab of 3 × 3 blocks from above, before and after collapsing the chord through the middle block's top face along its diagonal from (1, 1, 1) to (2, 2, 1). The slab is one block high, so the chord is that block alone: it goes, the two corners of the diagonal become one node halfway — at the top and at the bottom — and the blocks round it close onto each other two by two, still one piece.*
 
 Each pair of nodes made one goes where the model lets it:
 

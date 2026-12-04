@@ -11,6 +11,12 @@ settings panel sets it, from 1 to 8, and so does `gecko.set_degree(p)`; it
 is one step of undo, and the mesh is dropped, being of the blocks it was
 made from.
 
+![A cylinder's blocks from above at degree 1: straight edges, the wall a square of chords.](img/mesh-cylinder-blocks-top.png){ width="49%" } ![The same blocks at degree 3: the outer edges follow the circle.](img/curved-cylinder-blocks-top.png){ width="49%" }
+
+*The same five blocks round a cylinder, from above, at degree 1 and at degree 3.*
+
+![The mesh of the curved blocks from above: every cell along the wall follows it.](img/curved-cylinder-mesh-top.png)
+
 ## Edges
 
 An edge on nothing is its chord, raised to the degree — straight still, but

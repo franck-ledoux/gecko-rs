@@ -109,123 +109,73 @@ ever loaded.
 
 ## Welding two blocks
 
-Gluing is a 3-sew, and two facts about honeycomb shape how it is done.
+Gluing **welds** two free faces into one face that both blocks name
+(`Blocking::weld`). Nothing is left to keep in agreement afterwards,
+because nothing is in two places: a face has none, one or two sides, its
+`nodes` are wound as side 0 sees them, and side 1 reads the same list
+backwards. The orientation of a weld comes out right without a twist
+stored anywhere.
 
-**`Vertex3::merge` is the average.** Sewing two faces that are apart would
-leave the shared corners half way between them. So the second face is moved
-onto the first *before* the sewing, and the average is then of two points
-that already coincide. The rule — the first face wins — is settled where it
-belongs rather than by reaching into a merge policy that is the map's.
+The one decision in it is the corner correspondence, `best_pairing`, kept
+pure and apart for that reason. A glue is necessarily
+orientation-reversing, which leaves four candidates, and the one that moves
+the corners least wins. Ties go to the lowest turn, because both hosts ship
+these bytes and compare them.
 
-**`three_sew_tx` walks the face orbit itself**, β₁ down one side and β₀ up the
-other, so one call links all four pairs and merges the faces, edges and
-vertices along the way. It also refuses a pair of darts whose directions are
-not opposed — a useful guard, but a partial one: its own comment says it
-checks only the argument darts, so a half turn would pass. Choosing the
-corner correspondence is entirely ours.
-
-That choice is `best_pairing`, kept pure and apart because it is the only part
-with a decision in it. A glue is necessarily orientation-reversing, which
-leaves exactly four candidates, and the one that moves the corners least wins.
-Ties go to the lowest turn, because both modes ship these bytes and compare
-them.
+**Every pair of corners is decided before a node moves**: where the welded
+node goes — halfway, or where a frozen one already is — and what it is on:
+the one entity, or what the two have in common, or, when they share
+nothing, the more constrained of the two, reported back as unmet. A glue
+that is refused leaves the blocking exactly as it was, and the only way to
+promise that is to find everything out first. What a user sees of it is in
+[where the seam ends up](../user-guide/gluing.md#where-the-seam-ends-up).
 
 ## Cutting a sheet
 
-`CMap3` has no split of any kind — not of an edge, a face or a volume — so a
-sheet cut is dart surgery, in three passes over the whole sheet: every edge,
-then every face it crosses, then every block.
+A sheet is cut **whole**, never block by block: cutting one block and then
+its neighbour would leave their shared face half cut in between, and
+nothing downstream could tell that state from a mistake. `split_sheet`
+goes in three steps.
 
-Whole sheet at a time, not cell by cell. Cutting one block and then its
-neighbor would leave their shared face half cut in between, and nothing
-downstream could tell that state from a mistake.
+**The new nodes and the halves of every edge first.** All three inherit
+what the edge was classified on, and the node is the load-bearing one: an
+edge lying along a curve is cut into two edges along that curve and a
+point on it, which the session projects, this crate having no idea where
+the curve goes. Both halves keep the edge's segment count. They are
+registered as the halves of their edge before it is forgotten, so that
+everything built afterwards finds them rather than making a third copy.
 
-**An edge is a ring of darts**, one per face-side around it, and every one
-becomes two. The β₂ and β₃ partners are then re-paired *crosswise*: if `d`
-runs A→B its partner runs B→A, so after the cut `d` is A→P and the partner's
-new half is P→A — those two go together. Pairing the originals again would
-join A→P to B→P, which share no edge at all.
+**Then what the cut makes, read off the structure as it stands.** Every
+block and every loose face the sheet crosses is worked out before any of
+them is touched. A block is crossed along the four edges of one of its
+axes, or the sheet does not close and the cut is refused. A face of a patch
+has no block to cut, and cutting it in two is the whole of the job: in two
+dimensions a cut is finished when the faces are.
 
-**A face is cut by the half it keeps.** Which of the two new darts belongs to
-which half is decided by the sheet's own direction: the half entered from a
-`from` node is the `from` half. That is what lets the block split know which
-of its quadrangles are above the cut and which below, without any geometry.
-
-**A block is closed off along its ring of new edges.** Until then its two
-halves are still joined, by the β₂ pairing each ring edge's two darts across
-its own face. The cut face goes between them, β₃ to itself, which is what two
-blocks sharing a face are.
-
-### Why the raw setters
-
-`link` and `unlink` are not the per-dart operations they look like.
-`one_link` also links the β₃ mirror, to keep β₃∘β₁ = β₀∘β₃; `three_link`
-walks whole faces and refuses a pair of different lengths. Both are right for
-editing a finished map and wrong during surgery: halfway through a split the
-two sides of a face genuinely are different lengths, and the mirror is
-something the surgery already knows how to wire. Judged by those operators,
-every intermediate state is invalid — which is how the first attempt failed,
-with `AsymmetricalFaces` on a map that was simply not finished yet.
-
-So the wiring is set outright with `set_beta`, and a coherence check in the
-tests verifies afterwards what those operators would have checked throughout:
-β₀ undoes β₁, β₂ and β₃ are involutions, and each joins the same two nodes
-the other way round.
+**Then out with the old, before in with the new.** A cap the sheet does not
+cross is shared with the block being replaced, and a face cannot have three
+sides; detaching first is also what keeps such a cap the right way round.
+Both halves of a block are in whatever groups it was in.
 
 ## Naming a cell
 
-A combinatorial map names its cells by darts: `vertex_id`, `edge_id` and the
-rest all return the smallest dart of an orbit. That is cheap, and it is what
-topological code wants — and it is useless as a name to hold on to, because
-every insertion and removal rewrites it.
+A cell's name, a `CellId` (`crates/gecko-core/src/ids.rs`), is **its slot in
+an arena and the generation it was packed with**: the slot times 256, plus
+the generation — which is why the blocks of a new session are named 0, 256,
+512 and on. An arena never compacts, so nothing is ever renamed: a name
+handed to the page, to a script or to the undo stack goes on meaning the
+same cell for as long as it exists.
 
-So cells carry names of their own, and there are two because they answer two
-different questions (`crates/gecko-core/src/ids.rs`):
+A slot can be reused, and its generation goes up when it is. A name packed
+with an older generation then answers **no such cell**, never a different
+one; a slot that reaches generation 255 retires rather than going back on
+the free list, so the pathological case costs a slot and not a wrong
+answer. Resolving a name is a lookup, not a scan.
 
-**`CellId`** — a name a cell keeps for as long as it exists, unique among cells
-of its dimension and never reused. This is what a caller holds between
-operations. It is deliberately **cleared on a split**: what comes out of a split
-is a new cell with a new name, not a second claimant to an old one.
-
-**`CornerKey`** — which *corner* a node is, as against which node it is. A map
-splits a node's attribute when the vertex orbit behind it comes apart; deleting
-a neighboring block does that. Nothing was cut in two — geometrically, and to
-the cells that had it, it is still the same corner — so the key is **copied
-across** while the `CellId` is cleared.
-
-Both are taken straight from GECKO's `CellData.h`. The problem is not specific
-to CGAL: it is inherent to identifiers derived from darts, and honeycomb has it
-too.
-
-!!! danger "Resolving a name is a scan"
-    `Blocking::node_by_id` walks the vertices. An index kept *across*
-    operations would have to be invalidated by every topological change, and
-    getting that wrong is silent — so there is none.
-
-    Which makes **one of these inside a loop over cells** the standard way
-    to make this project slow, and it is silent too: everything still
-    answers correctly. It has happened twice. The second time, `stats` and
-    `nodes` resolved a name per cell to report what each was classified on,
-    and a single refresh of sixty-four blocks took nine seconds.
-
-    The cure both times was the same: read what is wanted in **one pass**
-    over the map. `nodes_in_full`, `edges`, `census`, `reclassify`
-    and `classify_nodes` exist for that reason, and `BlockFace` carries
-    what its face is classified on rather than leaving the caller to look
-    it up. The reads are what a script calls in a loop, so a scan put
-    back among them is felt immediately.
-
-    Where it started to matter is inside one operation. A sheet cut resolves
-    every edge of the sheet, and a scan each made the whole thing quadratic:
-    on a 125-block grid a cut took 1240 ms and a sheet removal 8408 ms. Both
-    now build one `edge_index()` at the top of the operation and look names
-    up in it, which is safe because nothing is renamed while they run, and
-    both came down to about 77 ms.
-
-    The other half of that removal was naming. `remove_sheet` used to call
-    `assign_missing_ids()` once per block it removed, which walks the whole
-    map each time. The private `drop_volume` is the quiet primitive, and the
-    naming pass runs once at the end.
+Before 0.2.0 a cell had two names, because a combinatorial map names its
+cells by darts and splits a node's attribute when the orbit behind it comes
+apart. [The cellular block structure](cellular.md) is the account of why
+that went.
 
 ## Going back
 
@@ -235,32 +185,26 @@ geometry handle and the rebasing origin; the session keeps the last few in a
 `VecDeque`, pushes one before any command that turns out to have changed
 something, and pops one on `Command::Undo`.
 
-`CMap3` is not `Clone`, and its `serialize` is one-way — there is no reader,
-and none that would know about our attributes. So `Blocking::snapshot` writes
-the copy out by hand. That is less of an imposition than it sounds: the map is
-four things — the β functions, the vertex positions, the attribute storages
-and the record of which darts are in use — and all four can be read and
-written from outside. Nothing is re-sewn and nothing is re-derived. Darts are
-allocated in runs of used and unused so that **each one lands on its own
-number**, β is set before anything that hangs off it, the attributes are
-copied cell by cell, and the name counters come across as they stand.
+A state is a copy. `Blocking::snapshot` is the four arenas cloned — the
+derived caches, what climbs from a node to its edges and on, are left behind
+to be rebuilt on demand — and the names come back as they were, because a
+name is a slot.
 
 !!! note "Why not replay the commands"
     The obvious alternative is to keep the journal and replay it from the
     start, which this crate is unusually well set up for: every change is a
     `Command`, and a session is exactly the sum of the commands applied to
-    it. It would even come back with the same names, because the dart
-    allocator and the name counters are deterministic functions of the
-    command sequence.
+    it. It would even come back with the same names, because the arenas
+    hand out slots deterministically for a given sequence of commands.
 
     Two things decide against it. The first is cost, in the wrong place: a
-    copy is O(darts) and happens once per command — about 9 ms before a cut
-    that itself takes 80 ms at fifty blocks — while a replay is O(the whole
-    session) per undo, and so gets slower the longer you have been working,
-    which is precisely when you most want to take something back.
+    copy is proportional to the blocking and happens once per command, while
+    a replay is proportional to the whole session per undo, and so gets
+    slower the longer you have been working — which is precisely when you
+    most want to take something back.
 
     The second is that the replay is only right while every operation is
-    deterministic down to the order darts come out in. It is today. An
+    deterministic down to the order it hands out names in. It is today. An
     earlier prototype's `HashSet` in the gluing is why there is a
     cross-mode byte-comparison test, and that is the kind of change that
     would silently make a replay land somewhere else. A copy does not care.
@@ -269,8 +213,7 @@ copied cell by cell, and the name counters come across as they stand.
     a client holds between operations — the selected face, the lit sheet —
     and a model that came back renumbered would leave every one of them
     meaning something else, or nothing. The copy gets that structurally
-    rather than as a consequence of determinism, which is the whole reason
-    it is worth writing out by hand.
+    rather than as a consequence of determinism.
 
 Two things are deliberately **not** on the stack. `Command::Undo` itself
 leaves no state behind — an undo that remembered what it undid would be a
@@ -286,20 +229,24 @@ back still moves `geometry_generation` **forwards**: the number means "not the
 one you last drew", and a client that saw it fall would have no reason to
 trust it the next time it rose.
 
-## What an attribute may hold
+## What a cell holds
 
-`honeycomb_core::attributes::AttributeUpdate` requires `Copy`, so nothing of
-variable size can live in an attribute — no list of classification targets, no
-vector of control points.
+Each of the four arenas holds plain structs of a fixed size
+(`crates/gecko-core/src/blocking.rs`):
 
-That constraint is not in the way, it *is* the design: an attribute carries only
-a stable name, and everything that grows hangs off that name in tables beside
-the map. GECKO arrived at the same arrangement for its own reasons.
+| cell  | what it holds                                                                                                          |
+| ----- | ---------------------------------------------------------------------------------------------------------------------- |
+| node  | where it is, what it is on, whether it is frozen, and when it was made                                                 |
+| edge  | its two nodes, its segment count and grading, what it is on, and whether it is free of the geometry                    |
+| face  | its four nodes and four edges, its two sides — a block and the slot it has the face in, or nothing — and what it is on |
+| block | its eight nodes, twelve edges and six faces, and the groups it is in, one bit each                                     |
 
-The `merge` and `split` behavior is the whole contract with the map, so it is
-spelled out rather than defaulted: a merge keeps one existing name (it creates
-no cell, so it must consume no new name); a split clears both and leaves them
-for `assign_missing_ids`.
+What grows does not live in a cell: an edge's curve, a face's patch and a
+block's volume at a degree above 1 are kept by the session beside the
+blocking, keyed by name and stored as differences from what the cell would
+be by default ([shapes kept as differences](#shapes-kept-as-differences));
+so are the names of the groups and the composites of the geometry. A cell
+carries only what is fixed in size, and everything else hangs off its name.
 
 ## The view buffer
 
@@ -663,12 +610,12 @@ blocking it lies in**:
 | `Face(cell, a, b)`      | a point inside a block face, on **that face's** lattice                  |
 | `Inside(cell, i, j, k)` | a point inside a block, which belongs to nobody else                     |
 
-Cells are shared by construction, which is what the combinatorial map is
-for, so the sharing of nodes falls out of the naming. There is no tolerance
+Cells are shared by construction — two blocks glued along a face name the
+same face — so the sharing of nodes falls out of the naming. There is no tolerance
 in the mesher.
 
-The lattice of a face is read off the face's **own** β₁ cycle rather than
-either block's, which is what makes the two agree: the blocks either side
+The lattice of a face is read off the face's **own** corners, in the order
+its side 0 winds them, rather than either block's, which is what makes the two agree: the blocks either side
 see it wound opposite ways, and `Quad::of` undoes the turn and the
 reflection by the one thing both agree about — which corner is which. The
 divisions in it are exact, a side of a face running along one axis of the
@@ -794,6 +741,19 @@ to damp jitter from a tracked controller. With a mouse that means the node
 lands wherever the easing had got to rather than where you pointed, so
 `dragDeltaRatio` is set to 1. Placing a vertex is exactly the case where "close
 to where you meant" is not good enough.
+
+### A lit sheet is a ribbon
+
+WebGL caps `lineWidth` at one pixel whatever is asked of it, so a lit sheet
+is a ribbon built as geometry rather than a line drawn fatter, drawn with
+the blocking rather than over it so that depth hides it.
+
+Its width is in pixels: Babylon's `sizeAttenuation` reads the opposite way
+round from what it sounds like — **off** means the width is in scene units,
+so the ribbon shrinks into the distance like the model does, and **on**
+means pixels. A sheet is something being shown rather than part of the
+model, so it wants pixels; in scene units its thickness was a reading of how
+far away the camera happened to be, and every recentring changed it.
 
 ## Two cameras
 

@@ -170,13 +170,10 @@ documentation toolchain, not a dependency of anything that ships.
 
 ## Always `--release`
 
-A debug build of the kernel is **eight to fifteen times slower**, and it is
-not a constant you can ignore: a combinatorial map finds a vertex by taking
-the smallest dart of its orbit, so everything that reads the model walks
-darts, and nothing in that is optimised away at `opt-level=0`.
-
-Measured on a fifty-block model: a refresh — one view buffer and one stats —
-takes about 30 ms built with `--release` and about 350 ms without.
+A debug build of the kernel is several times slower, and it is not a
+constant you can ignore: the smoothers, the meshing and the reads that
+scripts call in loops are all arithmetic over every cell, none of it
+optimised at `opt-level=0`.
 
 It matters for `gecko run`, where the kernel is in the binary. For `gecko`
 serving the page it does not: the work happens in the tab, in wasm built by

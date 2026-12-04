@@ -151,6 +151,14 @@ Averaging first, then a round of the other to square the blocks up, is the
 way to use it. At a degree above 1 it moves the corners only, and each
 cell's shape follows them as it does a move.
 
+![The pipe with a branch, in section at z = 0, before smoothing.](img/smooth-branch-before.png){ width="49%" } ![After eight smoothings towards cubes.](img/smooth-branch-cubes.png){ width="49%" }
+
+![After eight smoothings by averaging.](img/smooth-branch-laplace.png){ width="49%" } ![Averaged, then one smoothing towards cubes.](img/smooth-branch-laplace-cubes.png){ width="49%" }
+
+*The pipe with a branch in section at z = 0, its cuts a little off the middle: as built; smoothed towards cubes; smoothed by averaging; and averaged, then squared up. Below, its mesh.*
+
+![The mesh of the pipe with a branch, averaged then squared up.](img/smooth-branch-mesh.png)
+
 ## Smoothing the mesh
 
 `R` smooths the **blocking**: a few dozen corners, each block towards a

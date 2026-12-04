@@ -48,6 +48,12 @@ On a cylinder, boxed, its box's corners on the rims, a sheet along the
 wall puts the four inner corners on one smaller circle; with the top too,
 the corners round the top go as far below it as they are in from the wall.
 
+![The cylinder from above, boxed: one block, its corners on the rims.](img/fun-cylinder-before.png){ width="49%" } ![The same with a sheet along the wall: four blocks round a smaller box.](img/fun-cylinder-wall.png){ width="49%" }
+
+*From above: the boxed cylinder, and a 1-fun sheet along its wall. Below, in section, the sheet along the wall and the top together, turning the corner.*
+
+![A section through the cylinder with a sheet along its wall and top.](img/fun-cylinder-wall-top.png)
+
 ## When it cannot end on the surface: a 2-fun sheet
 
 At each edge of its border the sheet ends on the face of the outer
@@ -74,6 +80,14 @@ On an L of three cubes:
 | the bottom under the right cube | a quarter turn up between the cubes — flush, nothing straight — then straight up to the floor |
 | the bottom under the left cube  | up between the cubes, then under the tower: straight up would end flush with its wall         |
 | both halves of the bottom       | stays on them: a 1-fun sheet, its border convex all round                                     |
+
+![The L of three cubes, in section.](img/fun-step.png)
+
+![Along the floor of the step: straight on under the tower.](img/fun-step-floor.png){ width="49%" } ![Along the bottom under the right cube: up between the cubes.](img/fun-step-right.png){ width="49%" }
+
+![Along the bottom under the left cube: up, then under the tower.](img/fun-step-left.png){ width="49%" } ![Along both halves of the bottom: a 1-fun sheet.](img/fun-step-bottom.png){ width="49%" }
+
+*The L in section, then each row of the table in turn: the floor of the step, the bottom under the right cube, under the left one, and both halves of the bottom.*
 
 The depth is still the surface's: `share` of the blocks along it,
 averaged over its faces alone.
@@ -118,6 +132,10 @@ the faces of the model on its own side, its nodes sliding on them.
 | a flat curve, two blocks round each edge | starts from the face between them, one sheet each side                                                                                       |
 | a convex curve, one block round an edge  | refused: no face between blocks to start from — split the blocks first                                                                       |
 | a concave curve, three blocks round it   | refused: the face nearest the middle is flush with one side, which that sheet could not end on — cut the blocks so that one splits the angle |
+
+![Two cubes side by side on the twin model, in section.](img/fun-twin.png){ width="49%" } ![The pair of 3-fun sheets round the curve where the two bottoms meet.](img/fun-twin-pair.png){ width="49%" }
+
+*Two cubes on the twin model, and the pair laid round the curve between their bottoms: one sheet each side of the face between the cubes.*
 
 A pair that runs into somewhere it cannot go on — on the L, up between the
 cubes into the corner of the step — is refused, and nothing is left of it.

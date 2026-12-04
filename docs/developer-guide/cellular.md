@@ -11,7 +11,7 @@ Two things drive it, and they are not the same thing:
 - **a block is going to carry a curve, a surface and a volume of its own**,
   and a cell that has no lasting identity cannot carry anything.
 
-## What it costs today, measured
+## What the map cost, measured
 
 Not estimated. A counting allocator around `Blocking`, on a 7x7x7 grid of
 blocks built by eighteen `split_sheet` calls:
@@ -41,7 +41,7 @@ Two consequences worth stating plainly, because they decide what follows:
   `MAX_HISTORY_STEPS` is 50, and a measurement with five steps taken shows
   exactly x6.0. Ten thousand blocks is therefore **1.17 GB**, not 200 MB.
 
-## What it costs now, measured the same way
+## What the cells cost, measured the same way
 
 `tests/footprint.rs`, the same counting allocator and grids cut out of one
 block by `split_sheet`, run over each engine in turn while both were still

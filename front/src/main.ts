@@ -3185,7 +3185,7 @@ async function boot() {
    *  kernel: in station mode two tabs on one session each have their own. */
   function recenter() {
     viewer.frameAll();
-    say("view recenterd");
+    say("view recentered");
   }
 
   /**

@@ -110,15 +110,27 @@ shorthand for a call with one table.
 | `gecko.rename_group(name, to)`, `gecko.drop_group(name)`                 |                                                                                               |
 | `gecko.reset()`                                                          | an empty session: no blocks, no geometry, no mesh — one step of undo                          |
 
-And the reads, each a plain table: `nodes()`, `edges()`, `faces()`,
-`blocks()`, `groups()`, `entities()`, `stats()`, `quality(metric)`,
-`fidelity{ tolerance = 0.25 }`, `sheet(edge)`,
-`sheet_cells(edge)`, `chord(face, block)`, `vtk()`, `script()`,
-`edge_curves()`, `face_patches()`, `block_volumes()`, `curved_quality()` — and, to
-plan a blocking from, `geometry()`, `polyline(curve)` and
-`closest(point)`: what each entity of the geometry is, in numbers. A
-picture is `render("view.png", { … })`, from a terminal. Both are in
-[Scripts run by programs](programs.md).
+And the reads, each a plain table:
+
+| read                                                 | what it gives                                                                                 |
+| ---------------------------------------------------- | --------------------------------------------------------------------------------------------- |
+| `nodes()`, `edges()`, `faces()`, `blocks()`          | every cell: its id, where it is, what it is on                                                |
+| `stats()`                                            | the counts                                                                                    |
+| `groups()`                                           | each group: `name`, `blocks`, whether it is `written` to the VTK                              |
+| `entities()`                                         | every entity of the geometry, `{dim, tag}`                                                    |
+| `sheet(edge)`                                        | the sheet through an edge: its `edges`, `blocks` and `segments`                               |
+| `sheet_cells(edge)`                                  | the same sheet cell by cell — `nodes`, `edges`, `faces`, `blocks`, and the blocks `beside` it |
+| `chord(face, block)`                                 | the chord through a face: its `blocks` and the `edges` along it                               |
+| `quality(metric)`, `fidelity{ tolerance = 0.25 }`    | the mesh measured: see [Meshing](meshing.md#how-good-it-is)                                   |
+| `edge_curves()`, `face_patches()`, `block_volumes()` | at a degree above 1, each curved edge, face and block: degree, control points, knots, weights |
+| `curved_quality()`                                   | the curved blocks measured: see [Curved blocks](curved.md#is-it-sound)                        |
+| `vtk()`                                              | the mesh as VTK text, or `nil` with none                                                      |
+| `script()`                                           | the session written out as Lua                                                                |
+| `geometry()`, `polyline(curve)`, `closest(point)`    | what each entity of the geometry is, in numbers — to plan a blocking from                     |
+| `blocking()`                                         | the whole structure and what is wrong with it                                                 |
+
+A picture is `render("view.png", { … })`, from a terminal. The last two
+rows and `render` are in [Scripts run by programs](programs.md).
 
 ```lua
 for _, node in ipairs(gecko.nodes()) do

@@ -276,6 +276,16 @@ corners — take the same **show / color by / opacity** controls, and no
 shrink. They are on that page rather than this one, because what the tags mean
 is the larger half of the story.
 
+## A lit sheet
+
+A [sheet](sheets.md) you have clicked is drawn **thickened**, along the
+edges the wireframe draws and nowhere else: what is in front of it hides
+it, and the faces it lies behind tint it, which is what tells you where it
+runs through the model. A group hidden or a layer looked at alone hides
+that part of the sheet too. Its width is in pixels, so it reads the same
+close up and from across the model, and the marks a cut is aimed with are
+drawn with it.
+
 ## Node handles
 
 The spheres marking nodes keep a **constant size on screen**, whatever the zoom

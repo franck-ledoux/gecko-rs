@@ -30,6 +30,13 @@ gecko --help
 was started in, so start it where your `.msh` files are and
 `gecko.load_geometry("cylinder.msh")` works in the console.
 
+| option       | what it does                                                       |
+| ------------ | ------------------------------------------------------------------ |
+| `--port <n>` | serve on this port rather than one the system picks                |
+| `--no-open`  | serve, but do not open a browser — to open the address it prints   |
+| `run x.lua`  | run a script with no browser at all                                |
+| `--json`     | with `run`: one JSON report on stdout, see [programs](programs.md) |
+
 ## Working on it
 
 ```bash

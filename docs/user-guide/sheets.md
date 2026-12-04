@@ -1,21 +1,50 @@
 # Sheets
 
-A **sheet** is a layer of hexahedra running through the model. It is the thing
-a sheet cut will split, so before there is a cut there is this: click an edge
-and the whole sheet through it lights up.
+A **sheet** is a layer of blocks running through the blocking, and any edge
+crossing that layer names it. It is what a cut splits in two and what a
+removal takes out, so the first thing to know is which blocks a given edge
+reaches.
 
-## What the closure is
+**Click an edge**, and the whole sheet through it lights up: every edge of
+it, thickened. The readout says how many edges it runs along and **how many
+blocks** it covers — a sheet that turns a corner through a glued neighbour
+can reach further than it looks. Click the edge again, press `Esc`, or click
+the background to put it out.
 
-The sheet through an edge is the transitive closure of *the opposite edge in a
-quadrangle*. On a lone block that is the four edges parallel to the one you
-named, and cutting it would halve the block. Across glued blocks it runs on
-through them.
+## Which edges make a sheet
 
-Two glued cubes show both cases at once. An edge lying **in the seam** has a
-sheet of six: four in each block, sharing the two that lie in the seam itself.
-An edge **across** the seam has a sheet of four — the shared face is
-perpendicular to it and has no edge parallel to it, so the sheet stays in the
-block it started in.
+Start from the edge you picked. In each face that holds it, take the edge
+**opposite** it in that face; then the edges opposite those, in every face
+that holds them; and so on, until no new edge turns up. The edges found are
+the sheet's edges — four in each of its blocks, all running the same way,
+shared where two blocks meet — and the blocks they run through are the
+sheet's blocks.
+
+On a single cube, the edge you pick and the three parallel to it: four
+edges, and cutting the sheet halves the cube.
+
+![One cube: the edge picked and the three parallel to it, lit.](img/page-sheet-cube.png){ width="49%" }
+
+Two cubes glued side by side show how a sheet goes on, or does not, through
+the face they share:
+
+- an edge **in the shared face** is held by faces of both cubes, so the
+  walk crosses into the second: six edges, four in each cube with the two
+  in the shared face counted once — a layer of both cubes;
+- an edge **across** the shared face is held by no face of the other cube:
+  the shared face has no edge running that way. Four edges, and the sheet
+  stays in its own cube.
+
+![Two cubes, an edge in the shared face: the sheet crosses both.](img/page-sheet-two-seam.png){ width="49%" }
+![Two cubes, an edge across the shared face: the sheet stays in one.](img/page-sheet-two-across.png){ width="49%" }
+
+In a grid, one edge names a whole layer: in 3 × 3 × 3 cubes, an edge across
+the middle layer lights its nine blocks, and only those. A sheet can also close
+into a **ring**: round the o-grid of a [chord](chords.md#an-o-grid-along-a-chord)
+the four blocks of the ring make one sheet with no end.
+
+![Three by three by three cubes: one edge lights the nine blocks of its layer.](img/page-sheet-grid.png){ width="49%" }
+![An o-grid seen from above: the sheet of its four ring blocks closes on itself.](img/page-sheet-ring.png){ width="49%" }
 
 ## Why the direction matters
 
@@ -29,60 +58,12 @@ round the cycle.
 
 Getting that wrong does not fail. It cuts alternate cells at `t` and `1 − t`,
 and the sheet comes out as a concertina: something you notice by counting, not
-by looking. Which is why the direction is carried through the walk, why it is
-computed by a function of four numbers with no map in sight, and why it is
-tested on its own.
+by looking. Which is why the direction is carried through the walk, from face to face,
+and why it is tested on its own.
 
 A sheet that comes back to an edge it has already seen and disagrees about
 which way round it runs is not orientable — it meets itself. That is refused,
 and said, rather than cut badly.
-
-## Clicking
-
-Clicking priority is **node, then edge, then face**: smallest target first,
-each being the thing you had to aim at to hit it. Lines are one pixel wide, so
-an edge is picked within a few pixels of one, a tolerance kept constant on
-screen however far away you are.
-
-The sheet is drawn **thickened**, and with the blocking rather than over it:
-a sheet runs *through* the model, so what is in front of it hides it and the
-faces it lies behind tint it. That is what tells you where it runs. Drawn
-over everything — which is what it used to be — a sheet at the back of a
-hundred blocks reads exactly like one at the front.
-
-It also stops where the picture does. A sheet runs through the whole model
-and a filter — a group hidden, or one layer being looked at — shows part of
-it; lit over the part that is off screen, it is a thread hanging in the air
-beside what you are working on. It is lit over the edges the wireframe
-draws, and nowhere else, and the marks a cut is aimed with go with it.
-
-The marks go with it for depth, too: they are drawn with the blocking, a
-little in front of the sheet they lie along, so a cut aimed at the far side
-of the model reads as the far side.
-
-Thick is not a line. WebGL caps `lineWidth` at one pixel whatever is asked of
-it, so the lit sheet is a ribbon built as geometry rather than a line drawn
-fatter. Its width is a share of the screen, not of the model, so a sheet
-reads the same whether you are up against it or looking at the whole thing
-from across the room.
-
-!!! note "Which kind of width, and the name that gets it backwards"
-    Babylon's `sizeAttenuation` is the switch, and it reads the opposite way
-    round from what it sounds like: **off** means the width is in *scene
-    units*, so the ribbon shrinks into the distance like the model does, and
-    **on** means a width in pixels. A sheet is something you are being shown
-    rather than part of the model, so it wants pixels — off, the ribbon's
-    thickness is a reading of how far away the camera happens to be, and
-    since `F` moves the camera, every recentring changed it.
-
-The readout says how far the sheet reaches: how many edges it runs along,
-and **how many blocks** it covers. Only the edges are lit, and a sheet that
-turns a corner through a glued neighbor can reach further than it looks —
-the count is there to be read before removing anything.
-
-Clicking the same edge again puts it out, as does `Esc`, as does clicking the
-background: with nothing at all under the pointer, a click lets go of
-whatever was held, sheet or faces alike.
 
 ## Cutting
 
@@ -94,8 +75,8 @@ start up to the cut in one, beyond it in the other. The join between the two
 *is* the plane. One edge would not be enough — what the parameter does to the
 rest of the sheet is the thing worth seeing before committing to it.
 
-Pressing and letting go without moving selects the sheet rather than cutting
-it. A cut cannot be undone, and a click is cheap to make by accident.
+Pressing and letting go without moving lights the sheet rather than cutting
+it: a click is cheap to make by accident. A cut is one step of undo.
 
 The parameter is clamped just short of either end: a cut at 0 or 1 is not a
 cut, and the kernel refuses it.
@@ -109,6 +90,10 @@ gecko.split_sheet(edge, 0.25)
 gecko.stats()   -- {nodes = 12, edges = 20, faces = 11, blocks = 2}
 ```
 
+![Eight cubes in a 2 × 2 × 2 grid.](img/sheet-grid.png){ width="49%" } ![Its bottom sheet cut in two: four blocks become eight.](img/sheet-split.png){ width="49%" }
+
+*A cut goes through the whole sheet: every block of the bottom layer of a 2 × 2 × 2 grid is cut at the same height.*
+
 ## Taking a sheet out
 
 The bin button, or `Del`, with a sheet lit: the whole layer of blocks goes,
@@ -119,25 +104,16 @@ closes from both sides rather than one being dragged onto the other. A cap
 with nothing behind it is a cap on the model's surface — there is nothing to
 close against, so the model simply loses that layer.
 
-Which face meets which is a question about the map, not about where
-anything is. From a dart of one cap, crossing into the lateral face beside
-it and out the far side lands on the cap at the other end, on the matching
-edge; the β₃ of both is the pair the neighbors are sewn along, read before
-the layer goes.
+Which face meets which is a question about the blocks, not about where
+anything is. Each block of the layer has two caps, the faces the sheet does
+not cross, and its edges across the layer say which corner of one cap
+answers to which of the other. All of it is read before the layer goes.
 
-The seam is then **settled before it is sewn**: every pair of nodes the
-sews will merge is read off the map, grouped — a corner where four seams
-meet is in four pairs — and each group written to its own average. The two
-faces of a seam coincide exactly after that, and what one seam does no
-longer depends on what the one before it did.
-
-Letting the sews do that positioning is what the earlier versions did, and
-it is what left holes. A sew merges as it goes, so a corner two seams share
-has already moved when the second one is asked; measure the two faces then
-— as the map does before it joins them — and a seam that was fine when it
-was read is refused for where its neighbor left it. By then the layer is
-gone. Measuring them earlier instead only moves the disagreement: the
-answer was read before the move and acted on after it.
+The seam is then **settled before it is welded**: every pair of nodes the
+welds will merge is grouped — a corner where four seams meet is in four
+pairs — and each group written to its own average. The two faces of a seam
+coincide exactly after that, and what one seam does does not depend on
+what the one before it did.
 
 From a script, `gecko.remove_sheet(edge)`.
 

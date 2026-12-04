@@ -33,6 +33,7 @@ theme:
 
 markdown_extensions:
   - admonition
+  - attr_list
   - tables
   - toc:
       permalink: true
@@ -69,6 +70,8 @@ nav:
       - Scripting: user-guide/scripting.md
       - Scripts run by programs: user-guide/programs.md
   - Tutorials:
+      - tutorials/index.md
+      - Fun sheets: tutorials/fun-sheets/index.md
       - Blocking round a vehicle: tutorials/aero/index.md
   - Developer Guide:
       - Architecture: developer-guide/architecture.md

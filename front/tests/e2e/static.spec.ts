@@ -892,7 +892,7 @@ test("recentring shows everything without changing the direction", async ({
   });
   await page.locator("#recenter").click();
   await page.evaluate(() => (window as any).__gecko.settled());
-  await expect(page.locator("#status")).toHaveText("view recenterd");
+  await expect(page.locator("#status")).toHaveText("view recentered");
 
   // It glided: a cut goes straight from one radius to the other and leaves
   // nothing in between, however the frames happen to fall.

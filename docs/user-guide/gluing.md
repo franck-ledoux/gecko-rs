@@ -93,14 +93,11 @@ it: the nearest of the shared entities wins. A weld right at the end of a seam
 lands on the corner there, which is nearer than the rest of the curve only
 when it really is the end.
 
-!!! note "Why the position has to be settled here"
-    The map merges two vertices by **averaging** them, so a glue across a gap
-    lands half way whether anybody meant it to or not. Rather than let a merge
-    policy that belongs to the map decide where a seam goes, both corners are
-    written to the chosen point *before* the sewing — and then the average is
-    of two points that already coincide. The midpoint is the default because
-    it is the honest reading of "weld these two", not because it is what the
-    map would have done.
+!!! note "Why the position is decided first"
+    Every pair of corners is decided before a single node moves — where the
+    welded node goes and what it is on — so a glue that is refused leaves
+    the blocking exactly as it was. The midpoint is the default because it
+    is the honest reading of "weld these two".
 
 !!! note "Pillowing and extrusion glue differently"
     Both build a block against an existing face and then glue it there, so
@@ -177,13 +174,12 @@ lands back where it started.
 
 !!! note "Two operations you already have"
     An extrusion is [`add_block`](../developer-guide/api.md) followed by a
-    glue. Nothing new is cut or sewn, which is the point: the dart surgery
-    in this project is where the bugs have been, and this needed none of it.
+    glue: nothing new is cut.
 
     Which of the new block's six faces to weld is known because the block
-    was built here — it is the one its first dart is on. Not the one nearest
-    the old face: for a thin extrusion the far face is just as near, and
-    matching by position is exactly what the sheet removal got wrong.
+    was built here, on the face's own four corners. Not the one nearest the
+    old face: for a thin extrusion the far face is just as near, and
+    matching by position would take the wrong one.
 
 A face inside the model is refused. It has a block on each side already, and
 nothing left to be glued to.

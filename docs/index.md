@@ -52,22 +52,38 @@ bytes. See [Scripting](user-guide/scripting.md).
 
 ## What it can do today
 
-- **build**: a cube, a box round a geometry, a block grown out of a face;
-- **edit**: glue, remove, cut a sheet, remove a sheet and close the gap,
-  pillow a patch — with five steps of undo, settable;
-- **read a geometry**: a gmsh surface mesh (MSH 2.2) as a boundary
-  representation — surfaces, curves and corners;
+- **read a geometry**: a gmsh surface mesh (MSH 2.2), reconstructed as
+  smooth surfaces under its facets, or an **exact** `.gcad` made from a STEP
+  file — surfaces, curves and corners, pieces merged where they meet
+  smoothly;
+- **build**: a cube, a box round a geometry or round picked surfaces, a
+  block grown out of a face, quadrangles laid on the surfaces and extruded;
+- **edit**: glue and remove blocks, cut a sheet or take it out, remove a
+  chord, wrap one in an o-grid or **collapse** it, pillow faces or blocks —
+  with undo, settable;
+- **capture the boundary**: **fun sheets**, a layer along surfaces parallel
+  to them (1-fun, or 2-fun going on through the blocks), and pairs of 3-fun
+  sheets round curves;
 - **classify**: put nodes on corners, curves and surfaces by hand or by
   proximity, slide them along what they follow, freeze them;
-- **mesh**: every block discretised by transfinite interpolation, following
-  the geometry the cells are classified on, written out as VTK legacy;
+- **smooth**: the blocks towards cubes, or by averaging, and the mesh
+  itself;
+- **curve the blocks**: any degree up to 8, NURBS edges and faces following
+  the geometry;
+- **block round a vehicle**: graded layers from its surface out to a far
+  field;
+- **mesh**: every block discretised by transfinite interpolation, measured
+  (scaled Jacobian, skewness, aspect ratio) and checked against the
+  geometry, written out as VTK;
 - **look at it**: every group shown, colored, faded and shrunk on its own,
-  one view or four, with a picture saved at publication size;
-- **script**: loops and conditionals over all of it, and the session's own
-  history written back out as Lua.
+  one view or four, a picture saved at publication size — or drawn from a
+  terminal with `gecko.render`;
+- **script**: loops and conditionals over all of it, the session's own
+  history written back out as Lua, and `gecko run --json` for programs that
+  run scripts.
 
-Not there yet: geometric validity, Bézier curves and Coons surfaces for the
-blocking itself, grading along an edge.
+Not there yet: opening a chord; blocks that meet with a continuous tangent
+at degree 2 and up; grading a sheet by hand.
 
 ## Where to look next
 

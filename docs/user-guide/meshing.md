@@ -112,30 +112,110 @@ meshed — 37347 nodes, 33198 hexahedra; min scaled Jacobian 0.42
 meshed — 35034 nodes, 31034 hexahedra; min scaled Jacobian -1.00, 95 inverted
 ```
 
-The **Mesh** section of the display panel has the rest, in the **metric**
-picked at its top:
+### An example: a box round a cylinder
 
-- the worst figure, the mean, and how many cells are inverted;
-- a histogram of ten bars, from the best figures to the worst for the aspect
-  ratio and skewness, from inverted to perfect for the scaled Jacobian — on a
-  logarithmic scale, since a good mesh has nearly every cell in one end bar
-  and the handful in the others are what it is for;
+The box round a cylinder of [Classification](classification.md#what-it-does-to-the-mesh),
+its eight corners on the two rims, meshed with 10 segments: a thousand
+cells that follow the cylinder, and four columns of poor ones where the
+box's corners sit on the rims. Then the same with a
+[fun sheet](fun-sheets.md) along the wall:
+
+```lua
+gecko.load_cad("cylinder.gcad")
+gecko.box_geometry{ margin = 0.1 }
+-- the four corners at each end onto that end's rim (see Classification)
+gecko.mesh{ segments = 10 }
+local q = gecko.quality()
+print(q.min, q.mean, q.inverted)              -- 0.110  0.828  0
+print(gecko.quality("skewness").max)          -- 0.956
+print(gecko.quality("aspect_ratio").max)      -- 1.81
+```
+
+|                     | scaled Jacobian, worst · mean | skewness, worst | aspect ratio, worst |
+| ------------------- | ----------------------------- | --------------- | ------------------- |
+| the box on the rims | 0.110 · 0.828                 | 0.956           | 1.81                |
+| and a fun sheet     | 0.706 · 0.958                 | 0.629           | 4.24                |
+
+The three do not agree, and that is why there are three. The corner cells
+of the box are flattened — a corner near 180°, a scaled Jacobian of 0.11 —
+but their edges are all much the same length, so their aspect ratio is
+fine. The fun sheet squares them up, and its own cells are thin, a layer
+along the wall: the aspect ratio goes up while the other two get better.
+
+### In the page
+
+![The page: the mesh coloured by scaled Jacobian, the Mesh section of the display panel open.](img/page-quality-sj.png)
+
+The **Mesh** section of the display panel (the sliders button, then
+*Mesh*):
+
+![The Mesh section: color, metric, summary, histogram, threshold, worst cell.](img/panel-quality.png){ align=right width="30%" }
+
+- **color** — `quality` paints every cell of the skin in the metric picked:
+  green for a perfect cell, through yellow and orange to red, and a darker
+  red for a cell turned inside out;
+- **metric** — scaled Jacobian, skewness or aspect ratio: what the colors,
+  the figures and the histogram below are of;
+- the **worst** figure, the mean, and how many cells are inverted;
+- a **histogram** of ten bars, from inverted to perfect for the scaled
+  Jacobian and from the best figures to the worst for the other two, on a
+  logarithmic scale — a good mesh has nearly every cell in one end bar, and
+  the handful in the others are what it is for. Hovering a bar says its
+  range and how many cells it holds;
 - **click a bar** to draw only its cells, whole and wherever they are — most
-  bad cells are inside the mesh, where its skin never shows them — with the
-  skin made nearly clear around them. Click it again to stop. Hovering a bar
-  says its range and how many cells it holds;
-- **show cells** past a threshold — below it for the scaled Jacobian, at or
-  above it for the other two — each metric keeping its own threshold;
-- **Go to the worst cell**, which flies the camera there and says which block
-  it is in;
-- and **quality** among the ways to color the mesh, in the metric picked:
-  green for a perfect cell, through yellow and orange to red, and a darker red
-  for a cell turned inside out.
+  bad cells are inside the mesh, where the skin never shows them — with the
+  skin made nearly clear around them. Click it again to stop;
+- **show cells** past a **threshold** — below it for the scaled Jacobian,
+  at or above it for the other two — each metric keeping its own threshold;
+- **Go to the worst cell** flies the camera there, and the status line says
+  which block it is in.
 
 At most 20 000 cells are drawn at once, the worst first; the line under the
 histogram says when a bar holds more.
 
-From a script, the metric by name — the scaled Jacobian when none is given:
+The same mesh in the three metrics. The scaled Jacobian and the skewness
+find the corner columns; the aspect ratio finds nothing wrong:
+
+![Coloured by scaled Jacobian.](img/page-quality-sj.png){ width="32%" }
+![Coloured by skewness.](img/page-quality-skewness.png){ width="32%" }
+![Coloured by aspect ratio.](img/page-quality-aspect-ratio.png){ width="32%" }
+
+The worst bar clicked — its 40 cells, the four columns at the corners, drawn
+whole through a skin made nearly clear — then every cell below 0.5, and the
+camera at the worst one:
+
+![The worst bar's cells alone.](img/page-quality-bar.png){ width="49%" }
+![Every cell below a scaled Jacobian of 0.5.](img/page-quality-below.png){ width="49%" }
+
+![The camera at the worst cell.](img/page-quality-worst.png)
+
+### From a terminal
+
+[`gecko.render`](programs.md) draws the mesh coloured by scaled Jacobian,
+and the same cells below a threshold, red over everything:
+
+```lua
+gecko.render("mesh.png")
+gecko.render("below.png", { below = 0.5 })
+gecko.render("section.png", { view = "top", cut = { 0, 0, 1, 1 } })     -- through z = 1
+gecko.render("worst.png", { center = q.worst.center, radius = 0.5, below = 0.3 })
+```
+
+![The mesh, coloured by scaled Jacobian.](img/quality-rims.png){ width="49%" }
+![The cells below 0.5, red over everything.](img/quality-rims-below.png){ width="49%" }
+
+![A section through the middle, from above.](img/quality-rims-section.png){ width="49%" }
+![The same with a fun sheet along the wall.](img/quality-fun-section.png){ width="49%" }
+
+![Close up on the worst cell, the ones below 0.3 in red.](img/quality-rims-worst.png)
+
+*The cells below 0.5 run the whole height of the cylinder, at the four
+corners. In section through the middle the poor cells are at the rim;
+with a fun sheet along the wall they are gone, the worst 0.71.*
+
+### From a script
+
+The metric by name — the scaled Jacobian when none is given:
 
 ```lua
 gecko.mesh{ segments = 10 }
@@ -252,11 +332,12 @@ file is the one a reader can parse.
 
 ## What it does not do yet
 
-Nothing fits a curved edge onto its curve *between* its ends: a classified
-edge of the blocking is still a straight line, and it is the mesh points
-along it that are projected. For a coarse discretisation of a strongly
-curved edge that is visible — the chords are short, but they are chords.
+At degree 1 a classified edge of the blocking is a straight line, and it is
+the mesh points along it that are projected onto its curve: for a coarse
+discretisation of a strongly curved edge that is visible — the chords are
+short, but they are chords. At a higher degree the edge itself follows the
+curve: see [Curved blocks](curved.md).
 
-There is no grading either: the segments along an edge are evenly spaced.
-A boundary layer wants them bunched at one end, and that is a number per
-sheet the same way this one is.
+Grading is set by [blocking around a vehicle](aero.md) alone, for its
+layers' first thickness. There is no command to grade a sheet by hand: the
+segments along any other edge are evenly spaced.

@@ -5,7 +5,7 @@ tested twice.
 
 | Tier               | Tool                      | What it covers                                      | Time   |
 | ------------------ | ------------------------- | --------------------------------------------------- | ------ |
-| Kernel and session | `cargo test`              | the map, naming, commands, the buffer layout        | ~0.3 s |
+| Kernel and session | `cargo test`              | the cells, naming, commands, the buffer layout      | ~0.3 s |
 | The scripting API  | Lua scripts, run by Rust  | every call a script can make, as a reader writes it | ~0.2 s |
 | Decode and scene   | Vitest + **`NullEngine`** | decoding, scene building, picking, the camera       | ~0.6 s |
 | The whole page     | Playwright + SwiftShader  | the app, in a browser, with a real mouse            | ~35 s  |
