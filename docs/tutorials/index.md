@@ -12,6 +12,15 @@ Layers of blocks along the surfaces of a part, parallel to them: a
 blocks of an L, a pair of 3-fun sheets round a curve, and a pipe with a
 branch, smoothed two ways.
 
+## [Showing sheets and chords](showing/index.md)
+
+![The seven sheets of a blocking of a sphere's eighth, shown dual.](showing/step-all-sheets.png){ align=right width="30%" }
+
+The sheets and chords of one blocking — an eighth of a sphere, pillowed
+and cut — shown as blocks, as their middle surfaces and lines, and as
+their cells of the mesh: one at a time, all at once, together and hidden,
+by thickness, and curved.
+
 ## [Blocking round a vehicle](aero/index.md)
 
 ![Layers round a sphere, from the vehicle out to the far field.](aero/sphere-layers.png){ align=right width="30%" }

@@ -6905,6 +6905,47 @@ test("R smooths the blocking, by what the sliders say", async ({ page }) => {
   expect(errors).toEqual([]);
 });
 
+test("a sheet and a chord shown from the console are drawn, and go with a cut", async ({
+  page,
+}) => {
+  const errors = await boot(page);
+  await openConsole(page);
+  await lua(
+    page,
+    `for i = 0, 2 do for j = 0, 2 do for k = 0, 2 do
+       gecko.create_cube{ origin = {i, j, k} }
+     end end end
+     local seen, both = {}, {}
+     for _, f in ipairs(gecko.faces()) do
+       local key = string.format("%.3f/%.3f/%.3f", f.center[1], f.center[2], f.center[3])
+       if seen[key] then both[#both + 1] = { seen[key], f.id } else seen[key] = f.id end
+     end
+     for _, pair in ipairs(both) do gecko.glue_faces(pair[1], pair[2]) end`,
+  );
+  await page.waitForFunction(() => (window as any).__gecko.stats().blocks === 27);
+  await lua(
+    page,
+    `local f
+     for _, x in ipairs(gecko.faces()) do
+       if x.center[1] == 0 and x.center[2] == 1.5 and x.center[3] == 1.5 then f = x end
+     end
+     SHEET = gecko.show_sheet(gecko.blocking().edges[1].id, { mode = "dual" }).of.edge
+     gecko.show_chord(f.id, f.block, { mode = { "primal", "dual" }, add = true })`,
+  );
+  // The dual sheet's surface and lines, the chord's blocks, their edges,
+  // and its thread: something of each drawn.
+  await page.waitForFunction(() => (window as any).__gecko.overlaysDrawn() >= 4);
+  await lua(page, "gecko.hide()");
+  await page.waitForFunction(() => (window as any).__gecko.overlaysDrawn() === 0);
+
+  // Shown again, then a cut: what was shown is something else now, and goes.
+  await lua(page, `gecko.show_sheet(SHEET, { mode = "dual" })`);
+  await page.waitForFunction(() => (window as any).__gecko.overlaysDrawn() > 0);
+  await lua(page, "gecko.split_sheet(SHEET, 0.5)");
+  await page.waitForFunction(() => (window as any).__gecko.overlaysDrawn() === 0);
+  expect(errors).toEqual([]);
+});
+
 test("the smoother picked in the panel is the one R runs", async ({ page }) => {
   // The other smoother, averaging: picked in the settings, sent with R,
   // said in the status line, and written into the script.

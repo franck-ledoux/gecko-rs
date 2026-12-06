@@ -64,51 +64,56 @@ Required arguments are positional; optional ones live in a table at the
 end. That is why `gecko.mesh{ segments = 8 }` has no brackets — Lua's own
 shorthand for a call with one table.
 
-|                                                                          |                                                                                               |
-| ------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------- |
-| `gecko.create_cube{ origin = {0,0,0}, size = 1 }`                        | and `add_block{ … }` with eight corners                                                       |
-| `gecko.face_on_surface(tag)`                                             | a quadrangle on a geometric surface                                                           |
-| `gecko.add_face({ {x,y,z}, … }, { on = …, surface = … })`                | one by hand, welded to what it is laid against                                                |
-| `gecko.add_slab({ {x,y,z}, … }, { thickness = … })`                      | a thin block on four points, welded the same way                                              |
-| `gecko.remove_face(id)`                                                  | one face of a patch                                                                           |
-| `gecko.extrude_patch(face, 0.5)`                                         | the whole sheet, into blocks; ± either way                                                    |
-| `gecko.smooth{ rounds = 5, share = 0.5 }`                                | every block towards a cube, geometry respected; `method = "laplace"` averages instead         |
-| `gecko.smooth_mesh{ rounds = 5, share = 0.5 }`                           | every node of the mesh likewise; the blocking untouched                                       |
-| `gecko.aero_block{ vehicle = {1}, far = {2}, layers = 4, first = 0.05 }` | layers of blocks from the vehicle to the far field — see [Blocking around a vehicle](aero.md) |
-| `gecko.remove_block(id)`, `gecko.glue_faces(a, b)`                       |                                                                                               |
-| `gecko.remove_blocks({ id, … })`                                         | several, as one step                                                                          |
-| `gecko.extrude_face(face, block, height)`                                |                                                                                               |
-| `gecko.pillow({ {face, block}, … })`                                     | a bare `face` has its block found                                                             |
-| `gecko.pillow_blocks({ id, … }, { outer = true })`                       | round the blocks, towards them                                                                |
-| `gecko.fun_sheet{ surfaces = { tag, … }, share = 1/3 }`                  | a layer along surfaces, parallel to them — see [Fun sheets](fun-sheets.md)                    |
-| `gecko.remove_chord(face, block)`                                        | the whole thread through a face                                                               |
-| `gecko.pillow_chord(face, block)`                                        | an o-grid along it                                                                            |
-| `gecko.split_sheet(edge, 0.5)`, `gecko.remove_sheet(edge[, close])`      | `close = false` leaves the gap open                                                           |
-| `gecko.set_segments(edge, 8)`                                            | on the whole sheet                                                                            |
-| `gecko.move_node(id, {x,y,z}, { carrying = {…}, snap = 0 })`             | moves those nodes and nothing else                                                            |
-| `gecko.classify_node(ids, dim, tag)`, `unclassify_node(ids)`             | one id or a list                                                                              |
-| `gecko.classify_edge(ids, dim, tag)`, `classify_face(ids, dim, tag)`     | `tag` may be a list, taken as one                                                             |
-| `gecko.unclassify_edge(ids)`, `unclassify_face(ids)`                     | kept on nothing until put back                                                                |
-| `gecko.merge_curves(tags)`, `merge_surfaces(tags)`                       | one entity standing in for the pieces                                                         |
-| `gecko.merge_smooth{ angle }`                                            | merges what meets within `angle`°, 10 by default                                              |
-| `gecko.classify_face(ids, dim, tag, { down = true })`                    | corners and sides onto the rim too                                                            |
-| `gecko.freeze_node(ids)`, `gecko.thaw_node(ids)`                         |                                                                                               |
-| `gecko.load_geometry(path)`, `gecko.clear_geometry()`                    |                                                                                               |
-| `gecko.load_cad(path)`                                                   | an exact geometry, from a `.gcad`                                                             |
-| `gecko.files()`                                                          | what can be opened by name here                                                               |
-| `gecko.box_geometry{ surfaces = {…}, margin = 0.02 }`                    | 2% round each half-side by default                                                            |
-| `gecko.classify{ tolerance = 0.02 }`                                     |                                                                                               |
-| `gecko.mesh{ segments = 10 }`, `gecko.clear_mesh()`                      |                                                                                               |
-| `gecko.export_vtk(path)`                                                 | meshes first if it has to                                                                     |
-| `gecko.set_degree(3)`                                                    | every block of that degree, 1 to 8: [Curved blocks](curved.md)                                |
-| `gecko.export_curved_vtk(path)`                                          | the blocks as Lagrange hexahedra, at a degree above 1                                         |
-| `gecko.export_fields(path)`                                              | the fields the last `aero_block` was steered by, for ParaView                                 |
-| `gecko.move_control(cell, id, {i, …}, {x,y,z})`                          | a control point inside a curved cell on nothing                                               |
-| `gecko.undo()`, `gecko.set_history(n)`                                   |                                                                                               |
-| `gecko.group(name, blocks, { written = true })`                          | put blocks in a group, making it if there is none of that name                                |
-| `gecko.ungroup(name, blocks)`                                            | take them out; the group stays                                                                |
-| `gecko.rename_group(name, to)`, `gecko.drop_group(name)`                 |                                                                                               |
-| `gecko.reset()`                                                          | an empty session: no blocks, no geometry, no mesh — one step of undo                          |
+|                                                                            |                                                                                               |
+| -------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------- |
+| `gecko.create_cube{ origin = {0,0,0}, size = 1 }`                          | and `add_block{ … }` with eight corners                                                       |
+| `gecko.face_on_surface(tag)`                                               | a quadrangle on a geometric surface                                                           |
+| `gecko.add_face({ {x,y,z}, … }, { on = …, surface = … })`                  | one by hand, welded to what it is laid against                                                |
+| `gecko.add_slab({ {x,y,z}, … }, { thickness = … })`                        | a thin block on four points, welded the same way                                              |
+| `gecko.remove_face(id)`                                                    | one face of a patch                                                                           |
+| `gecko.extrude_patch(face, 0.5)`                                           | the whole sheet, into blocks; ± either way                                                    |
+| `gecko.smooth{ rounds = 5, share = 0.5 }`                                  | every block towards a cube, geometry respected; `method = "laplace"` averages instead         |
+| `gecko.smooth_mesh{ rounds = 5, share = 0.5 }`                             | every node of the mesh likewise; the blocking untouched                                       |
+| `gecko.aero_block{ vehicle = {1}, far = {2}, layers = 4, first = 0.05 }`   | layers of blocks from the vehicle to the far field — see [Blocking around a vehicle](aero.md) |
+| `gecko.remove_block(id)`, `gecko.glue_faces(a, b)`                         |                                                                                               |
+| `gecko.remove_blocks({ id, … })`                                           | several, as one step                                                                          |
+| `gecko.extrude_face(face, block, height)`                                  |                                                                                               |
+| `gecko.pillow({ {face, block}, … })`                                       | a bare `face` has its block found                                                             |
+| `gecko.pillow_blocks({ id, … }, { outer = true })`                         | round the blocks, towards them                                                                |
+| `gecko.fun_sheet{ surfaces = { tag, … }, share = 1/3 }`                    | a layer along surfaces, parallel to them — see [Fun sheets](fun-sheets.md)                    |
+| `gecko.remove_chord(face, block)`                                          | the whole thread through a face                                                               |
+| `gecko.pillow_chord(face, block)`                                          | an o-grid along it                                                                            |
+| `gecko.split_sheet(edge, 0.5)`, `gecko.remove_sheet(edge[, close])`        | `close = false` leaves the gap open                                                           |
+| `gecko.set_segments(edge, 8)`                                              | on the whole sheet                                                                            |
+| `gecko.move_node(id, {x,y,z}, { carrying = {…}, snap = 0 })`               | moves those nodes and nothing else                                                            |
+| `gecko.classify_node(ids, dim, tag)`, `unclassify_node(ids)`               | one id or a list                                                                              |
+| `gecko.classify_edge(ids, dim, tag)`, `classify_face(ids, dim, tag)`       | `tag` may be a list, taken as one                                                             |
+| `gecko.unclassify_edge(ids)`, `unclassify_face(ids)`                       | kept on nothing until put back                                                                |
+| `gecko.merge_curves(tags)`, `merge_surfaces(tags)`                         | one entity standing in for the pieces                                                         |
+| `gecko.merge_smooth{ angle }`                                              | merges what meets within `angle`°, 10 by default                                              |
+| `gecko.classify_face(ids, dim, tag, { down = true })`                      | corners and sides onto the rim too                                                            |
+| `gecko.freeze_node(ids)`, `gecko.thaw_node(ids)`                           |                                                                                               |
+| `gecko.load_geometry(path)`, `gecko.clear_geometry()`                      |                                                                                               |
+| `gecko.load_cad(path)`                                                     | an exact geometry, from a `.gcad`                                                             |
+| `gecko.files()`                                                            | what can be opened by name here                                                               |
+| `gecko.box_geometry{ surfaces = {…}, margin = 0.02 }`                      | 2% round each half-side by default                                                            |
+| `gecko.classify{ tolerance = 0.02 }`                                       |                                                                                               |
+| `gecko.mesh{ segments = 10 }`, `gecko.clear_mesh()`                        |                                                                                               |
+| `gecko.export_vtk(path)`                                                   | meshes first if it has to                                                                     |
+| `gecko.set_degree(3)`                                                      | every block of that degree, 1 to 8: [Curved blocks](curved.md)                                |
+| `gecko.export_curved_vtk(path)`                                            | the blocks as Lagrange hexahedra, at a degree above 1                                         |
+| `gecko.export_fields(path)`                                                | the fields the last `aero_block` was steered by, for ParaView                                 |
+| `gecko.move_control(cell, id, {i, …}, {x,y,z})`                            | a control point inside a curved cell on nothing                                               |
+| `gecko.undo()`, `gecko.set_history(n)`                                     |                                                                                               |
+| `gecko.show_sheet(edge, { mode, color, gradient, others, layer })`         | a sheet shown `primal`, `dual` or `mesh`: [Showing a sheet](sheets.md#showing-a-sheet)        |
+| `gecko.show_chord(face, block, { … column })`                              | a chord likewise: [Showing a chord](chords.md#showing-a-chord)                                |
+| `gecko.show_sheets_of(block, { … })`, `gecko.show_chords_of(block, { … })` | the three through a block                                                                     |
+| `gecko.show_all_sheets{ … }`, `gecko.show_all_chords{ … }`                 | every one of them; with `add = true` kept beside what is shown                                |
+| `gecko.shown()`, `gecko.hide(id)`                                          | what is shown; `hide()` for all of it                                                         |
+| `gecko.group(name, blocks, { written = true })`                            | put blocks in a group, making it if there is none of that name                                |
+| `gecko.ungroup(name, blocks)`                                              | take them out; the group stays                                                                |
+| `gecko.rename_group(name, to)`, `gecko.drop_group(name)`                   |                                                                                               |
+| `gecko.reset()`                                                            | an empty session: no blocks, no geometry, no mesh — one step of undo                          |
 
 And the reads, each a plain table:
 

@@ -223,6 +223,10 @@ pub struct Scene<'a> {
     /// The blocks' edges and faces curved, above degree 1: drawn as they
     /// are rather than as their corners' straight lines and flat quads.
     pub curved: Option<Curved<'a>>,
+    /// The sheets and chords shown, drawn, and what becomes of the rest of
+    /// the blocking meanwhile.
+    pub overlays: &'a [crate::overlays::Drawn],
+    pub others: crate::overlays::Others,
 }
 
 /// Every edge's curve and every face's patch, by name.
@@ -334,6 +338,9 @@ pub fn render(scene: &Scene, options: &Options) -> Picture {
         frame.extend_from_slice(nodes);
     }
 
+    // Where the blocks' triangles and lines start: what is faded, or left
+    // out, while a sheet or a chord is shown.
+    let (blocks_tris, blocks_lines) = (opaque.len(), lines.len());
     if let Some(view) = blocks.as_ref() {
         let at = |k: u32| {
             let i = k as usize * 3;
@@ -491,6 +498,21 @@ pub fn render(scene: &Scene, options: &Options) -> Picture {
     let mut flagged = 0;
     let mut overlay: Vec<Tri> = Vec::new();
     let mut overlay_lines: Vec<Line> = Vec::new();
+    // A chord's dual, over everything: it runs inside the blocks it threads.
+    for d in scene.overlays {
+        for (l, c) in d.threads.iter().zip(&d.thread_colors) {
+            if kept(l) {
+                overlay_lines.push(Line {
+                    a: l[0],
+                    b: l[1],
+                    color: *c,
+                    width: 4.0,
+                    alpha: 1.0,
+                });
+                frame.extend_from_slice(l);
+            }
+        }
+    }
     if let Some(mesh) = scene.mesh {
         let quality = mesh.quality();
         if show.mesh {
@@ -556,6 +578,49 @@ pub fn render(scene: &Scene, options: &Options) -> Picture {
                             alpha: 1.0,
                         });
                     }
+                }
+            }
+        }
+    }
+
+    // What is shown of sheets and chords: the blocks and the mesh round it
+    // faded, or left out, and it drawn solid.
+    if !scene.overlays.is_empty() {
+        use crate::overlays::Others;
+        let tris: Vec<Tri> = opaque.drain(blocks_tris..).collect();
+        let mut wires: Vec<Line> = lines.drain(blocks_lines..).collect();
+        match scene.others {
+            Others::Shown => {
+                opaque.extend(tris);
+                lines.extend(wires);
+            }
+            Others::Faded => {
+                ghost.extend(tris);
+                for w in &mut wires {
+                    w.alpha = 0.12;
+                    w.width = 1.5;
+                }
+                lines.extend(wires);
+            }
+            Others::Hidden => {}
+        }
+        for d in scene.overlays {
+            for (t, c) in d.triangles.iter().zip(&d.colors) {
+                if kept(t) {
+                    opaque.push(Tri { p: *t, color: *c });
+                    frame.extend_from_slice(t);
+                }
+            }
+            for (l, c) in d.lines.iter().zip(&d.line_colors) {
+                if kept(l) {
+                    lines.push(Line {
+                        a: l[0],
+                        b: l[1],
+                        color: *c,
+                        width: 3.0,
+                        alpha: 1.0,
+                    });
+                    frame.extend_from_slice(l);
                 }
             }
         }
@@ -1217,6 +1282,8 @@ mod tests {
             composites: &composites,
             mesh: None,
             curved: None,
+            overlays: &[],
+            others: Default::default(),
         };
         let show = Show {
             blocks: true,
@@ -1287,6 +1354,8 @@ mod tests {
             composites: &composites,
             mesh: None,
             curved: None,
+            overlays: &[],
+            others: Default::default(),
         };
         let options = Options::parse(
             &json!({ "view": "front", "width": 200, "height": 100 }),
@@ -1334,6 +1403,8 @@ mod tests {
             composites: &composites,
             mesh: Some(&mesh),
             curved: None,
+            overlays: &[],
+            others: Default::default(),
         };
         let options = Options::parse(
             &json!({ "width": 200, "height": 200, "below": 0.0 }),

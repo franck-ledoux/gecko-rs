@@ -5,6 +5,28 @@ the day a tag was cut.
 
 ## Unreleased
 
+- **Sheets and chords shown**, as Cubit's *draw sheet* does:
+  `gecko.show_sheet(edge, { mode })` and `gecko.show_chord(face, block, { mode })`, each `primal` (its blocks), `dual` (a sheet's mid-surface, a
+  chord's centre line) or `mesh` (every cell of its blocks, or one layer
+  or column of them), the rest faded; `show_sheets_of` and `show_chords_of` for the
+  three through a block, in Cubit's green, yellow and red;
+  `show_all_sheets` and `show_all_chords` for every one; `shown()`, and
+  `hide` of one, a list, or all. As in Cubit, a show replaces what was
+  shown unless given `add = true`. Above degree 1 the dual follows the blocks as built; with
+  `gradient`, each block colored by its thickness. Not part of the model:
+  no undo, nothing in the script, dropped with a change of topology. In the
+  page and in `gecko.render`.
+
+- **Colors listed**: the fourteen names a shown sheet or chord takes are in
+  the guide, and a word that is none of them is refused with the list.
+
+- Fixed: a fun sheet along a side of a box with an o-grid round a pipe
+  went round the whole corner block — four blocks — rather than being the
+  one block along the side. A sheet now ends wherever the face of the
+  outer boundary beyond its edge is square to it, whatever blocks stand
+  round the edge between the two: its nodes slide on that face and those
+  blocks go with them.
+
 - **Smoothing by averaging**: `gecko.smooth{ method = "laplace" }`, or
   *smoother* in the settings panel for `R`. Each node towards the middle
   of its neighbours along what it follows, every move from the same

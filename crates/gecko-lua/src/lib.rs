@@ -439,6 +439,115 @@ pub fn open(lua: &Lua, kernel: Rc<dyn Kernel>) -> mlua::Result<()> {
         Ok(json!({ "op": "clear_mesh" }))
     })?;
 
+    // --- sheets and chords shown ------------------------------------------
+    //
+    // Each `show_*` answers with what it showed, as `shown()` lists it: one
+    // table, or three for the `*_of` ones.
+    const STYLE: [&str; 8] = [
+        "mode", "color", "gradient", "others", "layer", "column", "alpha", "add",
+    ];
+    // Which of them each function takes: a layer is a sheet's, a column a
+    // chord's.
+    const SHEET: [&str; 7] = [
+        "mode", "color", "gradient", "others", "layer", "alpha", "add",
+    ];
+    const CHORD: [&str; 7] = [
+        "mode", "color", "gradient", "others", "column", "alpha", "add",
+    ];
+    const SHEET_BY_NODES: [&str; 8] = [
+        "nodes", "mode", "color", "gradient", "others", "layer", "alpha", "add",
+    ];
+    {
+        let host = Rc::clone(&kernel);
+        gecko.set(
+            "show_sheet",
+            lua.create_function(move |lua, args: Variadic<Value>| {
+                let first = at(lua, &args, 0)?;
+                let (mut command, o) = match first {
+                    Json::Object(map) => {
+                        only("show_sheet", &map, &SHEET_BY_NODES)?;
+                        (
+                            json!({ "op": "show_sheet", "nodes": map.get("nodes").cloned() }),
+                            map,
+                        )
+                    }
+                    edge => {
+                        let o = options(lua, &args, 1)?;
+                        only("show_sheet", &o, &SHEET)?;
+                        (json!({ "op": "show_sheet", "edge": edge }), o)
+                    }
+                };
+                command = with(command, &o, &STYLE);
+                shown_after(lua, &*host, &command, 1)
+            })?,
+        )?;
+    }
+    {
+        let host = Rc::clone(&kernel);
+        gecko.set(
+            "show_chord",
+            lua.create_function(move |lua, args: Variadic<Value>| {
+                let command = json!({ "op": "show_chord", "face": at(lua, &args, 0)?, "block": at(lua, &args, 1)? });
+                let o = options(lua, &args, 2)?;
+                only("show_chord", &o, &CHORD)?;
+                let command = with(command, &o, &STYLE);
+                shown_after(lua, &*host, &command, 1)
+            })?,
+        )?;
+    }
+    for (name, takes) in [("show_sheets_of", SHEET), ("show_chords_of", CHORD)] {
+        let host = Rc::clone(&kernel);
+        gecko.set(
+            name,
+            lua.create_function(move |lua, args: Variadic<Value>| {
+                let command = json!({ "op": name, "block": at(lua, &args, 0)? });
+                let o = options(lua, &args, 1)?;
+                only(name, &o, &takes)?;
+                let command = with(command, &o, &STYLE);
+                shown_after(lua, &*host, &command, 3)
+            })?,
+        )?;
+    }
+    for (name, takes) in [("show_all_sheets", SHEET), ("show_all_chords", CHORD)] {
+        let host = Rc::clone(&kernel);
+        gecko.set(
+            name,
+            lua.create_function(move |lua, args: Variadic<Value>| {
+                let o = options(lua, &args, 0)?;
+                only(name, &o, &takes)?;
+                let command = with(json!({ "op": name }), &o, &STYLE);
+                // However many there are: what is shown now that was not
+                // before — by number, since without `add` the rest goes.
+                let ids = |j: &Json| -> Vec<u64> {
+                    j.as_array()
+                        .map(|a| a.iter().filter_map(|o| o["id"].as_u64()).collect())
+                        .unwrap_or_default()
+                };
+                let before: Json = serde_json::from_str(&host.query("shown", ""))
+                    .map_err(mlua::Error::external)?;
+                let had = ids(&before);
+                said(&host.apply(&command.to_string()))?;
+                let after: Json = serde_json::from_str(&host.query("shown", ""))
+                    .map_err(mlua::Error::external)?;
+                let new: Vec<Json> = after
+                    .as_array()
+                    .cloned()
+                    .unwrap_or_default()
+                    .into_iter()
+                    .filter(|o| o["id"].as_u64().is_some_and(|i| !had.contains(&i)))
+                    .collect();
+                answer(lua, &Json::Array(new).to_string())
+            })?,
+        )?;
+    }
+    command(lua, &gecko, &kernel, "hide", |lua, a| {
+        Ok(match at(lua, &a, 0)? {
+            Json::Null => json!({ "op": "hide" }),
+            id => json!({ "op": "hide", "id": id }),
+        })
+    })?;
+    read(lua, &gecko, &kernel, "shown", "shown")?;
+
     // --- going back ------------------------------------------------------
     command(lua, &gecko, &kernel, "undo", |_, _| {
         Ok(json!({ "op": "undo" }))
@@ -759,6 +868,35 @@ fn command(
         said(&host.apply(&build(lua, args)?.to_string()))
     })?;
     gecko.set(name, f)
+}
+
+/// Refuse an option a function does not take, naming the ones it does: a
+/// misspelt option would otherwise be passed over in silence and its
+/// default used.
+fn only(function: &str, options: &Map<String, Json>, takes: &[&str]) -> mlua::Result<()> {
+    if let Some(wrong) = options.keys().find(|k| !takes.contains(&k.as_str())) {
+        return Err(mlua::Error::external(format!(
+            "\"{wrong}\" is not an option of {function}: its options are {}",
+            takes.join(", ")
+        )));
+    }
+    Ok(())
+}
+
+/// A `show_*` command, and what it showed: the last `n` of what is shown,
+/// one table for one and a list for three.
+fn shown_after(lua: &Lua, host: &dyn Kernel, command: &Json, n: usize) -> mlua::Result<Value> {
+    said(&host.apply(&command.to_string()))?;
+    let all: Json =
+        serde_json::from_str(&host.query("shown", "")).map_err(mlua::Error::external)?;
+    let list = all.as_array().cloned().unwrap_or_default();
+    let last: Vec<Json> = list[list.len().saturating_sub(n)..].to_vec();
+    let value = if n == 1 {
+        last.into_iter().next().unwrap_or(Json::Null)
+    } else {
+        Json::Array(last)
+    };
+    answer(lua, &value.to_string())
 }
 
 /// What the kernel answered, or its refusal as a Lua error.

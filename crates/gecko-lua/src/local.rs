@@ -70,6 +70,8 @@ impl Kernel for Local {
                 serde_json::to_string(&session.curved_vtk()).unwrap_or_else(|_| "null".into())
             }
             "render" => session.render_json(arg),
+            "overlays" => session.overlays_json(),
+            "shown" => session.shown_json(),
             "sheet" => session.sheet_json(arg.trim().parse().unwrap_or(u32::MAX)),
             "sheet_cells" => session.sheet_cells_json(arg.trim().parse().unwrap_or(u32::MAX)),
             // Two numbers, as a JSON array: `query` carries one string, and

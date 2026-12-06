@@ -72,6 +72,7 @@ nav:
   - Tutorials:
       - tutorials/index.md
       - Fun sheets: tutorials/fun-sheets/index.md
+      - Showing sheets and chords: tutorials/showing/index.md
       - Blocking round a vehicle: tutorials/aero/index.md
   - Developer Guide:
       - Architecture: developer-guide/architecture.md

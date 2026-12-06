@@ -7,7 +7,7 @@
 //   node docs/pictures/page.mjs     (from the root of gecko-rs)
 import { chromium } from "../../front/node_modules/playwright/index.mjs";
 import { spawn } from "node:child_process";
-import { copyFileSync, mkdtempSync } from "node:fs";
+import { copyFileSync, mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 
@@ -20,6 +20,8 @@ const here = mkdtempSync(join(tmpdir(), "gecko-shots-"));
 for (const model of ["cylinder", "plate", "B10"]) {
   copyFileSync(join(ROOT, `crates/gecko-geom/tests/data/${model}.gcad`), join(here, `${model}.gcad`));
 }
+const SHOWING = join(ROOT, "docs/tutorials/showing");
+copyFileSync(join(SHOWING, "quarter_sphere.msh"), join(here, "quarter_sphere.msh"));
 const server = spawn(join(ROOT, "target/release/gecko"), ["--no-open", "--port", String(PORT)], {
   cwd: here,
   stdio: "ignore",
@@ -212,6 +214,43 @@ try {
   await facesShot("faces-raised", `${CUT}
   gecko.extrude_patch(gecko.faces()[1].id, -1)
   gecko.classify()`);
+
+  // --- a sheet and a chord shown: docs/user-guide/sheets.md -------------
+  await facesShot(
+    "show",
+    `${GRID}
+    grid(3, 3, 3)
+    local b = gecko.blocking(); local pos = {}
+    for _, n in ipairs(b.nodes) do pos[n.id] = n.pos end
+    local edge
+    for _, e in ipairs(b.edges) do
+      local p, q = pos[e.nodes[1]], pos[e.nodes[2]]
+      if math.abs(p[3] - q[3]) > 0.5 and p[1] == 1 and p[2] == 0 and math.min(p[3], q[3]) == 1 then edge = e.id end
+    end
+    gecko.show_sheet(edge, { mode = "dual" })
+    for _, f in ipairs(gecko.faces()) do
+      if f.center[1] == 0 and f.center[2] == 1.5 and f.center[3] == 1.5 then
+        gecko.show_chord(f.id, f.block, { mode = { "primal", "dual" }, color = "blue", add = true })
+      end
+    end`,
+  );
+
+  // --- the display tutorial, in the page: docs/tutorials/showing --------
+  {
+    await page.reload();
+    await page.waitForSelector("body[data-ready='1']", { timeout: 30000 });
+    if (await page.evaluate(() => window.__gecko.chrome().drawer)) await page.locator("#display").click();
+    await lua(readFileSync(join(SHOWING, "blocking.lua"), "utf8"));
+    await page.waitForFunction(() => window.__gecko.stats().blocks === 20);
+    await lua(`gecko.show_sheet(17664, { mode = "dual", color = "orange" })
+      gecko.show_chord(8448, 258, { mode = { "primal", "dual" }, color = "blue", add = true })`);
+    await page.evaluate(() => document.activeElement?.blur());
+    await page.keyboard.press("Escape");
+    if (await page.evaluate(() => window.__gecko.prefs().surfaces.visible)) await page.keyboard.press("4");
+    await page.keyboard.press("f");
+    await page.waitForTimeout(800);
+    await page.screenshot({ path: join(SHOWING, "page.png"), clip: { x: 240, y: 70, width: 800, height: 660 } });
+  }
 } finally {
   await browser.close();
   server.kill();

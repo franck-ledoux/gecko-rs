@@ -374,6 +374,14 @@ pub fn line(command: &Command) -> String {
         // Never journaled: a stepwise smoothing is written as the rounds
         // it ran, once it is over.
         Command::SmoothMeshStep { .. } | Command::SmoothMeshStop => String::new(),
+        // Never journaled either: what is shown is not the model.
+        Command::ShowSheet { .. }
+        | Command::ShowChord { .. }
+        | Command::ShowSheetsOf { .. }
+        | Command::ShowChordsOf { .. }
+        | Command::ShowAllSheets { .. }
+        | Command::ShowAllChords { .. }
+        | Command::Hide { .. } => String::new(),
         Command::SetHistory { steps } => format!("gecko.set_history({steps})"),
     }
 }

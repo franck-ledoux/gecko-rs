@@ -487,6 +487,23 @@ export function heightAlong(
  */
 export const PASS = { geometry: 0, blocking: 1, aiming: 2 } as const;
 
+/** What the rest of the blocking does while a sheet or chord is shown. */
+export type OverlayOthers = "shown" | "faded" | "hidden";
+
+/** A sheet or chord shown, as the kernel draws it: flat arrays of world
+ *  coordinates, three per point, and of colors, three bytes apiece. */
+export interface OverlayView {
+  id: number;
+  alpha: number;
+  others: OverlayOthers;
+  triangles: number[];
+  colors: number[];
+  lines: number[];
+  line_colors: number[];
+  threads: number[];
+  thread_colors: number[];
+}
+
 /** A control point a hand may move: the cell it is inside, its place in
  *  that cell's net, and where it is, in model coordinates. */
 export interface ControlHandle {
@@ -845,6 +862,12 @@ export class Viewer {
   private badWire?: LinesMesh;
   /** What the mesh misses of the geometry, drawn in red over it. */
   private missed: (Mesh | LinesMesh)[] = [];
+  /** The sheets and chords shown, and what they do to the rest of the
+   *  blocking: faded, hidden, or left as the preferences say. */
+  private overlays: (Mesh | LinesMesh)[] = [];
+  private others: OverlayOthers = "shown";
+  /** The preferences as they were given, before what is shown dims them. */
+  private ownPrefs: ViewPrefs = structuredClone(DEFAULTS);
   /** The face being grown, while the pointer is down on it: where it is,
    *  which way is out, and how far the pointer has asked for so far. */
   private growing?: {
@@ -1296,7 +1319,8 @@ export class Viewer {
    * them into separate methods only invites two of them to disagree.
    */
   applyPrefs(prefs: ViewPrefs) {
-    this.prefs = structuredClone(prefs);
+    this.ownPrefs = structuredClone(prefs);
+    this.prefs = this.dimmed(structuredClone(prefs));
     const theme = this.prefs.theme;
     this.scene.clearColor = Color3.FromHexString(theme.background).toColor4(1);
     this.paintNodes();
@@ -2957,6 +2981,132 @@ export class Viewer {
       m.layerMask = MAIN_LAYER;
       m.renderingGroupId = PASS.blocking;
     }
+  }
+
+  /**
+   * The rest of the blocking while a sheet or a chord is shown: faded — the
+   * faces, blocks and mesh no more than a little opaque — or hidden. The
+   * preferences themselves are left alone, and come back when nothing is
+   * shown.
+   */
+  private dimmed(prefs: ViewPrefs): ViewPrefs {
+    if (this.others === "faded") {
+      for (const g of ["faces", "blocks", "mesh"] as const) {
+        prefs[g].alpha = Math.min(prefs[g].alpha, 0.15);
+      }
+    } else if (this.others === "hidden") {
+      for (const g of ["faces", "blocks", "mesh", "edges", "nodes"] as const) {
+        prefs[g].visible = false;
+      }
+    }
+    return prefs;
+  }
+
+  /**
+   * Draw what is shown of sheets and chords, as the kernel drew it:
+   * triangles and lines in the world's coordinates, each with its color,
+   * and a chord's dual over everything, since it runs inside its blocks.
+   */
+  setOverlays(list: OverlayView[]) {
+    for (const m of this.overlays) m.dispose();
+    this.overlays = [];
+    const c = this.center;
+    const at = (v: number[], i: number) =>
+      new Vector3(v[i] - c[0], v[i + 1] - c[1], v[i + 2] - c[2]);
+    const rgb = (v: number[], i: number, a = 1) =>
+      new Color4(v[i] / 255, v[i + 1] / 255, v[i + 2] / 255, a);
+    for (const o of list) {
+      if (o.triangles.length) {
+        const positions: number[] = [];
+        const colors: number[] = [];
+        for (let t = 0; t < o.triangles.length / 9; t++) {
+          for (let k = 0; k < 9; k += 3) {
+            const i = t * 9 + k;
+            positions.push(
+              o.triangles[i] - c[0],
+              o.triangles[i + 1] - c[1],
+              o.triangles[i + 2] - c[2],
+            );
+            colors.push(
+              o.colors[t * 3] / 255,
+              o.colors[t * 3 + 1] / 255,
+              o.colors[t * 3 + 2] / 255,
+              o.alpha,
+            );
+          }
+        }
+        const mesh = new Mesh(`overlay-${o.id}`, this.scene);
+        const data = new VertexData();
+        data.positions = positions;
+        data.colors = colors;
+        data.indices = Array.from({ length: positions.length / 3 }, (_, i) => i);
+        const normals: number[] = [];
+        VertexData.ComputeNormals(data.positions, data.indices, normals);
+        data.normals = normals;
+        data.applyToMesh(mesh);
+        const material = new StandardMaterial(`overlayMat-${o.id}`, this.scene);
+        material.specularColor = Color3.Black();
+        material.backFaceCulling = false;
+        material.alpha = o.alpha;
+        material.zOffset = -1;
+        mesh.material = material;
+        mesh.hasVertexAlpha = o.alpha < 1;
+        mesh.renderingGroupId = PASS.blocking;
+        this.overlays.push(mesh);
+      }
+      const wires = (flat: number[], colors: number[], name: string, pass: number) => {
+        if (!flat.length) return;
+        const lines: Vector3[][] = [];
+        const tints: Color4[][] = [];
+        for (let i = 0; i < flat.length; i += 6) {
+          lines.push([at(flat, i), at(flat, i + 3)]);
+          const j = (i / 6) * 3;
+          tints.push([rgb(colors, j), rgb(colors, j)]);
+        }
+        const wire = CreateLineSystem(name, { lines, colors: tints }, this.scene);
+        wire.renderingGroupId = pass;
+        this.overlays.push(wire);
+      };
+      wires(o.lines, o.line_colors, `overlay-lines-${o.id}`, PASS.blocking);
+      // A chord's dual as a ribbon, like a lit sheet, and over everything:
+      // a one-pixel line inside its own blocks is not there to the eye.
+      if (o.threads.length) {
+        const points: number[][] = [];
+        for (let i = 0; i < o.threads.length; i += 6) {
+          const a = at(o.threads, i);
+          const b = at(o.threads, i + 3);
+          points.push([a.x, a.y, a.z, b.x, b.y, b.z]);
+        }
+        const t = o.thread_colors;
+        const thread = CreateGreasedLine(
+          `overlay-threads-${o.id}`,
+          { points },
+          { color: new Color3(t[0] / 255, t[1] / 255, t[2] / 255), ...this.ribbon(1.5) },
+          this.scene,
+        );
+        thread.renderingGroupId = PASS.aiming;
+        this.overlays.push(thread as unknown as LinesMesh);
+      }
+    }
+    for (const m of this.overlays) {
+      m.isPickable = false;
+      m.layerMask = MAIN_LAYER;
+    }
+    // The strongest wish among them for the rest of the blocking.
+    const rank = { shown: 0, faded: 1, hidden: 2 } as const;
+    const others = list.reduce<OverlayOthers>(
+      (w, o) => (rank[o.others] > rank[w] ? o.others : w),
+      "shown",
+    );
+    if (others !== this.others) {
+      this.others = others;
+      this.applyPrefs(this.ownPrefs);
+    }
+  }
+
+  /** How many meshes and line systems what is shown is drawn with. */
+  get overlaysDrawn(): number {
+    return this.overlays.length;
   }
 
   /** How many things of what the mesh misses are drawn, for a test. */

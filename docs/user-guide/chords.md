@@ -121,6 +121,39 @@ collapse. So does a block or a face outside the chord that holds both nodes
 of a pair: it would be flattened too. Refused, nothing changes. Opening a
 chord, the other way round, is to come.
 
+## Showing a chord
+
+As a [sheet](sheets.md#showing-a-sheet) is shown, and with the same options:
+
+```lua
+gecko.show_chord(face, block, { mode = { "primal", "dual" } })
+gecko.show_chord(face, block, { mode = "mesh" })                       -- all its cells
+gecko.show_chord(face, block, { mode = "mesh", column = { 5, 5 } })   -- one column of them
+gecko.show_chords_of(block)                                            -- the three through a block
+gecko.show_all_chords{ mode = "dual" }                                 -- every chord, one color each
+```
+
+As for sheets, a show replaces what was shown unless given `add = true`,
+and `gecko.hide` takes one `id`, a list of them, or nothing for all.
+
+| mode     | what is drawn                                                                                |
+| -------- | -------------------------------------------------------------------------------------------- |
+| `primal` | its blocks, solid                                                                            |
+| `dual`   | the line through the middles of the faces it crosses — over everything, since it runs inside |
+| `mesh`   | its cells of the mesh — all of them, or one column, followed from block to block             |
+
+`column = { i, j }` counts from 1 across the chord, in the frame of the
+block it was named from; from there the column is followed through the
+faces between the blocks, whichever way each of them is turned. `gradient`
+colors each block by the size of the faces the chord crosses. The colors
+are those of [sheets](sheets.md#colors).
+
+![A chord shown primal and dual: its three blocks, and the line through them.](img/show-chord.png){ width="49%" }
+![A chord and a sheet shown dual together, crossing.](img/show-chord-and-sheet.png){ width="49%" }
+
+![All its cells of the mesh.](img/show-chord-mesh-all.png){ width="49%" }
+![One column of its cells of the mesh.](img/show-chord-mesh.png){ width="49%" }
+
 ## Chords and sheets together
 
 |                     | sheet                                    | chord                                   |

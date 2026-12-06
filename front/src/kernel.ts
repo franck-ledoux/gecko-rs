@@ -64,6 +64,9 @@ export interface Stats {
      *  how far through the one under way, 0 to 1. */
     smoothing?: { round: number; rounds: number; through: number };
   };
+  /** The sheets and chords shown: how many, and a number that changes
+   *  whenever what they look like does. */
+  overlays: { generation: number; count: number };
   /** The degree every block is built at: 1, its edges straight, and up. */
   degree: number;
 }

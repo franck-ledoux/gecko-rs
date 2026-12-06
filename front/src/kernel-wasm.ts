@@ -104,6 +104,10 @@ export class WasmKernel implements Kernel {
             return JSON.stringify(this.session.meshVtk() ?? null);
           case "script":
             return JSON.stringify(this.session.script());
+          case "overlays":
+            return this.session.overlaysJson();
+          case "shown":
+            return this.session.shownJson();
           default:
             return "null";
         }

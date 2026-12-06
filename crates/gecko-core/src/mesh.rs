@@ -68,6 +68,10 @@ pub struct Mesh {
     /// Which block each hexahedron came out of, for anything that wants to
     /// color them.
     pub blocks: Vec<CellId>,
+    /// Where each hexahedron sits in its block's grid: `[i, j, k]` along the
+    /// block's own three axes — corner 0 to 1, 0 to 3 and 0 to 4. What a
+    /// layer of a sheet, or a column of a chord, is picked out by.
+    pub cells: Vec<[u32; 3]>,
 }
 
 /// Which cell of the blocking a mesh node lies in. See the module's own
@@ -627,6 +631,7 @@ impl Blocking {
         // --- and through each block ---------------------------------------
         let mut hexes = Vec::new();
         let mut blocks = Vec::new();
+        let mut cells = Vec::new();
         for hex in &frames {
             // The three directions of the block, each the number its own
             // sheet carries: edge 0 runs along i, edge 3 along j, edge 8
@@ -767,6 +772,7 @@ impl Blocking {
                             grid[index(i, j + 1, k + 1)],
                         ]);
                         blocks.push(hex.block);
+                        cells.push([i, j, k]);
                     }
                 }
             }
@@ -803,6 +809,7 @@ impl Blocking {
             frozen,
             hexes,
             blocks,
+            cells,
         }
     }
 

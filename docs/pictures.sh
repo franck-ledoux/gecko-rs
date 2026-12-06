@@ -18,6 +18,14 @@ for script in *.lua; do
   echo "── $script"
   "$gecko" run "$script"
 done
+# The tutorials that draw their own pictures, each from its own folder.
+cd ../tutorials
+for tour in */tour.lua; do
+  echo "── tutorials/$tour"
+  (cd "$(dirname "$tour")" && "$gecko" run tour.lua > /dev/null)
+done
+cd ../pictures
+
 # The page itself, for what only the page draws: its panels, and the mesh
 # coloured by every metric. With the page built (./build) and Node there.
 cd ../..

@@ -46,6 +46,113 @@ the four blocks of the ring make one sheet with no end.
 ![Three by three by three cubes: one edge lights the nine blocks of its layer.](img/page-sheet-grid.png){ width="49%" }
 ![An o-grid seen from above: the sheet of its four ring blocks closes on itself.](img/page-sheet-ring.png){ width="49%" }
 
+## Showing a sheet
+
+A sheet can be kept on screen in three ways, the rest of the blocking faded
+behind it, from the console or a script:
+
+| mode     | what is drawn                                                                                                                         |
+| -------- | ------------------------------------------------------------------------------------------------------------------------------------- |
+| `primal` | its blocks, solid                                                                                                                     |
+| `dual`   | the surface through the middles of its edges: in each block, the quadrangle through the midpoints of the four edges the sheet crosses |
+| `mesh`   | its cells of the mesh — all of them, or one layer of them                                                                             |
+
+```lua
+gecko.show_sheet(edge, { mode = "dual" })                  -- or a list: { "dual", "primal" }
+gecko.show_sheet{ nodes = { a, b } }                       -- by the two nodes of an edge
+gecko.show_sheet(edge, { mode = "mesh", layer = 4 })       -- the fourth layer of its cells
+gecko.show_sheets_of(block, { mode = "dual" })             -- the three through a block
+gecko.show_all_sheets{ mode = "dual" }                     -- every sheet, one color each
+gecko.shown()                                              -- what is shown
+gecko.hide(id)                                             -- one; gecko.hide{ 2, 5 } some; gecko.hide() all
+```
+
+**Each show replaces what was shown**, as Cubit's *draw sheet* does; give
+`add = true` to keep what is already there:
+
+```lua
+gecko.show_sheet(e1, { mode = "dual" })
+gecko.show_chord(face, block, { mode = "dual", add = true })   -- the sheet stays
+gecko.show_sheet(e2)                                           -- both go; only this one
+```
+
+![The page: a sheet shown dual and a chord shown primal and dual, the rest faded.](img/page-show.png)
+
+*In the page, from the console: the sheet through the middle layer of a
+3 × 3 × 3 grid shown dual, in orange, and the row through its middle shown
+primal and dual, `add`ed, in blue — the chord's line drawn over its blocks.*
+
+![A sheet of nine blocks shown primal, the rest faded.](img/show-sheet-primal.png){ width="49%" }
+![The same sheet shown dual: its mid-surface.](img/show-sheet-dual.png){ width="49%" }
+
+![All the sheet's cells of the mesh.](img/show-sheet-mesh-all.png){ width="49%" }
+![One layer of the sheet's cells of the mesh.](img/show-sheet-mesh.png){ width="49%" }
+
+![The three dual sheets through a corner block, green, yellow and red.](img/show-sheets-of.png){ width="49%" }
+
+*A 3 × 3 × 3 grid: the sheet through an edge of its middle layer, primal and
+dual; its cells in a mesh of ten segments, all of them (`mode = "mesh"`)
+and the fourth layer (`layer = 4`); and the three sheets through a corner
+block, in the three colors Cubit gives them.*
+
+The options, each optional:
+
+| option     | what it sets                                                                              | default                         |
+| ---------- | ----------------------------------------------------------------------------------------- | ------------------------------- |
+| `mode`     | `"primal"`, `"dual"`, `"mesh"`, or a list of them                                         | `"primal"`                      |
+| `color`    | one of the [names below](#colors), or `"#rrggbb"`; three for `*_of`                       | one in turn; green, yellow, red |
+| `gradient` | each block colored by its thickness across the sheet, thin to thick: purple, teal, yellow | off                             |
+| `others`   | the rest of the blocking: `"faded"`, `"hidden"` or `"shown"`                              | `"faded"`                       |
+| `layer`    | in mesh mode, one layer of cells, from 1 to the sheet's segment count                     | every cell of its blocks        |
+| `alpha`    | how opaque it is drawn, 0 to 1                                                            | 1                               |
+| `add`      | keep what is already shown rather than replace it                                         | off                             |
+
+Each `show_*` answers with what it shows — `id`, `kind`, `of`, `mode`,
+`color`, `blocks`, `edges`, `segments`, and `cells` in mesh mode; a table,
+or a list of them for `show_sheets_of` and `show_all_sheets` — and
+`shown()` lists everything shown. The `id`s are what `hide` takes. Mesh mode meshes first if there is no mesh, at the
+segments the sheets have.
+
+What is shown is **not the model**: it is not a step of undo, nothing of it
+is written to the session's script, and it is dropped as soon as the
+blocking's topology changes — a cut or a pillow makes the sheet something
+else. A move keeps it, drawn again where the nodes went. `gecko.render`
+draws it too.
+
+Above degree 1 the dual is the block's own mid-surface, as it is built: on
+a cylinder its outer side follows the wall rather than the chord.
+
+![The dual of the sheet across a cylinder's five blocks, at degree 3.](img/show-curved-dual.png){ width="49%" }
+![The same blocks shown with a gradient: the thin square inside the o-grid in purple.](img/show-gradient.png){ width="49%" }
+
+### Colors
+
+A color is one of these names, in any case, or any `"#rrggbb"`. Another
+word is refused, with the list.
+
+|                                      | name      | `#rrggbb` |
+| ------------------------------------ | --------- | --------- |
+| <span style="color:#dc322f">■</span> | `red`     | `#dc322f` |
+| <span style="color:#f08c14">■</span> | `orange`  | `#f08c14` |
+| <span style="color:#ebc81e">■</span> | `yellow`  | `#ebc81e` |
+| <span style="color:#3caa46">■</span> | `green`   | `#3caa46` |
+| <span style="color:#149696">■</span> | `teal`    | `#149696` |
+| <span style="color:#28bedc">■</span> | `cyan`    | `#28bedc` |
+| <span style="color:#2d6edc">■</span> | `blue`    | `#2d6edc` |
+| <span style="color:#8c50c8">■</span> | `purple`  | `#8c50c8` |
+| <span style="color:#d23caa">■</span> | `magenta` | `#d23caa` |
+| <span style="color:#f082aa">■</span> | `pink`    | `#f082aa` |
+| <span style="color:#8c5a32">■</span> | `brown`   | `#8c5a32` |
+| <span style="color:#808080">■</span> | `gray`    | `#808080` |
+| <span style="color:#141414">■</span> | `black`   | `#141414` |
+| <span style="color:#f5f5f5">■</span> | `white`   | `#f5f5f5` |
+
+Left to themselves, `show_all_*` and a show without `color` hand colors
+out in turn — orange, teal, purple, red, blue, green, yellow, magenta,
+cyan, brown, pink, olive, then round again; `show_sheets_of` and
+`show_chords_of` take green, yellow and red, as Cubit does; `gradient`
+runs from purple through teal to yellow.
+
 ## Why the direction matters
 
 Each edge of a sheet comes back with a direction, and they all agree.

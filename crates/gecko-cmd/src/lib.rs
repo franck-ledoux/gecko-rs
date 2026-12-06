@@ -17,6 +17,7 @@ pub mod groups;
 pub mod inherit;
 pub mod inspect;
 pub mod net;
+pub mod overlays;
 pub mod png;
 pub mod render;
 pub mod script;
@@ -1067,6 +1068,53 @@ pub enum Command {
     },
     /// Forget the mesh.
     ClearMesh,
+    /// Show the sheet through an edge — or through the edge two nodes are
+    /// the ends of — apart from the rest: its blocks (`primal`), the
+    /// surface through the middles of its edges (`dual`), or its cells of
+    /// the mesh (`mesh`). See [`overlays`]. Not a change to the model: no
+    /// step of undo, nothing in the script.
+    ShowSheet {
+        #[serde(default)]
+        edge: Option<u32>,
+        #[serde(default)]
+        nodes: Option<[u32; 2]>,
+        #[serde(flatten)]
+        style: overlays::Style,
+    },
+    /// Show the chord through a face, named from a block of it.
+    ShowChord {
+        face: u32,
+        block: u32,
+        #[serde(flatten)]
+        style: overlays::Style,
+    },
+    /// Show the three sheets through a block, one color each.
+    ShowSheetsOf {
+        block: u32,
+        #[serde(flatten)]
+        style: overlays::Style,
+    },
+    /// Show the three chords through a block, one color each.
+    ShowChordsOf {
+        block: u32,
+        #[serde(flatten)]
+        style: overlays::Style,
+    },
+    /// Show every sheet of the blocking, one color each.
+    ShowAllSheets {
+        #[serde(flatten)]
+        style: overlays::Style,
+    },
+    /// Show every chord of the blocking, one color each.
+    ShowAllChords {
+        #[serde(flatten)]
+        style: overlays::Style,
+    },
+    /// Stop showing some sheets or chords — one, or a list — or all.
+    Hide {
+        #[serde(default)]
+        id: Option<overlays::OneOrMany<u32>>,
+    },
     /// Put the block structure back the way it was before the last command
     /// that changed it.
     ///
@@ -1199,6 +1247,12 @@ pub struct Session {
     /// bargain as `geometry_generation`.
     mesh: Option<Mesh>,
     mesh_generation: u32,
+    /// The sheets and chords shown, and a number that counts every change
+    /// to what they look like. Not state: no undo, no script; dropped when
+    /// the blocking's topology changes.
+    overlays: Vec<overlays::Overlay>,
+    overlay_next: u32,
+    overlay_generation: u32,
     /// A mesh smoothing under way, taken a slice at a time.
     smoothing_mesh: Option<Stepping>,
     /// The fields the last `aero_block` was steered by, to be looked at.
@@ -1292,6 +1346,9 @@ impl Session {
             steps: HISTORY_STEPS,
             mesh: None,
             mesh_generation: 0,
+            overlays: Vec::new(),
+            overlay_next: 1,
+            overlay_generation: 0,
             smoothing_mesh: None,
             fields: None,
             tolerance: SNAP_SHARE,
@@ -1355,10 +1412,23 @@ impl Session {
             _ => self.finish_mesh_smoothing(),
         }
         match command {
-            Command::Undo => return self.undo(),
+            Command::Undo => {
+                let seen = self.topology();
+                let done = self.undo();
+                self.settle_overlays(seen);
+                return done;
+            }
             Command::SetHistory { steps } => return Ok(self.set_history(steps)),
+            Command::ShowSheet { .. }
+            | Command::ShowChord { .. }
+            | Command::ShowSheetsOf { .. }
+            | Command::ShowChordsOf { .. }
+            | Command::ShowAllSheets { .. }
+            | Command::ShowAllChords { .. }
+            | Command::Hide { .. } => return self.show(command),
             _ => {}
         }
+        let seen = self.topology();
 
         // Before the command, because that is the state being left; kept in
         // hand rather than pushed, because a command that fails or changes
@@ -1398,6 +1468,9 @@ impl Session {
         };
         outcome.script = Some(script::line(&written));
         self.journal.push(written);
+        if outcome.view_changed {
+            self.settle_overlays(seen);
+        }
         if smoothing_mesh && self.steps > 0 {
             self.push(before);
             return Ok(outcome);
@@ -4224,6 +4297,15 @@ impl Session {
             Command::Undo | Command::SetHistory { .. } => Err(SessionError::BadCommand(
                 "undo and set_history are handled before this".to_string(),
             )),
+            Command::ShowSheet { .. }
+            | Command::ShowChord { .. }
+            | Command::ShowSheetsOf { .. }
+            | Command::ShowChordsOf { .. }
+            | Command::ShowAllSheets { .. }
+            | Command::ShowAllChords { .. }
+            | Command::Hide { .. } => Err(SessionError::BadCommand(
+                "showing and hiding are handled before this".to_string(),
+            )),
             Command::SmoothMeshStep { .. } | Command::SmoothMeshStop => Err(
                 SessionError::BadCommand("a smoothing's steps are handled before this".to_string()),
             ),
@@ -6271,6 +6353,7 @@ impl Session {
             "history": { "steps": self.steps, "back": self.past.len() },
             "degree": self.degree,
             "mesh": self.mesh_json(),
+            "overlays": { "generation": self.overlay_generation, "count": self.overlays.len() },
             "classified": {
                 "nodes": seen.classified_nodes,
                 "edges": seen.classified_edges,
@@ -6549,6 +6632,23 @@ impl Session {
         } else {
             Default::default()
         };
+        // What is shown, drawn; and the rest of the blocking left out if
+        // any of it asks, faded if any asks that, as it is otherwise.
+        let shown: Vec<(overlays::Others, overlays::Drawn)> = self
+            .draw_overlays()
+            .into_iter()
+            .filter_map(|(o, d)| d.ok().map(|d| (o.others, d)))
+            .collect();
+        let others = shown
+            .iter()
+            .map(|(o, _)| *o)
+            .max_by_key(|o| match o {
+                overlays::Others::Shown => 0,
+                overlays::Others::Faded => 1,
+                overlays::Others::Hidden => 2,
+            })
+            .unwrap_or_default();
+        let drawn: Vec<overlays::Drawn> = shown.into_iter().map(|(_, d)| d).collect();
         let scene = render::Scene {
             blocking: &self.blocking,
             geometry: self.geometry.as_deref(),
@@ -6558,6 +6658,8 @@ impl Session {
                 edges: &edges,
                 faces: &faces,
             }),
+            overlays: &drawn,
+            others,
         };
         let picture = render::render(&scene, &options);
         serde_json::json!({
@@ -6568,6 +6670,395 @@ impl Session {
             "png": png::base64(&png::encode(picture.width, picture.height, &picture.rgb)),
         })
         .to_string()
+    }
+
+    // --- sheets and chords shown ----------------------------------------------
+
+    /// The blocking's counts, when anything is shown: what tells whether a
+    /// command changed its topology.
+    fn topology(&self) -> Option<[usize; 4]> {
+        if self.overlays.is_empty() {
+            return None;
+        }
+        let c = self.blocking.census();
+        Some([c.nodes, c.edges, c.faces, c.blocks])
+    }
+
+    /// After a command: what is shown is dropped if the topology changed —
+    /// a cut or a pillow makes a sheet something else — and drawn again
+    /// otherwise, its nodes having perhaps moved.
+    fn settle_overlays(&mut self, seen: Option<[usize; 4]>) {
+        if self.overlays.is_empty() {
+            return;
+        }
+        let now = self.topology();
+        if seen != now {
+            self.overlays.clear();
+        }
+        self.overlay_generation += 1;
+    }
+
+    /// The blocks' curves, patches and volumes above degree 1, nothing
+    /// below.
+    fn shapes_now(
+        &self,
+    ) -> (
+        BTreeMap<CellId, gecko_geom::nurbs::Curve>,
+        BTreeMap<CellId, curved::Patch>,
+        BTreeMap<CellId, gecko_geom::nurbs::Volume>,
+    ) {
+        if self.degree <= 1 {
+            return Default::default();
+        }
+        self.curved()
+    }
+
+    /// Every overlay drawn, in the order shown.
+    fn draw_overlays(&self) -> Vec<(&overlays::Overlay, Result<overlays::Drawn, String>)> {
+        let (curves, patches, volumes) = self.shapes_now();
+        let ctx = overlays::Context {
+            blocking: &self.blocking,
+            curves: (self.degree > 1).then_some(&curves),
+            patches: (self.degree > 1).then_some(&patches),
+            volumes: (self.degree > 1).then_some(&volumes),
+            mesh: self.mesh.as_ref(),
+            default_segments: default_segments(),
+        };
+        self.overlays
+            .iter()
+            .map(|o| (o, overlays::draw(&ctx, o)))
+            .collect()
+    }
+
+    /// What is shown, for a client to draw: triangles and lines in the
+    /// world's coordinates, each with its color, and what the rest of the
+    /// blocking should look like meanwhile.
+    pub fn overlays_json(&self) -> String {
+        let flat = |v: &[[f64; 3]]| {
+            v.iter()
+                .flat_map(|p| p.iter().copied())
+                .collect::<Vec<f64>>()
+        };
+        let list: Vec<serde_json::Value> = self
+            .draw_overlays()
+            .into_iter()
+            .filter_map(|(o, d)| d.ok().map(|d| (o, d)))
+            .map(|(o, d)| {
+                let tris: Vec<[f64; 3]> = d.triangles.iter().flat_map(|t| t.iter().copied()).collect();
+                let lines: Vec<[f64; 3]> = d.lines.iter().flat_map(|l| l.iter().copied()).collect();
+                serde_json::json!({
+                    "id": o.id,
+                    "alpha": o.alpha,
+                    "others": o.others,
+                    "triangles": flat(&tris),
+                    "colors": d.colors.iter().flat_map(|c| c.iter().copied()).collect::<Vec<u8>>(),
+                    "lines": flat(&lines),
+                    "line_colors": d.line_colors.iter().flat_map(|c| c.iter().copied()).collect::<Vec<u8>>(),
+                    "threads": flat(&d.threads.iter().flat_map(|l| l.iter().copied()).collect::<Vec<_>>()),
+                    "thread_colors": d.thread_colors.iter().flat_map(|c| c.iter().copied()).collect::<Vec<u8>>(),
+                })
+            })
+            .collect();
+        serde_json::json!({ "generation": self.overlay_generation, "overlays": list }).to_string()
+    }
+
+    /// What is shown, for a script: each sheet or chord, how it is drawn,
+    /// and what it covers.
+    pub fn shown_json(&self) -> String {
+        let names = |v: &[CellId]| v.iter().filter_map(|c| c.get()).collect::<Vec<u32>>();
+        let list: Vec<serde_json::Value> = self
+            .draw_overlays()
+            .into_iter()
+            .map(|(o, d)| {
+                let (kind, of) = match o.target {
+                    overlays::Target::Sheet { edge } => {
+                        ("sheet", serde_json::json!({ "edge": edge.get() }))
+                    }
+                    overlays::Target::Chord { face, block } => (
+                        "chord",
+                        serde_json::json!({ "face": face.get(), "block": block.get() }),
+                    ),
+                };
+                let d = d.unwrap_or_default();
+                serde_json::json!({
+                    "id": o.id,
+                    "kind": kind,
+                    "of": of,
+                    "mode": o.modes,
+                    "color": overlays::hex(o.color),
+                    "blocks": names(&d.blocks),
+                    "edges": names(&d.edges),
+                    "segments": d.segments,
+                    "cells": d.cells,
+                })
+            })
+            .collect();
+        serde_json::Value::Array(list).to_string()
+    }
+
+    /// See [`Command::ShowSheet`] and its siblings.
+    fn show(&mut self, command: Command) -> Result<Outcome, SessionError> {
+        use overlays::{Mode, Target};
+        let refuse = |m: String| SessionError::Unplaceable(m);
+        let hex_of = |b: &Blocking, block: u32| {
+            b.hexes()
+                .into_iter()
+                .find(|h| h.block == CellId::from_raw(block))
+                .ok_or_else(|| refuse(format!("no block is named {block}")))
+        };
+        let (targets, style, three) = match command {
+            Command::ShowSheet { edge, nodes, style } => {
+                let edge = match (edge, nodes) {
+                    (Some(e), _) => CellId::from_raw(e),
+                    (None, Some([a, b])) => {
+                        let (a, b) = (CellId::from_raw(a), CellId::from_raw(b));
+                        self.blocking
+                            .edge_names()
+                            .into_iter()
+                            .find(|e| {
+                                self.blocking
+                                    .edge_ends(*e)
+                                    .is_some_and(|(p, q)| (p, q) == (a, b) || (p, q) == (b, a))
+                            })
+                            .ok_or_else(|| {
+                                refuse(format!(
+                                    "no edge joins nodes {} and {}",
+                                    a.get().unwrap_or(u32::MAX),
+                                    b.get().unwrap_or(u32::MAX)
+                                ))
+                            })?
+                    }
+                    (None, None) => {
+                        return Err(refuse(
+                            "show_sheet needs an edge, or the two nodes of one".to_string(),
+                        ))
+                    }
+                };
+                (vec![Target::Sheet { edge }], style, false)
+            }
+            Command::ShowChord { face, block, style } => (
+                vec![Target::Chord {
+                    face: CellId::from_raw(face),
+                    block: CellId::from_raw(block),
+                }],
+                style,
+                false,
+            ),
+            Command::ShowSheetsOf { block, style } => {
+                let hex = hex_of(&self.blocking, block)?;
+                // One edge along each of the block's three axes.
+                let targets = [0, 3, 8]
+                    .map(|s| Target::Sheet { edge: hex.edges[s] })
+                    .to_vec();
+                (targets, style, true)
+            }
+            Command::ShowChordsOf { block, style } => {
+                let hex = hex_of(&self.blocking, block)?;
+                // One face across each of the block's three axes.
+                let targets = [0, 2, 5]
+                    .map(|s| Target::Chord {
+                        face: hex.faces[s],
+                        block: hex.block,
+                    })
+                    .to_vec();
+                (targets, style, true)
+            }
+            Command::ShowAllSheets { style } => {
+                // Every sheet once, by the first of its edges met; a sheet of
+                // faces on their own has no blocks to show and is passed by.
+                let mut seen: HashSet<CellId> = HashSet::new();
+                let mut targets = Vec::new();
+                for edge in self.blocking.edge_names() {
+                    if seen.contains(&edge) {
+                        continue;
+                    }
+                    let Ok(sheet) = self.blocking.sheet_through(edge) else {
+                        continue;
+                    };
+                    seen.extend(sheet.iter().map(|s| s.edge));
+                    if self.blocking.sheet_blocks(&sheet) > 0 {
+                        targets.push(Target::Sheet { edge });
+                    }
+                }
+                if targets.is_empty() {
+                    return Err(refuse(
+                        "there are no blocks, so no sheets to show".to_string(),
+                    ));
+                }
+                (targets, style, false)
+            }
+            Command::ShowAllChords { style } => {
+                // Every chord once: each block's three ways through, by a
+                // face across each, skipping a face a chord already crossed.
+                let mut seen: HashSet<CellId> = HashSet::new();
+                let mut targets = Vec::new();
+                for hex in self.blocking.hexes() {
+                    for slot in [0, 2, 5] {
+                        let face = hex.faces[slot];
+                        if seen.contains(&face) {
+                            continue;
+                        }
+                        let Ok(chord) = self.blocking.chord_through(face, hex.block) else {
+                            continue;
+                        };
+                        seen.extend(chord.iter().flat_map(|c| c.through));
+                        targets.push(Target::Chord {
+                            face,
+                            block: hex.block,
+                        });
+                    }
+                }
+                if targets.is_empty() {
+                    return Err(refuse(
+                        "there are no blocks, so no chords to show".to_string(),
+                    ));
+                }
+                (targets, style, false)
+            }
+            Command::Hide { id } => {
+                let before = self.overlays.len();
+                match id {
+                    None => self.overlays.clear(),
+                    Some(ids) => {
+                        let ids = ids.to_vec();
+                        if let Some(missing) = ids
+                            .iter()
+                            .find(|i| !self.overlays.iter().any(|o| o.id == **i))
+                        {
+                            return Err(refuse(format!("nothing shown is numbered {missing}")));
+                        }
+                        self.overlays.retain(|o| !ids.contains(&o.id));
+                    }
+                }
+                self.overlay_generation += 1;
+                let gone = before - self.overlays.len();
+                return Ok(Outcome {
+                    script: None,
+                    message: format!("{gone} no longer shown"),
+                    view_changed: true,
+                });
+            }
+            _ => return Err(SessionError::BadCommand("not a show command".to_string())),
+        };
+        let mut modes: Vec<Mode> = Vec::new();
+        for word in style.mode.as_ref().map(|m| m.to_vec()).unwrap_or_default() {
+            modes.push(overlays::mode(&word).map_err(refuse)?);
+        }
+        let others = match &style.others {
+            Some(word) => overlays::others(word).map_err(refuse)?,
+            None => overlays::Others::default(),
+        };
+        modes.dedup();
+        if modes.is_empty() {
+            modes.push(Mode::Primal);
+        }
+        let mut colors: Vec<[u8; 3]> = Vec::new();
+        for name in style.color.as_ref().map(|c| c.to_vec()).unwrap_or_default() {
+            colors.push(overlays::color(&name).ok_or_else(|| {
+                refuse(format!(
+                    "\"{name}\" is not a color: the colors are {}, or \"#rrggbb\"",
+                    overlays::color_names().join(", ")
+                ))
+            })?);
+        }
+        if let Some(a) = style.alpha {
+            if !(0.0..=1.0).contains(&a) {
+                return Err(refuse(format!("alpha {a} is not between 0 and 1")));
+            }
+        }
+        // A mesh, if one is wanted and there is none: at the segments the
+        // sheets already have, or the default.
+        if modes.contains(&Mode::Mesh) && self.mesh.is_none() {
+            self.run(Command::Mesh {
+                segments: default_segments(),
+            })?;
+        }
+        let mut made: Vec<overlays::Overlay> = Vec::new();
+        for (i, target) in targets.into_iter().enumerate() {
+            let color = colors
+                .get(i)
+                .or(if colors.len() == 1 {
+                    colors.first()
+                } else {
+                    None
+                })
+                .copied()
+                .unwrap_or(if three {
+                    overlays::THREE[i % 3]
+                } else {
+                    overlays::IN_TURN[(self.overlay_next as usize - 1) % overlays::IN_TURN.len()]
+                });
+            let overlay = overlays::Overlay {
+                id: self.overlay_next,
+                target,
+                modes: modes.clone(),
+                color,
+                gradient: style.gradient,
+                others,
+                layer: style.layer,
+                column: style.column,
+                alpha: style.alpha.unwrap_or(1.0),
+            };
+            self.overlay_next += 1;
+            made.push(overlay);
+        }
+        // Drawn once now, so that one that cannot be is refused rather than
+        // kept and silently missing from the picture.
+        let mut said: Vec<String> = Vec::new();
+        {
+            let (curves, patches, volumes) = self.shapes_now();
+            let ctx = overlays::Context {
+                blocking: &self.blocking,
+                curves: (self.degree > 1).then_some(&curves),
+                patches: (self.degree > 1).then_some(&patches),
+                volumes: (self.degree > 1).then_some(&volumes),
+                mesh: self.mesh.as_ref(),
+                default_segments: default_segments(),
+            };
+            for o in &made {
+                let d = overlays::draw(&ctx, o).map_err(refuse)?;
+                let what = match o.target {
+                    Target::Sheet { edge } => {
+                        format!("the sheet through edge {}", edge.get().unwrap_or(u32::MAX))
+                    }
+                    Target::Chord { face, .. } => {
+                        format!("the chord through face {}", face.get().unwrap_or(u32::MAX))
+                    }
+                };
+                let modes: Vec<&str> = o
+                    .modes
+                    .iter()
+                    .map(|m| match m {
+                        Mode::Primal => "primal",
+                        Mode::Dual => "dual",
+                        Mode::Mesh => "mesh",
+                    })
+                    .collect();
+                said.push(format!(
+                    "{} {what}, {}: {} block{}{}",
+                    o.id,
+                    modes.join(" and "),
+                    d.blocks.len(),
+                    if d.blocks.len() == 1 { "" } else { "s" },
+                    if d.cells > 0 {
+                        format!(", {} cells", d.cells)
+                    } else {
+                        String::new()
+                    },
+                ));
+            }
+        }
+        // As Cubit does: what is shown is replaced, unless asked to add.
+        if !style.add {
+            self.overlays.clear();
+        }
+        self.overlays.extend(made);
+        self.overlay_generation += 1;
+        Ok(Outcome {
+            script: None,
+            message: format!("showing {}", said.join("; ")),
+            view_changed: true,
+        })
     }
 
     /// The session as a Lua script: what a reader would have typed to

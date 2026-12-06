@@ -64,6 +64,19 @@ impl WasmSession {
         self.inner.sheet_cells_json(edge)
     }
 
+    /// What is shown of sheets and chords, drawn: triangles and lines with
+    /// their colors, for the view.
+    #[wasm_bindgen(js_name = overlaysJson)]
+    pub fn overlays_json(&self) -> String {
+        self.inner.overlays_json()
+    }
+
+    /// What is shown of sheets and chords, for a script.
+    #[wasm_bindgen(js_name = shownJson)]
+    pub fn shown_json(&self) -> String {
+        self.inner.shown_json()
+    }
+
     /// The sheet through an edge. A question, so it has a reply of its own
     /// rather than going through `applyJson`.
     #[wasm_bindgen(js_name = sheetJson)]

@@ -119,6 +119,8 @@ async function boot() {
   let geometryDrawn = -1;
   /** And the mesh this tab has drawn, on the same terms. */
   let meshDrawn = -1;
+  /** The generation of the sheets and chords shown last drawn. */
+  let overlaysDrawn = -1;
   /** The rebasing origin those two were drawn relative to.
    *
    *  Everything in the scene is sent rebased on one origin, and that origin
@@ -3499,6 +3501,13 @@ async function boot() {
       viewer.setMesh(stats.mesh.nodes === undefined ? null : meshView());
       refreshQuality();
     }
+    // The sheets and chords shown, on the same terms: drawn again when the
+    // kernel says they look different, or the scene has moved under them.
+    if (recenterd || stats.overlays.generation !== overlaysDrawn) {
+      overlaysDrawn = stats.overlays.generation;
+      const shown = JSON.parse(kernel.direct.query("overlays", ""));
+      viewer.setOverlays(shown.overlays ?? []);
+    }
     // After the geometry, not before: framing has to see everything there
     // is to frame.
     if (frame) viewer.frameAll(frame === "jump");
@@ -4163,6 +4172,9 @@ async function boot() {
     edgeEndsOnScreen: (edge: number) => viewer.edgeEndsOnScreen(edge),
     edgeNames: () => viewer.edgeNames(),
     edgeMidpoint: (edge: number) => viewer.edgeMidpoint(edge),
+    /** How many meshes and line systems the sheets and chords shown are
+     *  drawn with, for a test. */
+    overlaysDrawn: () => viewer.overlaysDrawn,
     choose: (pick: Pick | null) => choose(pick),
     nodeScreen: (name: number) => viewer.nodeScreen(name),
     /** The kernel's quality figures under a metric, and how many of the
