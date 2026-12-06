@@ -56,3 +56,18 @@ L.shot("fun-twin", { view = "front", cut = { 0, -1, 0, -0.5 } })
 local curve = gecko.closest({ 1, 0.5, 1 }).curve.tag
 print(gecko.fun_sheet{ curves = { curve } })
 L.shot("fun-twin-pair", { view = "front", cut = { 0, -1, 0, -0.5 } })
+
+-- B10: an o-grid round a pipe in a box. Along one side of the box the
+-- sheet is one block: the corner block's diagonal faces halve the box's
+-- right-angled edges, and the nodes slide down the box's sides beyond.
+gecko.reset()
+gecko.load_cad("../../crates/gecko-geom/tests/data/B10.gcad")
+gecko.box_geometry{ margin = 0.01 }
+gecko.smooth{ rounds = 30, share = 0.55 }
+gecko.classify{ tolerance = 0.055 }
+gecko.pillow_chord(0, 0, { tolerance = 0.02 })
+gecko.smooth{ rounds = 30, share = 0.55 }
+gecko.classify{ tolerance = 0.055 }
+L.shot("fun-ogrid", { view = "top" })
+print(gecko.fun_sheet{ surfaces = { 4 } })
+L.shot("fun-ogrid-side", { view = "top" })

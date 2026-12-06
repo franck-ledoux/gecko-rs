@@ -602,3 +602,49 @@ fn surfaces_and_curves_together_are_refused() {
     );
     assert!(error.contains("one of the two"), "{error}");
 }
+
+#[test]
+fn along_a_side_of_an_o_grid_round_a_pipe_the_sheet_is_one_block() {
+    // B10: a box with a pipe through it, an o-grid round the pipe. S4, the
+    // side at y = 10, is one face of a corner block of the o-grid, whose
+    // diagonal faces halve the box's right-angled edges. Beyond each of
+    // them is the box's side, square to S4: the nodes drawn in slide down
+    // it, the next blocks going with them — one block, not a ring of four
+    // round the corner block.
+    let mut s = Session::new().unwrap();
+    apply(
+        &mut s,
+        json!({ "op": "load_cad", "gcad": fixture("gecko-geom/tests/data/B10.gcad"), "name": "B10.gcad" }),
+    );
+    apply(&mut s, json!({ "op": "box_geometry", "margin": 0.01 }));
+    apply(
+        &mut s,
+        json!({ "op": "smooth", "rounds": 30, "share": 0.55 }),
+    );
+    apply(&mut s, json!({ "op": "classify", "tolerance": 0.055 }));
+    apply(
+        &mut s,
+        json!({ "op": "pillow_chord", "face": 0, "block": 0, "tolerance": 0.02 }),
+    );
+    apply(
+        &mut s,
+        json!({ "op": "smooth", "rounds": 30, "share": 0.55 }),
+    );
+    apply(&mut s, json!({ "op": "classify", "tolerance": 0.055 }));
+    let (message, inverted) = laid(&mut s, &[4]);
+    assert!(
+        message.starts_with("a 1-fun sheet along S4: 1 face,"),
+        "{message}"
+    );
+    assert!(message.ends_with("6 blocks"), "{message}");
+    assert_eq!(inverted, 0);
+    // The corners drawn in are on the box's sides, x = 0 and x = 10, below
+    // y = 10: slid down them, not drawn in along the diagonals.
+    let slid = nodes(&s)
+        .into_iter()
+        .filter(|(_, p)| {
+            (p[0].abs() < 1e-6 || (p[0] - 10.0).abs() < 1e-6) && p[1] > 8.0 && p[1] < 9.5
+        })
+        .count();
+    assert_eq!(slid, 4);
+}

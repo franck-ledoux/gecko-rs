@@ -58,9 +58,19 @@ the corners round the top go as far below it as they are in from the wall.
 
 At each edge of its border the sheet ends on the face of the outer
 boundary beyond, and its nodes slide along that face. That works where the
-edge is **convex** — one block round it, a box's edge. Where the face
+edge is **convex** — the face beyond stands square to the sheet's, give or
+take 60°. It does not matter how many blocks stand round the edge between
+the two: they hold the same nodes, and go with them. Where the face
 beyond is **flush** with the sheet's, or rises from it at a **concave**
 edge, a node would have to leave it; the sheet cannot end there.
+
+An o-grid round a pipe in a box is the case of blocks in between: along a
+side of the box, the side is one face of a corner block, whose diagonal
+faces halve the box's edges. Beyond each diagonal is the box's next side,
+square to the first: the sheet is one block, and the corners drawn in
+slide down the next sides, taking the blocks beside with them.
+
+![An o-grid round a pipe in a box, seen down the pipe.](img/fun-ogrid.png){ width="49%" } ![Along the top side: one block, its corners slid down the box's sides.](img/fun-ogrid-side.png){ width="49%" }
 
 So it goes on into the blocks, through the faces between them, until it
 reaches the outer boundary somewhere it can end, or comes round to itself:

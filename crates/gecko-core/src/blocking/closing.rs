@@ -51,6 +51,51 @@ impl Blocking {
         Ok(beyond.map(|b| self.block_name(b)))
     }
 
+    /// Whether a sheet along `face`, taken from `block`, can end at `edge`
+    /// although blocks stand between it and the outer boundary round the
+    /// edge: when the face of the outer boundary reached round it stands
+    /// at a convex angle to the sheet's — square across it, give or take
+    /// 60° — the nodes drawn in slide along that face, and the blocks in
+    /// between, which hold those same nodes, go with them. An o-grid's
+    /// corner block against a box's edge is the case: its diagonal face
+    /// halves the edge's right angle, and the face beyond it is the box's.
+    /// Flush or concave, the nodes would leave that face.
+    fn slides_beyond(
+        &self,
+        face: FaceId,
+        block: BlockId,
+        edge: EdgeId,
+    ) -> Result<bool, BlockingError> {
+        let (own, _) = self.step_round(face, block, edge)?;
+        let (mut at, mut b) = (face, block);
+        let mut steps = 0;
+        let outer = loop {
+            let (g, next) = self.step_round(at, b, edge)?;
+            match next {
+                None => break g,
+                Some(next) => {
+                    steps += 1;
+                    if g == face || steps > self.blocks.len() {
+                        return Ok(false);
+                    }
+                    at = g;
+                    b = next;
+                }
+            }
+        };
+        // The inward normal, in the plane across the edge: the block's other
+        // face along it, less what of it runs along the sheet's face.
+        let a = self.away(face, edge);
+        let w = self.away(own, edge);
+        let along = dot(w, a);
+        let n = [0, 1, 2].map(|k| w[k] - along * a[k]);
+        let l = dot(n, n).sqrt();
+        if l < 1e-12 {
+            return Ok(false);
+        }
+        Ok(dot(n, self.away(outer, edge)) / l > 0.5)
+    }
+
     /// From `block`'s side of `face`, round `edge`: the block's other face
     /// along the edge, and the block across that one, if any.
     fn step_round(
@@ -144,7 +189,7 @@ impl Blocking {
             // From the side that cannot end here: the layer's, or with
             // `both` the other one's.
             let stuck = |from: BlockId| -> Result<bool, BlockingError> {
-                Ok(self.step_round(f, from, e)?.1.is_some())
+                Ok(self.step_round(f, from, e)?.1.is_some() && !self.slides_beyond(f, from, e)?)
             };
             let other = if both { across(f, b) } else { None };
             let (from, flip) = if stuck(b)? {
@@ -231,7 +276,9 @@ impl Blocking {
                     sides.extend(across(*f, *b));
                 }
                 for side in sides {
-                    if self.step_round(*f, side, e)?.1.is_some() {
+                    if self.step_round(*f, side, e)?.1.is_some()
+                        && !self.slides_beyond(*f, side, e)?
+                    {
                         return Err(BlockingError::PillowEndsInside(self.edge_name(e)));
                     }
                 }
