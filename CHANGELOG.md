@@ -3,7 +3,7 @@
 Versions are what a reader can download, and this is what they get. Dates are
 the day a tag was cut.
 
-## Unreleased
+## 0.3.6
 
 - **Sheets and chords shown**, as Cubit's *draw sheet* does:
   `gecko.show_sheet(edge, { mode })` and `gecko.show_chord(face, block, { mode })`, each `primal` (its blocks), `dual` (a sheet's mid-surface, a
