@@ -365,4 +365,7 @@ export interface Kernel {
   version(): string;
   /** The session as a Lua script: what it would take to arrive here. */
   script(): string;
+  /** The block structure as a `.gblock` file: the blocks, their segments,
+   *  grading and groups, and nothing about the geometry. */
+  blockingFile(): string;
 }

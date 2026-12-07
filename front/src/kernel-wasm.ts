@@ -104,6 +104,8 @@ export class WasmKernel implements Kernel {
             return JSON.stringify(this.session.meshVtk() ?? null);
           case "script":
             return JSON.stringify(this.session.script());
+          case "blocking_file":
+            return JSON.stringify(this.session.blockingFile());
           case "overlays":
             return this.session.overlaysJson();
           case "shown":
@@ -220,5 +222,9 @@ export class WasmKernel implements Kernel {
 
   script(): string {
     return this.session.script();
+  }
+
+  blockingFile(): string {
+    return this.session.blockingFile();
   }
 }

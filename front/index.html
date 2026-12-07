@@ -24,7 +24,7 @@
           <path d="M3 7.3 12 12l9-4.7M12 12v9.4" />
         </svg>
       </button>
-      <button id="open" title="Open a geometry (.msh, .gcad) or replay a script (.lua) — O" aria-label="Open a geometry or a script">
+      <button id="open" title="Open a geometry (.msh, .gcad), a blocking (.gblock) or replay a script (.lua) — O" aria-label="Open a geometry or a script">
         <svg viewBox="0 0 24 24" aria-hidden="true">
           <path d="M3 19V5.5h6l2 2.5h10V19Z" />
           <path d="M3 9.5h18" />
@@ -327,6 +327,7 @@
       <header>
         <span>Lua</span>
         <button id="console-save" title="Save the session as a script">save</button>
+        <button id="console-save-blocking" data-test="save-blocking" title="Save the blocks as a .gblock file, without the geometry">save blocking</button>
         <button id="console-clear" title="Clear what is on screen">clear</button>
       </header>
       <div id="console-out" data-test="console-out"></div>
@@ -347,7 +348,7 @@
 
     <!-- The file picker a browser insists on: a page cannot read a file the
          user has not handed it, so "open" is this, clicked for them. -->
-    <input id="msh" type="file" accept=".msh,.gcad,.lua" hidden />
+    <input id="msh" type="file" accept=".msh,.gcad,.lua,.gblock" hidden />
 
     <footer id="readout">
       <span id="stats"></span>

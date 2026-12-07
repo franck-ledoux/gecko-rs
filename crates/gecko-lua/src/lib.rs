@@ -715,6 +715,35 @@ pub fn open(lua: &Lua, kernel: Rc<dyn Kernel>) -> mlua::Result<()> {
         )?;
     }
     {
+        // A block structure, saved over one geometry to be read back over
+        // another: the blocks, on nothing. See `gecko_cmd::blockfile`.
+        let host = Rc::clone(&kernel);
+        gecko.set(
+            "load_blocking",
+            lua.create_function(move |_, path: String| {
+                let gblock = host.read(&path).map_err(mlua::Error::external)?;
+                let name = path.rsplit(['/', '\\']).next().unwrap_or(&path);
+                let command = json!({ "op": "load_blocking", "gblock": gblock, "name": name });
+                said(&host.apply(&command.to_string()))
+            })?,
+        )?;
+    }
+    {
+        let host = Rc::clone(&kernel);
+        gecko.set(
+            "save_blocking",
+            lua.create_function(move |_, path: String| {
+                let file: Json = serde_json::from_str(&host.query("blocking_file", ""))
+                    .map_err(mlua::Error::external)?;
+                let text = file
+                    .as_str()
+                    .ok_or_else(|| mlua::Error::external("no block structure to save"))?;
+                host.write(&path, text).map_err(mlua::Error::external)?;
+                Ok(format!("the blocking written to {path}"))
+            })?,
+        )?;
+    }
+    {
         // The curved blocks, one VTK Lagrange hexahedron each: what ParaView
         // draws curved. Only above degree 1, where there is something curved.
         let host = Rc::clone(&kernel);

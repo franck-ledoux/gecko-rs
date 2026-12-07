@@ -43,10 +43,12 @@ mod advance;
 mod closing;
 mod collapse;
 mod laplace;
+mod stored;
 
 pub use advance::{Fold, Laid, Toward};
 pub use collapse::{Collapsed, Corner};
 pub use laplace::LAPLACE_FLOOR;
+pub use stored::{Stored, StoredEdge};
 
 index!(NodeId);
 index!(EdgeId);
@@ -2755,6 +2757,23 @@ impl Blocking {
             f.on = None;
             f.free = false;
         }
+    }
+
+    /// Every node, edge and face on nothing: the block structure with no
+    /// geometry under it. Frozen nodes stay frozen — where they stand is
+    /// something somebody said, and true of any geometry.
+    pub fn unclassify_everything(&mut self) {
+        for id in self.nodes.ids().collect::<Vec<_>>() {
+            self.nodes.get_mut(id).expect("live").on = None;
+        }
+        self.unclassify_cells();
+    }
+
+    /// Whether anything at all is on the geometry.
+    pub fn any_classified(&self) -> bool {
+        self.nodes.iter().any(|(_, n)| n.on.is_some())
+            || self.edges.iter().any(|(_, e)| e.on.is_some() || e.free)
+            || self.faces.iter().any(|(_, f)| f.on.is_some() || f.free)
     }
 
     pub fn nodes(&self) -> impl Iterator<Item = (CellId, [f64; 3])> + '_ {

@@ -3,6 +3,19 @@
 Versions are what a reader can download, and this is what they get. Dates are
 the day a tag was cut.
 
+## Unreleased
+
+- **A blocking carried to another geometry**: opening a geometry keeps the
+  blocks, their segments, grading, groups and frozen nodes, and drops what
+  they were classified on — the old model's surfaces and curves — with its
+  composites and curved shapes, to be classified again. So does clearing
+  it. An undo puts both back.
+
+- **Blockings saved**: `gecko.save_blocking("b.gblock")` writes the blocks
+  alone, with no geometry, and `gecko.load_blocking("b.gblock")` reads them
+  back over whatever geometry is loaded. In the page, *save blocking* in
+  the console and *Open* for a `.gblock`.
+
 ## 0.3.6
 
 - **Sheets and chords shown**, as Cubit's *draw sheet* does:

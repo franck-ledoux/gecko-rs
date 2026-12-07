@@ -646,6 +646,8 @@ pub enum BlockingError {
     Frozen(CellId),
     #[error("nodes {0} and {1} are both frozen, and not in the same place")]
     FrozenApart(CellId, CellId),
+    #[error("not a block structure: {0}")]
+    BadStored(String),
 }
 
 /// A corner of a glue whose two nodes were classified on entities with

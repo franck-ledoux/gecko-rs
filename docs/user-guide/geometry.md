@@ -240,5 +240,68 @@ box round it would have no thickness.
 
 ## Dropping it
 
-`gecko.clear_geometry()` from a script. The blocks are untouched either way:
-loading and clearing a geometry never changes a cell of the block structure.
+`gecko.clear_geometry()` from a script. The blocks stay where they are,
+**on nothing**, as they do when another geometry is opened: see below.
+
+## Another geometry under the same blocks
+
+A blocking can be built **step by step over simpler versions of the
+part**: block a simplified model, open a less simplified one under the
+same blocks, adapt them, and so on up to the real part. Two things make
+that work.
+
+**Opening a geometry keeps the blocks.** Every block, node position,
+frozen node, number of segments, grading and group stays. What goes is
+everything tied to the geometry being replaced: what each node, edge and
+face was classified on, the composites named over it, the shapes of the
+curved cells that followed it, and the mesh. Surface 4 of one model has
+nothing to do with surface 4 of the next, so the blocks come back on
+nothing, ready to be classified again:
+
+```lua
+gecko.load_geometry("B45.msh")
+-- … block it …
+gecko.load_geometry("B46.msh")
+-- 'B46.msh loaded — 16 corners, 24 curves, 10 surfaces (20748 triangles);
+--  the N blocks kept, on nothing — classify again'
+-- … move nodes, cut, pillow where B46 differs …
+gecko.classify()
+```
+
+An undo puts the previous geometry back, and what the blocks were
+classified on with it.
+
+**A blocking can be saved on its own** as a `.gblock` file, and read back
+over any geometry:
+
+```lua
+gecko.save_blocking("b46.gblock")
+-- later, in another session:
+gecko.load_geometry("B47.msh")
+gecko.load_blocking("b46.gblock")
+-- 'b46.gblock loaded — N blocks, M nodes, on nothing: classify them onto
+--  the geometry'
+gecko.classify()
+```
+
+In the page, **save blocking** in the Lua console's header downloads one,
+and **Open** (or dropping it on the window) reads a `.gblock` back.
+
+A `.gblock` is a small JSON file, one line per node, edge and block, and it
+holds:
+
+| saved                                                         | why                                  |
+| ------------------------------------------------------------- | ------------------------------------ |
+| each node's position, and which nodes are frozen              | the shape of the blocking            |
+| each block's eight nodes                                      | its topology; edges and faces follow |
+| the faces that bound no block                                 | a surface blocking comes back too    |
+| each edge's number of segments and grading                    | the mesh sizes you set               |
+| each group: its name, whether it reaches the mesh, its blocks | your boundaries and zones            |
+| the degree                                                    | what the blocks are built at         |
+| a format version                                              | so that a later Gecko still reads it |
+
+And not: the classification, the composites and the curved cells' shapes,
+which all belong to a geometry; the mesh, made again from the blocks; the
+history, the [script](scripting.md) is for that. Loading a blocking replaces
+the one there is and keeps the geometry. Its cells get **new ids**, so a
+script written against the old ones does not carry over.

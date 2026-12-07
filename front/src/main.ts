@@ -3099,6 +3099,16 @@ async function boot() {
     await refresh("glide");
   }
 
+  /** A block structure saved by "save blocking": in place of the one
+   *  there is, over whatever geometry is loaded, on nothing. */
+  async function loadBlocking(name: string, text: string) {
+    say(`reading ${name}…`);
+    const reply = await send({ op: "load_blocking", gblock: text, name });
+    message = reply.message;
+    clearSelection();
+    await refresh("glide");
+  }
+
   $("msh").addEventListener("change", async (e) => {
     const input = e.target as HTMLInputElement;
     const file = input.files?.[0];
@@ -3117,6 +3127,8 @@ async function boot() {
       // "open" is the same question either way.
       if (file.name.toLowerCase().endsWith(".lua"))
         await replay(file.name, text);
+      else if (file.name.toLowerCase().endsWith(".gblock"))
+        await loadBlocking(file.name, text);
       else await loadGeometry(file.name, text);
     } catch (problem) {
       say(`could not read ${file.name}: ${problem}`);
@@ -3150,6 +3162,10 @@ async function boot() {
     const only = dropped.length === 1 ? dropped[0] : undefined;
     if (only && /\.(msh|gcad)$/i.test(only.name)) {
       await loadGeometry(only.name, await only.text());
+      return;
+    }
+    if (only && /\.gblock$/i.test(only.name)) {
+      await loadBlocking(only.name, await only.text());
       return;
     }
     // A script among them is run, and the rest are already kept — which is
@@ -3966,6 +3982,15 @@ async function boot() {
       document,
     );
     say("the session written out as a script");
+  });
+
+  $("console-save-blocking").addEventListener("click", () => {
+    saveBlob(
+      new Blob([kernel.blockingFile()], { type: "application/json" }),
+      fileName(new Date(), "gblock"),
+      document,
+    );
+    say("the blocking written out, without its classification");
   });
 
   // Any key closes the help card, which is why it is checked before the

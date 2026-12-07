@@ -27,7 +27,10 @@ gecko.create_cube{ origin = {0, 0, 0}, size = 1 }   ← the button
 ```
 
 So the history is one list whichever door you used. `gecko.script()` reads
-it back, and **save** writes it out as a `.lua` you can run again.
+it back, and **save** writes it out as a `.lua` you can run again. **save
+blocking**, beside it, writes the blocks alone, without the history or the
+geometry: see [Another geometry under the same
+blocks](geometry.md#another-geometry-under-the-same-blocks).
 
 An undo takes its line **off** rather than writing `gecko.undo()`: what
 comes out is a recipe for where the session now is, not a diary of

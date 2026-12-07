@@ -224,6 +224,14 @@ pub fn line(command: &Command) -> String {
             }
         ),
         Command::ClearGeometry => "gecko.clear_geometry()".to_string(),
+        Command::LoadBlocking { name, .. } => format!(
+            "gecko.load_blocking({:?})",
+            if name.is_empty() {
+                "blocking.gblock"
+            } else {
+                name
+            }
+        ),
         Command::SetDegree { degree } => format!("gecko.set_degree({degree})"),
         Command::MoveControl {
             cell,

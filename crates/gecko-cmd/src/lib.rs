@@ -9,6 +9,7 @@
 //! and it is what makes the two modes testable against each other, by replaying
 //! one script through both and comparing the bytes that come out.
 
+pub mod blockfile;
 pub mod curved;
 pub mod describe;
 pub mod fidelity;
@@ -875,7 +876,8 @@ pub enum Command {
     /// End a stepwise mesh smoothing at the end of the round under way.
     SmoothMeshStop,
     /// Read a geometry from a gmsh surface mesh, replacing whatever was
-    /// loaded before.
+    /// loaded before. The blocks stay, on nothing: what they were
+    /// classified on was the old geometry's.
     ///
     /// The **contents** of the file, not a path to it. A browser has no
     /// filesystem to name, and a command that only one of the two façades
@@ -898,8 +900,18 @@ pub enum Command {
         #[serde(default)]
         name: String,
     },
-    /// Forget the geometry.
+    /// Forget the geometry. The blocks stay, on nothing.
     ClearGeometry,
+    /// Read a block structure from a `.gblock` file — see [`blockfile`] —
+    /// in place of the one there is. The geometry stays; the blocks come
+    /// back on nothing, to be classified onto it.
+    ///
+    /// The contents, like [`LoadGeometry`](Command::LoadGeometry)'s.
+    LoadBlocking {
+        gblock: String,
+        #[serde(default)]
+        name: String,
+    },
     /// Build every block at this degree: 1, its edges straight, to
     /// [`curved::MAX_DEGREE`], its edges NURBS following what they are
     /// classified on. See [`curved`].
@@ -3651,6 +3663,7 @@ impl Session {
                         n => format!(", {n} element{} of other kinds ignored", plural(n)),
                     },
                 );
+                let message = message + &self.forget_the_geometry();
                 self.geometry = Some(Arc::new(geometry));
                 self.geometry_generation += 1;
                 // The view changes too, even though not one block moved: the
@@ -3717,6 +3730,7 @@ impl Session {
                     },
                     geometry.nb_triangles(),
                 );
+                let message = message + &self.forget_the_geometry();
                 self.geometry = Some(Arc::new(geometry));
                 self.geometry_generation += 1;
                 Ok(Outcome {
@@ -4098,11 +4112,47 @@ impl Session {
                 })
             }
             Command::ClearGeometry => {
+                let message = format!("geometry cleared{}", self.forget_the_geometry());
                 self.geometry = None;
                 self.geometry_generation += 1;
                 Ok(Outcome {
                     script: None,
-                    message: "geometry cleared".to_string(),
+                    message,
+                    view_changed: true,
+                })
+            }
+            Command::LoadBlocking { gblock, name } => {
+                let what = if name.is_empty() {
+                    "the blocking".to_string()
+                } else {
+                    name
+                };
+                let (blocking, groups, degree) = blockfile::read(&gblock).map_err(|e| {
+                    SessionError::BadCommand(format!("{what} is not a block structure: {e}"))
+                })?;
+                self.blocking = blocking;
+                self.groups = groups;
+                self.degree = degree;
+                self.shapes = shaped::Shapes::default();
+                self.drop_mesh();
+                let (blocks, patches) = (self.blocking.nb_blocks(), self.blocking.nb_patches());
+                Ok(Outcome {
+                    script: None,
+                    message: format!(
+                        "{what} loaded — {blocks} block{}{}, {} node{}, on nothing{}",
+                        plural(blocks),
+                        match patches {
+                            0 => String::new(),
+                            n => format!(" and {n} patch{}", if n == 1 { "" } else { "es" }),
+                        },
+                        self.blocking.nb_nodes(),
+                        plural(self.blocking.nb_nodes()),
+                        if self.geometry.is_some() {
+                            ": classify them onto the geometry"
+                        } else {
+                            ""
+                        },
+                    ),
                     view_changed: true,
                 })
             }
@@ -4815,6 +4865,31 @@ impl Session {
     /// working at five percent means five percent, and a node this pass
     /// leaves behind is one that comes back as an edge with nothing on
     /// it.
+    /// The blocks with no geometry under them: what anything was
+    /// classified on, the composites named over it, the curved cells'
+    /// shapes that followed it, the mesh and the fields — all of the
+    /// geometry about to go, and meaningless over the next one. The blocks
+    /// themselves stay, where they are. What to add to the message.
+    fn forget_the_geometry(&mut self) -> String {
+        let classified = self.blocking.any_classified();
+        self.blocking.unclassify_everything();
+        self.composites = Composites::default();
+        self.shapes = shaped::Shapes::default();
+        self.fields = None;
+        self.drop_mesh();
+        let (blocks, patches) = (self.blocking.nb_blocks(), self.blocking.nb_patches());
+        let kept = match (blocks, patches) {
+            (0, 0) => return String::new(),
+            (0, n) => format!("the {n} face{} kept", plural(n)),
+            (n, _) => format!("the {n} block{} kept", plural(n)),
+        };
+        if classified {
+            format!("; {kept}, on nothing — classify again")
+        } else {
+            format!("; {kept}")
+        }
+    }
+
     fn settle_fresh(&mut self, mark: u32, left_free: &[CellId]) {
         let Session {
             blocking,
@@ -7063,6 +7138,11 @@ impl Session {
 
     /// The session as a Lua script: what a reader would have typed to
     /// arrive where it now is.
+    /// The block structure as a `.gblock` file: see [`blockfile`].
+    pub fn blocking_file(&self) -> String {
+        blockfile::write(&self.blocking, &self.groups, self.degree)
+    }
+
     pub fn script(&self) -> String {
         script::write(&self.journal)
     }
@@ -7189,6 +7269,10 @@ fn trim(command: Command) -> Command {
         },
         Command::LoadCad { name, .. } => Command::LoadCad {
             gcad: String::new(),
+            name,
+        },
+        Command::LoadBlocking { name, .. } => Command::LoadBlocking {
+            gblock: String::new(),
             name,
         },
         other => other,

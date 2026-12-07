@@ -216,6 +216,12 @@ impl WasmSession {
         self.inner.script()
     }
 
+    /// The block structure as a `.gblock` file, classification left out.
+    #[wasm_bindgen(js_name = blockingFile)]
+    pub fn blocking_file(&self) -> String {
+        self.inner.blocking_file()
+    }
+
     /// Every edge's curve at the blocking's degree, for drawing it, or
     /// `null` at degree 1.
     #[wasm_bindgen(js_name = edgeCurvesJson)]
