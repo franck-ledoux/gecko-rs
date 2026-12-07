@@ -3,7 +3,7 @@
 Versions are what a reader can download, and this is what they get. Dates are
 the day a tag was cut.
 
-## Unreleased
+## 0.3.7
 
 - **A blocking carried to another geometry**: opening a geometry keeps the
   blocks, their segments, grading, groups and frozen nodes, and drops what
