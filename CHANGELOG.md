@@ -16,6 +16,16 @@ the day a tag was cut.
   back over whatever geometry is loaded. In the page, *save blocking* in
   the console and *Open* for a `.gblock`.
 
+- **Help and completion**: `gecko.help("show_sheet")` says how a function
+  is called, what it does and which page of the guide says the rest;
+  `gecko.help()` lists them all. In the page's console, Tab completes the
+  name being typed — from the interpreter itself, so any table — and the
+  function being typed shows its call and description under the line, with
+  a link to the guide.
+
+- **The guide from the page**: a book in the toolbar opens the
+  documentation.
+
 ## 0.3.6
 
 - **Sheets and chords shown**, as Cubit's *draw sheet* does:

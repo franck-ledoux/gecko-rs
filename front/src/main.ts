@@ -79,6 +79,14 @@ import {
   type Spot,
 } from "./geometry";
 import type { Axis } from "./axes";
+import {
+  calledHere,
+  commonPrefix,
+  completionChunk,
+  described,
+  wordAt,
+  type Described,
+} from "./completion";
 import "./style.css";
 
 const $ = <T extends HTMLElement>(id: string) =>
@@ -3256,6 +3264,116 @@ async function boot() {
     );
   }
 
+  // --- completion, and what a function does ------------------------------
+
+  /** What each function said of itself, asked once: `gecko.help` does not
+   *  change while the page is open. */
+  const helpSaid = new Map<string, Described | null>();
+  /** What Tab last offered, shown until the line changes. */
+  let choices: string[] = [];
+
+  function helpFor(name: string): Described | null {
+    if (!lua) return null;
+    if (!helpSaid.has(name)) {
+      const answer = lua.run(`gecko.help(${JSON.stringify(name)})`);
+      helpSaid.set(
+        name,
+        answer.ok && answer.value !== undefined
+          ? described(answer.value)
+          : null,
+      );
+    }
+    return helpSaid.get(name) ?? null;
+  }
+
+  /** Text with its `code` in backticks set as code. */
+  function withCode(text: string): DocumentFragment {
+    const out = document.createDocumentFragment();
+    text.split("`").forEach((piece, k) => {
+      if (!piece) return;
+      if (k % 2 === 1) {
+        const code = document.createElement("code");
+        code.textContent = piece;
+        out.append(code);
+      } else out.append(piece);
+    });
+    return out;
+  }
+
+  /** Put `rest` where the cursor is, and carry on from after it. */
+  function insertAtCursor(field: HTMLTextAreaElement, rest: string) {
+    const at = field.selectionStart;
+    field.value =
+      field.value.slice(0, at) + rest + field.value.slice(field.selectionEnd);
+    field.selectionStart = field.selectionEnd = at + rest.length;
+  }
+
+  /** The hint under the line: the choices Tab offered, and what the
+   *  function the cursor is about does. Hidden when it has nothing. */
+  function showHint() {
+    const field = $<HTMLTextAreaElement>("console-in");
+    const hint = $("console-hint");
+    hint.replaceChildren();
+    if (choices.length > 1) {
+      const row = document.createElement("div");
+      row.className = "choices";
+      for (const choice of choices) {
+        const button = document.createElement("button");
+        button.type = "button";
+        button.textContent = choice;
+        button.addEventListener("mousedown", (e) => e.preventDefault());
+        button.addEventListener("click", () => {
+          const word = wordAt(field.value.slice(0, field.selectionStart));
+          insertAtCursor(field, choice.slice(word?.prefix.length ?? 0));
+          choices = [];
+          showHint();
+          field.focus();
+        });
+        row.append(button);
+      }
+      hint.append(row);
+    }
+    const name = calledHere(field.value.slice(0, field.selectionStart));
+    const said = name ? helpFor(name) : null;
+    if (said) {
+      const call = document.createElement("div");
+      call.className = "call";
+      call.textContent = said.call;
+      const what = document.createElement("div");
+      what.className = "what";
+      what.append(withCode(said.what), " ");
+      const link = document.createElement("a");
+      link.href = said.link;
+      link.target = "_blank";
+      link.rel = "noopener";
+      link.textContent = "guide ↗";
+      what.append(link);
+      hint.append(call, what);
+    }
+    hint.hidden = hint.childElementCount === 0;
+  }
+
+  /** Tab: the word at the cursor taken as far as every name it could be
+   *  agrees, and the names listed when there is more than one. */
+  function complete(field: HTMLTextAreaElement) {
+    const word = wordAt(field.value.slice(0, field.selectionStart));
+    if (!lua || !word) {
+      // Nothing to complete: Tab indents, as in any editor.
+      insertAtCursor(field, "  ");
+      return;
+    }
+    const answer = lua.run(completionChunk(word.path, word.prefix));
+    const names = answer.ok && answer.value ? answer.value.split("\n") : [];
+    if (names.length === 0) {
+      choices = [];
+      showHint();
+      return;
+    }
+    insertAtCursor(field, commonPrefix(names).slice(word.prefix.length));
+    choices = names.length > 1 ? names : [];
+    showHint();
+  }
+
   /** Run what was typed, and show what came of it. */
   async function runLua(source: string) {
     if (!source.trim() || !lua) return;
@@ -3937,11 +4055,18 @@ async function boot() {
   $("console-in").addEventListener("keydown", (e) => {
     const event = e as KeyboardEvent;
     const field = $<HTMLTextAreaElement>("console-in");
+    if (event.key === "Tab" && !event.shiftKey) {
+      event.preventDefault();
+      complete(field);
+      return;
+    }
     if (event.key === "Enter" && !event.shiftKey) {
       event.preventDefault();
       const source = field.value;
       field.value = "";
       field.rows = 1;
+      choices = [];
+      showHint();
       void runLua(source);
       return;
     }
@@ -3970,6 +4095,17 @@ async function boot() {
       field.rows = Math.min(8, field.value.split("\n").length);
     });
   });
+  // The hint follows the cursor: typing, and moving about the line.
+  $("console-in").addEventListener("input", () => {
+    choices = [];
+    showHint();
+  });
+  for (const kind of ["keyup", "click"]) {
+    $("console-in").addEventListener(kind, (e) => {
+      if (kind === "keyup" && (e as KeyboardEvent).key === "Tab") return;
+      showHint();
+    });
+  }
   $("console-clear").addEventListener("click", () => {
     $("console-out").replaceChildren();
     $("console-in").focus();

@@ -5746,6 +5746,66 @@ test("the console runs Lua, and the scene catches up", async ({ page }) => {
   expect(errors).toEqual([]);
 });
 
+test("Tab completes in the console, and the function being typed says what it does", async ({
+  page,
+}) => {
+  const errors = await boot(page);
+  await openConsole(page);
+  const field = page.locator("[data-test=console-in]");
+  const hint = page.locator("[data-test=console-hint]");
+
+  // Two names start this way: taken as far as they agree, and both listed.
+  await field.fill("gecko.show_sh");
+  await field.press("Tab");
+  await expect(field).toHaveValue("gecko.show_sheet");
+  await expect(hint.locator(".choices button")).toHaveText(["show_sheet", "show_sheets_of"]);
+  // The name typed is a function: its call and what it does, with its page.
+  await expect(hint.locator(".call")).toHaveText(
+    "gecko.show_sheet(edge, { mode, color, gradient, others, layer, alpha, add })",
+  );
+  await expect(hint.locator("a")).toHaveAttribute(
+    "href",
+    "https://franck-ledoux.github.io/gecko-rs/user-guide/sheets/#showing-a-sheet",
+  );
+
+  // A click on a choice puts it in.
+  await hint.locator(".choices button", { hasText: "show_sheets_of" }).click();
+  await expect(field).toHaveValue("gecko.show_sheets_of");
+
+  // One name: all of it. And inside the call, still said.
+  await field.fill("gecko.split_sh");
+  await field.press("Tab");
+  await expect(field).toHaveValue("gecko.split_sheet");
+  await field.pressSequentially("(12, ");
+  await expect(hint.locator(".call")).toHaveText("gecko.split_sheet(edge, at)");
+
+  // Any table, not only gecko's — and a table is completed with its dot.
+  await field.fill("strin");
+  await field.press("Tab");
+  await expect(field).toHaveValue("string.");
+
+  // Run, and the hint goes.
+  await field.fill("return 1");
+  await field.press("Enter");
+  await expect(hint).toBeHidden();
+
+  // gecko.help itself, in the scrollback.
+  await lua(page, 'gecko.help("split_sheet")');
+  await expect(page.locator("[data-test=console-out]")).toContainText(
+    "Cut the sheet through an edge in two",
+  );
+  expect(errors).toEqual([]);
+});
+
+test("the toolbar links to the documentation", async ({ page }) => {
+  const errors = await boot(page);
+  const docs = page.locator("[data-test=docs]");
+  await expect(docs).toBeVisible();
+  await expect(docs).toHaveAttribute("href", "https://franck-ledoux.github.io/gecko-rs/");
+  await expect(docs).toHaveAttribute("target", "_blank");
+  expect(errors).toEqual([]);
+});
+
 test("what the mouse does is written in the console as Lua", async ({
   page,
 }) => {

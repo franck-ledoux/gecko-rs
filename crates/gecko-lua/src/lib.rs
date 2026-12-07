@@ -38,6 +38,7 @@
 //! so the plumbing is [`Kernel`], four methods wide, and everything above
 //! it is written once.
 
+pub mod help;
 #[cfg(feature = "local")]
 mod local;
 
@@ -844,6 +845,39 @@ pub fn open(lua: &Lua, kernel: Rc<dyn Kernel>) -> mlua::Result<()> {
                     said.push_str(&format!("; {n} cells below the threshold drawn over it"));
                 }
                 Ok(said)
+            })?,
+        )?;
+    }
+
+    {
+        // `gecko.help()`, `gecko.help("show_sheet")`, `gecko.help(gecko.show_sheet)`:
+        // how it is called, what it does, and the page of the guide. A
+        // function is named by looking it up in the table it came from.
+        let table = gecko.clone();
+        gecko.set(
+            "help",
+            lua.create_function(move |_, what: Option<Value>| {
+                let name = match what {
+                    None | Some(Value::Nil) => return Ok(help::all()),
+                    Some(Value::String(s)) => {
+                        s.to_string_lossy().trim_start_matches("gecko.").to_string()
+                    }
+                    Some(Value::Function(f)) => table
+                        .pairs::<String, Value>()
+                        .flatten()
+                        .find(|(_, v)| matches!(v, Value::Function(g) if *g == f))
+                        .map(|(k, _)| k)
+                        .ok_or_else(|| {
+                            mlua::Error::RuntimeError("that function is not one of gecko's".into())
+                        })?,
+                    Some(_) => return Err(mlua::Error::RuntimeError(
+                        "gecko.help takes a name, \"show_sheet\", or a function, gecko.show_sheet"
+                            .into(),
+                    )),
+                };
+                help::find(&name)
+                    .map(help::one)
+                    .ok_or_else(|| mlua::Error::RuntimeError(help::unknown(&name)))
             })?,
         )?;
     }

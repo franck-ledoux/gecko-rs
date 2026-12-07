@@ -167,6 +167,20 @@
           />
         </svg>
       </button>
+      <a
+        id="docs"
+        data-test="docs"
+        href="https://franck-ledoux.github.io/gecko-rs/"
+        target="_blank"
+        rel="noopener"
+        title="Documentation, in a new tab"
+        aria-label="Documentation"
+      >
+        <svg viewBox="0 0 24 24" aria-hidden="true">
+          <path d="M12 6.5C10 5 7 4.6 4 5v13c3-.4 6 0 8 1.5 2-1.5 5-1.9 8-1.5V5c-3-.4-6 0-8 1.5Z" />
+          <path d="M12 6.5v13" />
+        </svg>
+      </a>
       <button id="help-open" title="Shortcuts — H" aria-label="Shortcuts">
         <svg viewBox="0 0 24 24" aria-hidden="true">
           <circle cx="12" cy="12" r="8.8" />
@@ -331,13 +345,15 @@
         <button id="console-clear" title="Clear what is on screen">clear</button>
       </header>
       <div id="console-out" data-test="console-out"></div>
+      <!-- What Tab could complete, and what the function being typed does. -->
+      <div id="console-hint" data-test="console-hint" hidden></div>
       <textarea
         id="console-in"
         data-test="console-in"
         rows="1"
         spellcheck="false"
         autocomplete="off"
-        placeholder="enter runs it, shift-enter makes a line"
+        placeholder="enter runs it, shift-enter makes a line, tab completes"
       ></textarea>
     </section>
 
