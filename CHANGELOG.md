@@ -3,7 +3,7 @@
 Versions are what a reader can download, and this is what they get. Dates are
 the day a tag was cut.
 
-## Unreleased
+## 0.3.8
 
 - **Planes of symmetry**: `gecko.symmetry_planes()` finds the planes a
   model is its own mirror image in, and the flat faces a half model was
