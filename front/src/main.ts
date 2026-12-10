@@ -1248,6 +1248,13 @@ async function boot() {
   }
 
   async function showPlanes() {
+    // The names the view hangs on them, in the order they are sent.
+    viewer.planeNames = [
+      ...planeList
+        .filter((p) => planesShown.has(p.number))
+        .map((p) => `${p.number} · ${p.kind} ${facing(p.normal)}`),
+      "another plane",
+    ];
     const reply = await send({ op: "show_planes", planes: planesWanted() });
     after(reply);
   }

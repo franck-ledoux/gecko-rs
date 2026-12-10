@@ -36,21 +36,67 @@ const COLORS: [[u8; 3]; 6] = [
     [130, 105, 225],
 ];
 
-/// How see-through a plane shown is.
-const ALPHA: f64 = 0.22;
+/// How see-through a plane shown is: a tint, not a wall.
+const ALPHA: f64 = 0.14;
 
-/// How many lines a plane is ruled with, each way.
-const GRID: usize = 13;
+/// How far a plane's sheet reaches past the model, and how round its
+/// corners are, as shares of the model's extent in it.
+const MARGIN: f64 = 0.08;
+const ROUND: f64 = 0.1;
 
-/// A square ruled each way, from `at(a, b)` for `a` and `b` from -1 to 1.
-fn grid(at: &dyn Fn(f64, f64) -> [f64; 3]) -> Vec<[[f64; 3]; 2]> {
-    let mut lines = Vec::new();
-    for i in 0..GRID {
-        let t = -1.0 + 2.0 * i as f64 / (GRID - 1) as f64;
-        lines.push([at(t, -1.0), at(t, 1.0)]);
-        lines.push([at(-1.0, t), at(1.0, t)]);
+/// How many straight pieces each round corner is drawn with.
+const ARC: usize = 8;
+
+/// A color taken `share` of the way to white: the outline and the section
+/// are the sheet's own color, lighter, so they read against it.
+fn lighter(c: [u8; 3], share: f64) -> [u8; 3] {
+    c.map(|x| (f64::from(x) + share * (255.0 - f64::from(x))).round() as u8)
+}
+
+/// A rounded rectangle from `lo` to `hi` in a plane's own two coordinates,
+/// corners of radius `r`, as the points round it in order.
+fn rounded(lo: [f64; 2], hi: [f64; 2], r: f64) -> Vec<[f64; 2]> {
+    let centres = [
+        ([hi[0] - r, hi[1] - r], 0.0),
+        ([lo[0] + r, hi[1] - r], 0.5),
+        ([lo[0] + r, lo[1] + r], 1.0),
+        ([hi[0] - r, lo[1] + r], 1.5),
+    ];
+    let mut round = Vec::with_capacity(4 * (ARC + 1));
+    for (c, from) in centres {
+        for i in 0..=ARC {
+            let a = std::f64::consts::PI * (from + 0.5 * i as f64 / ARC as f64);
+            round.push([c[0] + r * a.cos(), c[1] + r * a.sin()]);
+        }
     }
-    lines
+    round
+}
+
+/// Where a triangle crosses the plane `n · x = d`, as a segment: none when
+/// it is on one side, touches it at a point, or lies in it.
+fn crossing(t: [[f64; 3]; 3], n: [f64; 3], d: f64, eps: f64) -> Option<[[f64; 3]; 2]> {
+    let h = t.map(|p| n[0] * p[0] + n[1] * p[1] + n[2] * p[2] - d);
+    let mut at: Vec<[f64; 3]> = Vec::with_capacity(3);
+    for i in 0..3 {
+        if h[i].abs() <= eps {
+            at.push(t[i]);
+        }
+    }
+    for (i, j) in [(0, 1), (1, 2), (2, 0)] {
+        if (h[i] > eps && h[j] < -eps) || (h[i] < -eps && h[j] > eps) {
+            let s = h[i] / (h[i] - h[j]);
+            at.push([0, 1, 2].map(|k| t[i][k] + s * (t[j][k] - t[i][k])));
+        }
+    }
+    (at.len() == 2).then(|| [at[0], at[1]])
+}
+
+/// A plane shown, as drawn: its color, its sheet, outline and section, and
+/// where its name goes.
+pub(crate) struct PlaneDrawn {
+    pub color: [u8; 3],
+    pub drawn: overlays::Drawn,
+    pub label: [f64; 3],
 }
 
 fn bad(why: String) -> SessionError {
@@ -211,15 +257,20 @@ impl Session {
         })
     }
 
-    /// The planes shown, drawn: each a square across the model, see-through,
-    /// ruled in a grid — its outline alone would be off the picture of
-    /// anything closer than the whole model.
-    pub(crate) fn plane_drawings(&self) -> Vec<([u8; 3], overlays::Drawn)> {
+    /// The planes shown, drawn: each a see-through sheet a little larger
+    /// than the model, with round corners and an outline, and where it cuts
+    /// the model drawn bright — the section the two halves meet along. The
+    /// section is the drawing's `threads`; its label goes at `label`.
+    pub(crate) fn plane_drawings(&self) -> Vec<PlaneDrawn> {
         let Some((lo, hi)) = self.the_box() else {
             return Vec::new();
         };
         let middle = [0, 1, 2].map(|k| 0.5 * (lo[k] + hi[k]));
-        let half = 0.6 * apart(lo, hi).max(1e-9);
+        let size = apart(lo, hi).max(1e-9);
+        let box_corners: Vec<[f64; 3]> = (0..8)
+            .map(|i| [0, 1, 2].map(|k| if i >> k & 1 == 1 { hi[k] } else { lo[k] }))
+            .collect();
+        let geometry = self.geometry.as_deref();
         self.planes_shown
             .iter()
             .enumerate()
@@ -244,25 +295,78 @@ impl Session {
                 let u = u.map(|x| x / length);
                 let v = cross(n, u);
                 let c = r.onto(middle);
-                let at = |a: f64, b: f64| [0, 1, 2].map(|i| c[i] + half * (a * u[i] + b * v[i]));
-                let corners = [at(-1.0, -1.0), at(1.0, -1.0), at(1.0, 1.0), at(-1.0, 1.0)];
+                let dot = |a: [f64; 3], b: [f64; 3]| a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+                // The model's extent in the plane: its box's corners, seen
+                // square to it.
+                let mut low = [f64::INFINITY; 2];
+                let mut high = [f64::NEG_INFINITY; 2];
+                for q in &box_corners {
+                    let w = [0, 1, 2].map(|i| q[i] - c[i]);
+                    for (j, e) in [u, v].into_iter().enumerate() {
+                        low[j] = low[j].min(dot(w, e));
+                        high[j] = high[j].max(dot(w, e));
+                    }
+                }
+                let reach = (high[0] - low[0]).max(high[1] - low[1]).max(1e-3 * size);
+                for j in 0..2 {
+                    low[j] -= MARGIN * reach;
+                    high[j] += MARGIN * reach;
+                }
+                let radius = ROUND * (high[0] - low[0]).min(high[1] - low[1]);
+                let at = |a: [f64; 2]| [0, 1, 2].map(|i| c[i] + a[0] * u[i] + a[1] * v[i]);
+                let rim: Vec<[f64; 3]> = rounded(low, high, radius).into_iter().map(at).collect();
+                let centre = at([0.5 * (low[0] + high[0]), 0.5 * (low[1] + high[1])]);
                 let color = COLORS[k % COLORS.len()];
+                let triangles: Vec<[[f64; 3]; 3]> = (0..rim.len())
+                    .map(|i| [centre, rim[i], rim[(i + 1) % rim.len()]])
+                    .collect();
+                let lines: Vec<[[f64; 3]; 2]> = (0..rim.len())
+                    .map(|i| [rim[i], rim[(i + 1) % rim.len()]])
+                    .collect();
+                // The section: every triangle of the model the plane runs
+                // through, cut by it.
+                let mut section = Vec::new();
+                if let Some(g) = geometry {
+                    let nodes = g.nodes();
+                    let d = dot(n, r.point);
+                    let eps = 1e-9 * size;
+                    for s in g.surfaces() {
+                        for t in &s.triangles {
+                            let t = t.map(|i| nodes[i as usize]);
+                            if let Some(cut) = crossing(t, n, d, eps) {
+                                section.push(cut);
+                            }
+                        }
+                    }
+                }
+                // The label at the sheet's corner highest up the screen's
+                // up, y.
+                let label = [
+                    at([low[0], low[1]]),
+                    at([high[0], low[1]]),
+                    at([high[0], high[1]]),
+                    at([low[0], high[1]]),
+                ]
+                .into_iter()
+                .max_by(|a, b| (a[1] - 1e-9 * a[0]).total_cmp(&(b[1] - 1e-9 * b[0])))
+                .unwrap_or(centre);
                 let drawn = overlays::Drawn {
-                    triangles: vec![
-                        [corners[0], corners[1], corners[2]],
-                        [corners[0], corners[2], corners[3]],
-                    ],
-                    colors: vec![color; 2],
-                    lines: grid(&at),
-                    line_colors: vec![color; 2 * GRID],
-                    threads: Vec::new(),
-                    thread_colors: Vec::new(),
+                    colors: vec![color; triangles.len()],
+                    triangles,
+                    line_colors: vec![lighter(color, 0.35); lines.len()],
+                    lines,
+                    thread_colors: vec![lighter(color, 0.45); section.len()],
+                    threads: section,
                     blocks: Vec::new(),
                     edges: Vec::new(),
                     cells: 0,
                     segments: 0,
                 };
-                Some((color, drawn))
+                Some(PlaneDrawn {
+                    color,
+                    drawn,
+                    label,
+                })
             })
             .collect()
     }

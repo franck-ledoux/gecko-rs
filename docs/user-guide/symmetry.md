@@ -77,7 +77,10 @@ gecko.show_planes{ { point = { 0, 0, 0 }, normal = { 1, 1, 0 } } }  -- any plane
 gecko.hide_planes()
 ```
 
-Each is drawn as a square across the model, ruled, a color each. In the
+Each is drawn in a color of its own: a tinted sheet a little larger than
+the model, outlined, and — brighter — the section where it cuts the model,
+which is where the two halves meet. In the page its name hangs at a corner
+of the sheet. In the
 page, the **Planes of symmetry** fold of the side panel lists them — the
 list is drawn up when the fold is opened — with a box to show each.
 Showing a plane changes nothing: it is not a step of undo, and it is not

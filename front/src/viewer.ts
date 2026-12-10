@@ -502,6 +502,13 @@ export interface OverlayView {
   line_colors: number[];
   threads: number[];
   thread_colors: number[];
+  /** A plane's: where it cuts the model, drawn on the model and hidden
+   *  where the model hides it. */
+  sections?: number[];
+  section_color?: number[];
+  /** A plane's color, and the corner its name hangs at. */
+  color?: number[];
+  label?: number[];
 }
 
 /** A control point a hand may move: the cell it is inside, its place in
@@ -865,6 +872,13 @@ export class Viewer {
   /** The sheets and chords shown, and what they do to the rest of the
    *  blocking: faded, hidden, or left as the preferences say. */
   private overlays: (Mesh | LinesMesh)[] = [];
+  /** The names of the planes shown, in the order the kernel draws them:
+   *  `plane-1` is the first. Set by the page, which knows what it asked
+   *  for. */
+  planeNames: string[] = [];
+  /** Each plane's name, a pill at a corner of its sheet, kept there as
+   *  the camera moves. */
+  private planeTags: { element: HTMLElement; at: Vector3 }[] = [];
   private others: OverlayOthers = "shown";
   /** The preferences as they were given, before what is shown dims them. */
   private ownPrefs: ViewPrefs = structuredClone(DEFAULTS);
@@ -1082,6 +1096,7 @@ export class Viewer {
     this.scene.onAfterRenderObservable.add(() => {
       this.scene.activeCamera = this.panes[this.hovered];
     });
+    this.scene.onAfterRenderObservable.add(() => this.placePlaneTags());
     // Babylon's own picking — which is what the drag behaviors run on — must
     // use the main camera, not whichever happens to be active. The gizmo does
     // its own pick, through its own camera.
@@ -3010,12 +3025,21 @@ export class Viewer {
   setOverlays(list: OverlayView[]) {
     for (const m of this.overlays) m.dispose();
     this.overlays = [];
+    for (const t of this.planeTags) t.element.remove();
+    this.planeTags = [];
     const c = this.center;
     const at = (v: number[], i: number) =>
       new Vector3(v[i] - c[0], v[i + 1] - c[1], v[i + 2] - c[2]);
     const rgb = (v: number[], i: number, a = 1) =>
       new Color4(v[i] / 255, v[i + 1] / 255, v[i + 2] / 255, a);
-    for (const o of list) {
+    for (let o of list) {
+      // A plane's tint, a little stronger on a dark background than the
+      // kernel's, which is for a picture on white.
+      if (String(o.id).startsWith("plane-")) {
+        const bg = Color3.FromHexString(this.ownPrefs.theme.background);
+        const dark = 0.2126 * bg.r + 0.7152 * bg.g + 0.0722 * bg.b < 0.5;
+        o = { ...o, alpha: dark ? Math.max(o.alpha, 0.24) : o.alpha };
+      }
       if (o.triangles.length) {
         const positions: number[] = [];
         const colors: number[] = [];
@@ -3049,6 +3073,11 @@ export class Viewer {
         material.backFaceCulling = false;
         material.alpha = o.alpha;
         material.zOffset = -1;
+        // A plane's sheet is a tint, the same all over: not lit.
+        if (String(o.id).startsWith("plane-")) {
+          material.disableLighting = true;
+          material.emissiveColor = Color3.White();
+        }
         mesh.material = material;
         mesh.hasVertexAlpha = o.alpha < 1;
         mesh.renderingGroupId = PASS.blocking;
@@ -3067,7 +3096,53 @@ export class Viewer {
         wire.renderingGroupId = pass;
         this.overlays.push(wire);
       };
-      wires(o.lines, o.line_colors, `overlay-lines-${o.id}`, PASS.blocking);
+      const plane = String(o.id).startsWith("plane-");
+      if (plane) {
+        // A plane: its outline and its section as ribbons, a line of a
+        // pixel being too faint for the one thing it is there to show. The
+        // section is on the model, so drawn a little towards the eye.
+        const ribbon = (flat: number[], color: number[], px: number, name: string) => {
+          if (!flat.length) return;
+          const points: number[][] = [];
+          for (let i = 0; i < flat.length; i += 6) {
+            const a = at(flat, i);
+            const b = at(flat, i + 3);
+            points.push([a.x, a.y, a.z, b.x, b.y, b.z]);
+          }
+          const line = CreateGreasedLine(
+            name,
+            { points },
+            {
+              color: new Color3(color[0] / 255, color[1] / 255, color[2] / 255),
+              ...this.ribbon(px / SHEET_PIXELS),
+            },
+            this.scene,
+          );
+          if (line.material) line.material.zOffset = -2;
+          line.renderingGroupId = PASS.blocking;
+          this.overlays.push(line as unknown as LinesMesh);
+        };
+        ribbon(o.lines, o.color ?? o.line_colors.slice(0, 3), 2, `overlay-lines-${o.id}`);
+        ribbon(
+          o.sections ?? [],
+          o.section_color ?? o.line_colors.slice(0, 3),
+          2.5,
+          `overlay-section-${o.id}`,
+        );
+        const k = Number(String(o.id).slice("plane-".length)) - 1;
+        const name = this.planeNames[k];
+        if (name && o.label?.length === 3 && o.color) {
+          const element = document.createElement("div");
+          element.className = "plane-tag";
+          element.dataset.test = "plane-tag";
+          element.textContent = name;
+          element.style.background = `rgb(${o.color.join(",")})`;
+          document.body.appendChild(element);
+          this.planeTags.push({ element, at: at(o.label, 0) });
+        }
+      } else {
+        wires(o.lines, o.line_colors, `overlay-lines-${o.id}`, PASS.blocking);
+      }
       // A chord's dual as a ribbon, like a lit sheet, and over everything:
       // a one-pixel line inside its own blocks is not there to the eye.
       if (o.threads.length) {
@@ -3101,6 +3176,30 @@ export class Viewer {
     if (others !== this.others) {
       this.others = others;
       this.applyPrefs(this.ownPrefs);
+    }
+  }
+
+  /** Each plane's name where its corner is on the screen now; hidden
+   *  when the corner is behind the camera or off the canvas. */
+  private placePlaneTags() {
+    if (!this.planeTags.length) return;
+    const canvas = this.scene.getEngine().getRenderingCanvas();
+    const box = canvas?.getBoundingClientRect();
+    for (const t of this.planeTags) {
+      const [x, y] = this.toScreen(t.at, "3d");
+      const inside =
+        box !== undefined &&
+        Number.isFinite(x) &&
+        Number.isFinite(y) &&
+        x >= 0 &&
+        y >= 0 &&
+        x <= box.width &&
+        y <= box.height;
+      t.element.style.display = inside ? "" : "none";
+      if (inside && box) {
+        t.element.style.left = `${box.left + x}px`;
+        t.element.style.top = `${box.top + y}px`;
+      }
     }
   }
 

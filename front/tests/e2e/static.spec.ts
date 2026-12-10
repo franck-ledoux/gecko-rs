@@ -5830,6 +5830,8 @@ test("the planes of symmetry are listed, shown, and mirror and symmetrize the bl
     before,
   );
   expect(await page.evaluate(() => (window as any).__gecko.message())).toBe("1 plane shown");
+  // Named on the model, in a pill of its color.
+  await expect(page.locator("[data-test=plane-tag]")).toHaveText("3 · cut ⟂ y");
 
   // A box round the whole half: every node on one side of the cut.
   await page.evaluate(() => {

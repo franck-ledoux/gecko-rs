@@ -586,16 +586,29 @@ pub fn render(scene: &Scene, options: &Options) -> Picture {
         }
     }
 
-    // The planes shown, ruled across the model: not framed on, since each
-    // reaches past it.
+    // The planes shown: each a tinted sheet, its outline, and where it cuts
+    // the model — the sheet blended last, over what it is in front of.
+    let mut sheets: Vec<Tri> = Vec::new();
     for d in scene.planes {
+        for (t, c) in d.triangles.iter().zip(&d.colors) {
+            sheets.push(Tri { p: *t, color: *c });
+        }
         for (l, c) in d.lines.iter().zip(&d.line_colors) {
             lines.push(Line {
                 a: l[0],
                 b: l[1],
                 color: *c,
                 width: 1.5,
-                alpha: 0.7,
+                alpha: 0.9,
+            });
+        }
+        for (l, c) in d.threads.iter().zip(&d.thread_colors) {
+            lines.push(Line {
+                a: l[0],
+                b: l[1],
+                color: *c,
+                width: 3.0,
+                alpha: 1.0,
             });
         }
     }
@@ -653,6 +666,12 @@ pub fn render(scene: &Scene, options: &Options) -> Picture {
         canvas.triangle(&camera, t, Layer::Ghost);
     }
     canvas.blend_ghost(0.35);
+    // Each sheet on its own: one in front of another tints it again.
+    for t in &sheets {
+        canvas.clear_overlay();
+        canvas.triangle(&camera, t, Layer::Sheet);
+        canvas.blend_sheet(0.18);
+    }
     let bias = camera.depth_span * 2e-3;
     for l in &lines {
         canvas.line(&camera, l, Some(bias));
@@ -852,6 +871,8 @@ enum Layer {
     Opaque,
     Ghost,
     Overlay,
+    /// A see-through sheet: behind nothing opaque, nearest first.
+    Sheet,
 }
 
 struct Canvas {
@@ -926,6 +947,11 @@ impl Canvas {
                             self.ghost[i] = (z, color);
                         }
                     }
+                    Layer::Sheet => {
+                        if z < self.depth[i] && z < self.overlay[i].0 {
+                            self.overlay[i] = (z, t.color.map(f32::from));
+                        }
+                    }
                     Layer::Overlay => {
                         if z < self.overlay[i].0 {
                             self.overlay[i] = (z, color);
@@ -940,6 +966,16 @@ impl Canvas {
         for i in 0..self.w * self.h {
             if self.ghost[i].0.is_finite() {
                 mix(&mut self.rgb[i * 3..i * 3 + 3], self.ghost[i].1, alpha);
+            }
+        }
+    }
+
+    /// A see-through sheet over what is behind it, leaving the depth as it
+    /// was: what is behind it is still what a line is tested against.
+    fn blend_sheet(&mut self, alpha: f32) {
+        for i in 0..self.w * self.h {
+            if self.overlay[i].0.is_finite() {
+                mix(&mut self.rgb[i * 3..i * 3 + 3], self.overlay[i].1, alpha);
             }
         }
     }

@@ -397,3 +397,68 @@ fn a_show_replaces_what_was_shown_unless_asked_to_add_and_some_can_be_hidden() {
     );
     assert_eq!(shown(&s).len(), 3);
 }
+
+/// A plane shown on the half dome: a tinted sheet a little larger than the
+/// model, round-cornered and outlined, with the section where it cuts the
+/// model — every point of it in the plane and on the model.
+#[test]
+fn a_plane_shown_is_a_sheet_fitted_to_the_model_with_its_section_on_it() {
+    let path = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../gecko-lua/tests/fixtures/dome.msh"
+    );
+    let msh = std::fs::read_to_string(path).unwrap();
+    let mut s = Session::new().unwrap();
+    let reply = send(
+        &mut s,
+        json!({ "op": "load_geometry", "msh": msh, "name": "dome.msh" }),
+    );
+    assert_eq!(reply["ok"], true, "{reply}");
+    let reply = send(
+        &mut s,
+        json!({ "op": "show_planes", "planes": [{ "point": [0, 0, 0], "normal": [1, 0, 0] }] }),
+    );
+    assert_eq!(reply["ok"], true, "{reply}");
+    let all = drawn(&s);
+    let plane = all
+        .iter()
+        .find(|o| o["id"] == "plane-1")
+        .expect("the plane drawn");
+    let numbers = |key: &str| -> Vec<f64> {
+        plane[key]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|x| x.as_f64().unwrap())
+            .collect()
+    };
+
+    // The sheet, its outline and its section all in x = 0.
+    let (sheet, rim, section) = (numbers("triangles"), numbers("lines"), numbers("sections"));
+    for flat in [&sheet, &rim, &section] {
+        assert!(flat.chunks(3).all(|p| p[0].abs() < 1e-9));
+    }
+    // The far field has radius 5: the sheet reaches past it, but not far.
+    let reach = sheet
+        .chunks(3)
+        .map(|p| p[1].abs().max(p[2].abs()))
+        .fold(0.0, f64::max);
+    assert!(reach > 5.0 && reach < 6.0, "{reach}");
+    // A closed outline: as many pieces as points round it.
+    assert_eq!(rim.len() / 6, sheet.len() / 9);
+    // The section: the two half circles, radius 1 and radius 5, and the
+    // floor between them, y = 0 — each point on one of them.
+    assert!(section.len() / 6 > 20, "{} pieces", section.len() / 6);
+    for p in section.chunks(3) {
+        let r = (p[1] * p[1] + p[2] * p[2]).sqrt();
+        assert!(
+            (r - 1.0).abs() < 0.05 || (r - 5.0).abs() < 0.2 || p[1].abs() < 1e-9,
+            "{p:?}"
+        );
+    }
+    // Its name's corner: a corner of the sheet, at the top.
+    let label = numbers("label");
+    assert_eq!(label.len(), 3);
+    assert!(label[1] > 5.0, "{label:?}");
+    assert_eq!(plane["color"].as_array().unwrap().len(), 3);
+}

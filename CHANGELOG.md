@@ -7,8 +7,11 @@ the day a tag was cut.
 
 - **Planes of symmetry**: `gecko.symmetry_planes()` finds the planes a
   model is its own mirror image in, and the flat faces a half model was
-  cut along; `gecko.show_planes()` draws them. In the page, the *Planes of
-  symmetry* fold of the side panel.
+  cut along; `gecko.show_planes()` draws them, each a tinted sheet fitted
+  to the model with the section where it cuts the model and, in the page,
+  its name. In the page, the *Planes of symmetry* fold of the side panel:
+  the planes found, another typed in by a point and a normal, and the two
+  tolerances.
 
 - **Mirroring a half**: `gecko.mirror{ plane = 3 }` puts the image of every
   block across a plane, glued to it along the plane, with its segments,

@@ -501,3 +501,15 @@ body[data-dropping] #view {
 #mesh-quality .fidelity-line { font-size: 11px; margin: 3px 0; }
 #mesh-quality .fidelity-line.ok { color: var(--dim); }
 #mesh-quality .fidelity-line.bad { color: #e5484d; }
+
+/* A plane's name, at a corner of its sheet: a pill in the plane's color,
+   over the canvas and never in the way of the pointer. */
+.plane-tag {
+  position: fixed; z-index: 1; pointer-events: none;
+  transform: translate(-50%, -130%);
+  padding: 2px 9px; border-radius: 999px;
+  font-size: 12px; font-weight: 600; line-height: 18px; white-space: nowrap;
+  color: #fff; text-shadow: 0 1px 1px rgba(0, 0, 0, .25);
+  box-shadow: 0 1px 4px rgba(0, 0, 0, .25);
+}
+body.chrome-hidden .plane-tag { display: none; }

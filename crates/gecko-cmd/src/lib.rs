@@ -6777,7 +6777,7 @@ impl Session {
             .unwrap_or_default();
         let drawn: Vec<overlays::Drawn> = shown.into_iter().map(|(_, d)| d).collect();
         let planes: Vec<overlays::Drawn> =
-            self.plane_drawings().into_iter().map(|(_, d)| d).collect();
+            self.plane_drawings().into_iter().map(|p| p.drawn).collect();
         let scene = render::Scene {
             blocking: &self.blocking,
             geometry: self.geometry.as_deref(),
@@ -6889,12 +6889,17 @@ impl Session {
                 })
             })
             .collect();
-        // The planes shown, after: see-through squares, the rest of the
-        // blocking left as it is.
+        // The planes shown, after: see-through sheets, the rest of the
+        // blocking left as it is. The section, where a plane cuts the
+        // model, is drawn on it, hidden where the model hides it, so it
+        // goes as `sections` and not as a chord's `threads`.
         let mut list = list;
-        for (k, (_, d)) in self.plane_drawings().into_iter().enumerate() {
+        for (k, p) in self.plane_drawings().into_iter().enumerate() {
+            let d = &p.drawn;
             let tris: Vec<[f64; 3]> = d.triangles.iter().flat_map(|t| t.iter().copied()).collect();
             let lines: Vec<[f64; 3]> = d.lines.iter().flat_map(|l| l.iter().copied()).collect();
+            let sections: Vec<[f64; 3]> =
+                d.threads.iter().flat_map(|l| l.iter().copied()).collect();
             list.push(serde_json::json!({
                 "id": format!("plane-{}", k + 1),
                 "alpha": Session::plane_alpha(),
@@ -6905,6 +6910,10 @@ impl Session {
                 "line_colors": d.line_colors.iter().flat_map(|c| c.iter().copied()).collect::<Vec<u8>>(),
                 "threads": [],
                 "thread_colors": [],
+                "sections": flat(&sections),
+                "section_color": d.thread_colors.first().copied().unwrap_or(p.color),
+                "color": p.color,
+                "label": flat(&[p.label]),
             }));
         }
         serde_json::json!({ "generation": self.overlay_generation, "overlays": list }).to_string()
