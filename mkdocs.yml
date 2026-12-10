@@ -66,6 +66,7 @@ nav:
       - Smoothing: user-guide/smoothing.md
       - Meshing: user-guide/meshing.md
       - Curved blocks: user-guide/curved.md
+      - Planes of symmetry: user-guide/symmetry.md
       - Blocking around a vehicle: user-guide/aero.md
       - Scripting: user-guide/scripting.md
       - Scripts run by programs: user-guide/programs.md

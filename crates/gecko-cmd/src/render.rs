@@ -226,6 +226,9 @@ pub struct Scene<'a> {
     /// The sheets and chords shown, drawn, and what becomes of the rest of
     /// the blocking meanwhile.
     pub overlays: &'a [crate::overlays::Drawn],
+    /// Planes shown: drawn as their outlines, and left out of the
+    /// framing — a plane is drawn across the whole model and beyond it.
+    pub planes: &'a [crate::overlays::Drawn],
     pub others: crate::overlays::Others,
 }
 
@@ -583,6 +586,19 @@ pub fn render(scene: &Scene, options: &Options) -> Picture {
         }
     }
 
+    // The planes shown, ruled across the model: not framed on, since each
+    // reaches past it.
+    for d in scene.planes {
+        for (l, c) in d.lines.iter().zip(&d.line_colors) {
+            lines.push(Line {
+                a: l[0],
+                b: l[1],
+                color: *c,
+                width: 1.5,
+                alpha: 0.7,
+            });
+        }
+    }
     // What is shown of sheets and chords: the blocks and the mesh round it
     // faded, or left out, and it drawn solid.
     if !scene.overlays.is_empty() {
@@ -1283,6 +1299,7 @@ mod tests {
             mesh: None,
             curved: None,
             overlays: &[],
+            planes: &[],
             others: Default::default(),
         };
         let show = Show {
@@ -1355,6 +1372,7 @@ mod tests {
             mesh: None,
             curved: None,
             overlays: &[],
+            planes: &[],
             others: Default::default(),
         };
         let options = Options::parse(
@@ -1404,6 +1422,7 @@ mod tests {
             mesh: Some(&mesh),
             curved: None,
             overlays: &[],
+            planes: &[],
             others: Default::default(),
         };
         let options = Options::parse(

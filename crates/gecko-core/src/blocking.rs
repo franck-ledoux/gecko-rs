@@ -43,11 +43,13 @@ mod advance;
 mod closing;
 mod collapse;
 mod laplace;
+mod mirror;
 mod stored;
 
 pub use advance::{Fold, Laid, Toward};
 pub use collapse::{Collapsed, Corner};
 pub use laplace::LAPLACE_FLOOR;
+pub use mirror::{Mirrored, Pairing, Reflection};
 pub use stored::{Stored, StoredEdge};
 
 index!(NodeId);

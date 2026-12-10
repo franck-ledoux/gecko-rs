@@ -30,6 +30,7 @@ pub mod model;
 pub mod msh;
 pub mod quad;
 mod reconstruction;
+pub mod symmetry;
 pub mod where_on;
 
 pub use bounds::BoundsError;
@@ -42,4 +43,5 @@ pub use msh::{Msh, MshError, PhysicalName, LINE, POINT, TRIANGLE};
 /// The NURBS library the exact geometry is made of.
 pub use nurbs;
 pub use quad::{Quad, QuadError};
+pub use symmetry::{Plane, Symmetry};
 pub use where_on::{CORNER, CURVE, SURFACE};

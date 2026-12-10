@@ -147,3 +147,50 @@ for line in io.lines(file) do
   end
 end
 assert(low > 1.09, "the first layer's top in the plane at radius " .. low)
+
+-- The half mirrored across the plane into the whole, and made symmetric
+-- about it: the plane the dome was cut along is listed as a cut. Graded
+-- off the vehicle this time — the edges going up in the plane are their
+-- own images, graded from the vehicle.
+-- Back to the box round the vehicle, before the blocks round it.
+for _ = 1, 4 do
+  if gecko.stats().blocks == 64 then
+    break
+  end
+  gecko.undo()
+end
+assert(gecko.stats().blocks == 64 and gecko.stats().degree == 1, "back to the box")
+local cut
+for _, p in ipairs(gecko.symmetry_planes()) do
+  if p.kind == "cut" then
+    cut = p.number
+  end
+end
+said = gecko.aero_block({
+  vehicle = { 4 }, far = { 1 }, symmetry = { 2, 3 }, layers = 3, first = 0.1, resolution = 32, wall = 0.01,
+})
+local half = gecko.stats().blocks
+said = gecko.mirror(cut)
+assert(gecko.stats().blocks == 2 * half, said)
+assert(said:find("the images on nothing: the model stops at this plane"), said)
+-- In the plane, between the vehicle's foot and the far field's rim, the
+-- nodes are inside the whole now: off the plane's halves and its seams.
+for _, n in ipairs(gecko.nodes()) do
+  local r = math.sqrt(n.pos[1] ^ 2 + n.pos[3] ^ 2)
+  if zero(n.pos[2]) and r > 1 + 1e-6 and r < 4.9 then
+    assert(n.on == nil, "a node inside on " .. tostring(n.on and (n.on.dim .. ":" .. n.on.tag)))
+  end
+end
+-- Its nodes on the vehicle, and their images on nothing — there is no
+-- model below the plane — are as symmetric as the model lets them be.
+said = gecko.symmetrize(cut)
+assert(said:find("made symmetric about"), said)
+for _, n in ipairs(gecko.nodes()) do
+  if n.pos[2] < -1e-9 then
+    assert(n.on == nil, "an image below the plane on " .. tostring(n.on and n.on.tag))
+  end
+end
+-- And the mesh too, to the last digit.
+gecko.mesh({ segments = 2 })
+said = gecko.symmetrize_mesh(cut)
+assert(said:find("the mesh made symmetric"), said)

@@ -17,6 +17,7 @@ pub mod fun;
 pub mod groups;
 pub mod inherit;
 pub mod inspect;
+pub mod mirrored;
 pub mod net;
 pub mod overlays;
 pub mod png;
@@ -1122,6 +1123,33 @@ pub enum Command {
         #[serde(flatten)]
         style: overlays::Style,
     },
+    /// Show these planes, in place of any shown before — none to show
+    /// none: each a square across the model, a color each. See
+    /// [`mirrored`]. Not a change to the model: no step of undo, nothing
+    /// in the script.
+    ShowPlanes {
+        #[serde(default)]
+        planes: Vec<GivenPlane>,
+    },
+    /// Put the image of every block across a plane, glued to it along the
+    /// plane: blocks on one side, nodes within `tolerance` of the plane —
+    /// a share of the model's size — put in it and shared. See
+    /// [`mirrored`].
+    Mirror {
+        plane: GivenPlane,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        tolerance: Option<f64>,
+    },
+    /// Move the nodes so that the block structure is its own mirror image
+    /// in a plane, its segments and gradings with them. See [`mirrored`].
+    Symmetrize {
+        plane: GivenPlane,
+    },
+    /// Make the mesh exactly symmetric about a plane the block structure
+    /// is symmetric about. See [`mirrored`].
+    SymmetrizeMesh {
+        plane: GivenPlane,
+    },
     /// Stop showing some sheets or chords — one, or a list — or all.
     Hide {
         #[serde(default)]
@@ -1152,6 +1180,13 @@ pub enum Command {
         #[serde(default = "default_margin")]
         margin: f64,
     },
+}
+
+/// A plane, as a command names it: a point of it and a normal to it.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct GivenPlane {
+    pub point: [f64; 3],
+    pub normal: [f64; 3],
 }
 
 /// A face, and which of its blocks it was picked on.
@@ -1269,6 +1304,13 @@ pub struct Session {
     smoothing_mesh: Option<Stepping>,
     /// The fields the last `aero_block` was steered by, to be looked at.
     fields: Option<gecko_geom::field::Fields>,
+    /// The planes shown, drawn with the sheets and chords and counted by
+    /// their generation. Not state, like them.
+    planes_shown: Vec<GivenPlane>,
+    /// The planes of symmetry last found, and the geometry and tolerance
+    /// they were found for: finding them reads every node of the model,
+    /// and the page asks every time it draws the list.
+    planes_found: std::cell::RefCell<Option<(usize, u64, Vec<gecko_geom::Symmetry>)>>,
     /// The box round the geometry, and which geometry it was worked out
     /// for — the Arc's address. See [`settle_origin`][Self::settle_origin].
     geometry_box: Option<(usize, [f64; 3], [f64; 3])>,
@@ -1363,6 +1405,8 @@ impl Session {
             overlay_generation: 0,
             smoothing_mesh: None,
             fields: None,
+            planes_shown: Vec::new(),
+            planes_found: std::cell::RefCell::new(None),
             tolerance: SNAP_SHARE,
             degree: 1,
             shapes: shaped::Shapes::default(),
@@ -1438,6 +1482,7 @@ impl Session {
             | Command::ShowAllSheets { .. }
             | Command::ShowAllChords { .. }
             | Command::Hide { .. } => return self.show(command),
+            Command::ShowPlanes { planes } => return self.show_planes(planes),
             _ => {}
         }
         let seen = self.topology();
@@ -1458,7 +1503,10 @@ impl Session {
         let mut before = self.capture()?;
         // A mesh smoothing changes the mesh and not the blocking, so it is
         // the mesh that has to come back.
-        let smoothing_mesh = matches!(command, Command::SmoothMesh { .. });
+        let smoothing_mesh = matches!(
+            command,
+            Command::SmoothMesh { .. } | Command::SymmetrizeMesh { .. }
+        );
         if smoothing_mesh {
             before.mesh = self.mesh.clone();
         }
@@ -4353,9 +4401,13 @@ impl Session {
             | Command::ShowChordsOf { .. }
             | Command::ShowAllSheets { .. }
             | Command::ShowAllChords { .. }
-            | Command::Hide { .. } => Err(SessionError::BadCommand(
+            | Command::Hide { .. }
+            | Command::ShowPlanes { .. } => Err(SessionError::BadCommand(
                 "showing and hiding are handled before this".to_string(),
             )),
+            Command::Mirror { plane, tolerance } => self.mirror(plane, tolerance),
+            Command::Symmetrize { plane } => self.symmetrize(plane),
+            Command::SymmetrizeMesh { plane } => self.symmetrize_mesh(plane),
             Command::SmoothMeshStep { .. } | Command::SmoothMeshStop => Err(
                 SessionError::BadCommand("a smoothing's steps are handled before this".to_string()),
             ),
@@ -6724,6 +6776,8 @@ impl Session {
             })
             .unwrap_or_default();
         let drawn: Vec<overlays::Drawn> = shown.into_iter().map(|(_, d)| d).collect();
+        let planes: Vec<overlays::Drawn> =
+            self.plane_drawings().into_iter().map(|(_, d)| d).collect();
         let scene = render::Scene {
             blocking: &self.blocking,
             geometry: self.geometry.as_deref(),
@@ -6734,6 +6788,7 @@ impl Session {
                 faces: &faces,
             }),
             overlays: &drawn,
+            planes: &planes,
             others,
         };
         let picture = render::render(&scene, &options);
@@ -6834,6 +6889,24 @@ impl Session {
                 })
             })
             .collect();
+        // The planes shown, after: see-through squares, the rest of the
+        // blocking left as it is.
+        let mut list = list;
+        for (k, (_, d)) in self.plane_drawings().into_iter().enumerate() {
+            let tris: Vec<[f64; 3]> = d.triangles.iter().flat_map(|t| t.iter().copied()).collect();
+            let lines: Vec<[f64; 3]> = d.lines.iter().flat_map(|l| l.iter().copied()).collect();
+            list.push(serde_json::json!({
+                "id": format!("plane-{}", k + 1),
+                "alpha": Session::plane_alpha(),
+                "others": overlays::Others::Shown,
+                "triangles": flat(&tris),
+                "colors": d.colors.iter().flat_map(|c| c.iter().copied()).collect::<Vec<u8>>(),
+                "lines": flat(&lines),
+                "line_colors": d.line_colors.iter().flat_map(|c| c.iter().copied()).collect::<Vec<u8>>(),
+                "threads": [],
+                "thread_colors": [],
+            }));
+        }
         serde_json::json!({ "generation": self.overlay_generation, "overlays": list }).to_string()
     }
 

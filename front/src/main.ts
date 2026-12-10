@@ -14,7 +14,7 @@ import {
   decodeView,
   type MeshView,
 } from "./decode";
-import type { Fidelity, Metric, Quality, Stats } from "./kernel";
+import type { Fidelity, Metric, Quality, Stats, SymmetryPlane } from "./kernel";
 import { initKernel, WasmKernel } from "./kernel-wasm";
 import {
   Viewer,
@@ -1179,6 +1179,142 @@ async function boot() {
       savePrefs(prefs);
     },
     true,
+  );
+
+  // --- planes of symmetry ---------------------------------------------------
+  /** The colors the kernel draws the planes shown in, in turn: see
+   *  `crates/gecko-cmd/src/mirrored.rs`. */
+  const PLANE_COLORS = [
+    "#eb8228",
+    "#3c8ce1",
+    "#50b45f",
+    "#cd55aa",
+    "#d2b92d",
+    "#8269e1",
+  ];
+  /** The geometry the list was found for, and the list. Found only while
+   *  the fold is open: finding them reads every node of the model. */
+  let planesFor = -1;
+  let planeList: SymmetryPlane[] = [];
+  /** The planes shown, by number. */
+  const planesShown = new Set<number>();
+
+  function planeOf(p: SymmetryPlane) {
+    return { point: p.point, normal: p.normal };
+  }
+
+  /** Which way a plane faces, in a word when it is an axis's. */
+  function facing(n: number[]): string {
+    for (const [k, axis] of ["x", "y", "z"].entries()) {
+      if (Math.abs(Math.abs(n[k]) - 1) < 1e-9) return `⟂ ${axis}`;
+    }
+    return `⟂ (${n.map((x) => x.toFixed(3)).join(", ")})`;
+  }
+
+  async function showPlanes() {
+    const wanted = planeList.filter((p) => planesShown.has(p.number));
+    const reply = await send({
+      op: "show_planes",
+      planes: wanted.map(planeOf),
+    });
+    after(reply);
+  }
+
+  /** Mirror the blocks across a plane, or make them symmetric about it —
+   *  and the mesh exactly symmetric after, if asked. */
+  async function bySymmetry(op: "mirror" | "symmetrize", p: SymmetryPlane) {
+    const plane = planeOf(p);
+    let reply = await send({ op, plane });
+    if (reply.ok && $<HTMLInputElement>("planes-mesh").checked) {
+      const meshed = await send({ op: "mesh", segments: prefs.segments });
+      if (meshed.ok) {
+        const exact = await send({ op: "symmetrize_mesh", plane });
+        reply = { ...exact, message: `${reply.message}; ${exact.message}` };
+      } else {
+        reply = meshed;
+      }
+    }
+    after(reply);
+  }
+
+  function drawPlanes(generation: number) {
+    const section = $<HTMLDetailsElement>("sec-planes");
+    if (!section.open) return;
+    if (generation !== planesFor) {
+      planesFor = generation;
+      planeList = kernel.planes();
+      if (planesShown.size) {
+        planesShown.clear();
+        void showPlanes();
+      }
+    }
+    const meshing = document.getElementById(
+      "planes-mesh",
+    ) as HTMLInputElement | null;
+    const exact = meshing?.checked ?? false;
+    const shown = planeList.filter((p) => planesShown.has(p.number));
+    $("planes").innerHTML =
+      planeList.length === 0
+        ? `<p class="aside">${
+            generation < 0 || !kernel.stats().geometry.surfaces
+              ? "No geometry: open one to find its planes."
+              : "No plane of symmetry found on this model."
+          }</p>`
+        : planeList
+            .map((p) => {
+              const on = planesShown.has(p.number);
+              const color = on
+                ? PLANE_COLORS[shown.indexOf(p) % PLANE_COLORS.length]
+                : "transparent";
+              // How far off the model its mirror image is, when it is a
+              // mirror: a hundredth of a percent is the facets' rounding.
+              const what =
+                p.kind === "cut"
+                  ? `the model cut along surface${p.surfaces.length === 1 ? "" : "s"} ${p.surfaces.join(", ")}`
+                  : p.off < 1e-4
+                    ? "the model its own mirror image"
+                    : `the model its own mirror image, to ${(100 * p.off).toPrecision(2)}% of its size`;
+              return (
+                `<div class="group plane" data-plane="${p.number}" data-test="plane">` +
+                `<div class="top">` +
+                `<label class="check"><input type="checkbox" data-test="plane-shown"` +
+                `${on ? " checked" : ""} title="draw this plane" /></label>` +
+                `<i class="swatch" style="background:${color}"></i>` +
+                `<span class="plane-name">${p.number} · ${p.kind} ${facing(p.normal)}</span>` +
+                `</div>` +
+                `<div class="note">${what}</div>` +
+                `<div class="row actions">` +
+                `<button data-test="plane-mirror" title="put the image of every block across this plane">mirror the blocks</button>` +
+                `<button data-test="plane-symmetrize" title="move the nodes so that the blocks are symmetric about this plane">make symmetric</button>` +
+                `</div>` +
+                `</div>`
+              );
+            })
+            .join("") +
+          `<label class="check"><input id="planes-mesh" type="checkbox" data-test="planes-mesh"` +
+          `${exact ? " checked" : ""} /> then mesh, exactly symmetric</label>`;
+    for (const row of $("planes").querySelectorAll<HTMLElement>(".plane")) {
+      const p = planeList.find((q) => q.number === Number(row.dataset.plane));
+      if (!p) continue;
+      const find = (test: string) =>
+        row.querySelector<HTMLInputElement>(`[data-test="${test}"]`)!;
+      find("plane-shown").addEventListener("change", (e) => {
+        if ((e.target as HTMLInputElement).checked) planesShown.add(p.number);
+        else planesShown.delete(p.number);
+        void showPlanes();
+      });
+      find("plane-mirror").addEventListener(
+        "click",
+        () => void bySymmetry("mirror", p),
+      );
+      find("plane-symmetrize").addEventListener(
+        "click",
+        () => void bySymmetry("symmetrize", p),
+      );
+    }
+  }
+  $("sec-planes").addEventListener("toggle", () =>
+    drawPlanes(kernel.stats().geometry.generation),
   );
 
   /** A box in a fold's own line toggles the group, never the fold. */
@@ -3607,6 +3743,7 @@ async function boot() {
     // the kernel every redraw: a cut, a weld or an undo changes how many
     // blocks are in a group without anybody touching the band.
     drawGroups();
+    drawPlanes(stats.geometry.generation);
     lookAtGroups();
     restandLayer();
     // Every time: a composite is made by classifying an edge as much as by

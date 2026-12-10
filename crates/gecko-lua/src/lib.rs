@@ -549,6 +549,113 @@ pub fn open(lua: &Lua, kernel: Rc<dyn Kernel>) -> mlua::Result<()> {
     })?;
     read(lua, &gecko, &kernel, "shown", "shown")?;
 
+    // --- planes of symmetry ----------------------------------------------
+    {
+        // `gecko.symmetry_planes()`: the model's mirrors, then its cuts,
+        // numbered — the numbers the functions below take.
+        let host = Rc::clone(&kernel);
+        gecko.set(
+            "symmetry_planes",
+            lua.create_function(move |lua, args: Variadic<Value>| {
+                let o = options(lua, &args, 0)?;
+                only("symmetry_planes", &o, &["tolerance"])?;
+                let share = o.get("tolerance").and_then(Json::as_f64);
+                answer(
+                    lua,
+                    &host.query("planes", &share.map_or(String::new(), |x| x.to_string())),
+                )
+            })?,
+        )?;
+    }
+    {
+        // `gecko.show_planes()` shows them all; `gecko.show_planes{1, 3}`
+        // two of them, `gecko.show_planes(2)` one, and a plane given as
+        // `{ point = ..., normal = ... }` any plane at all.
+        let host = Rc::clone(&kernel);
+        gecko.set(
+            "show_planes",
+            lua.create_function(move |lua, args: Variadic<Value>| {
+                let given = at(lua, &args, 0)?;
+                let wanted: Vec<Json> = match given {
+                    Json::Null => {
+                        let all: Json = serde_json::from_str(&host.query("planes", ""))
+                            .map_err(mlua::Error::external)?;
+                        all.as_array()
+                            .cloned()
+                            .unwrap_or_default()
+                            .into_iter()
+                            .map(|p| json!({ "point": p["point"], "normal": p["normal"] }))
+                            .collect()
+                    }
+                    Json::Array(many) => many
+                        .into_iter()
+                        .map(|p| plane_named(host.as_ref(), p))
+                        .collect::<mlua::Result<_>>()?,
+                    one => vec![plane_named(host.as_ref(), one)?],
+                };
+                said(&host.apply(&json!({ "op": "show_planes", "planes": wanted }).to_string()))
+            })?,
+        )?;
+    }
+    command(lua, &gecko, &kernel, "hide_planes", |_, _| {
+        Ok(json!({ "op": "show_planes", "planes": [] }))
+    })?;
+    for (name, op) in [
+        ("mirror", "mirror"),
+        ("symmetrize", "symmetrize"),
+        ("symmetrize_mesh", "symmetrize_mesh"),
+    ] {
+        // `gecko.mirror{ plane = 2 }`, or `gecko.mirror(2)`; the plane a
+        // number from `gecko.symmetry_planes()` or `{ point, normal }`.
+        // `mesh = true` — or a number of segments — meshes the result and
+        // makes the mesh exactly symmetric too.
+        let host = Rc::clone(&kernel);
+        gecko.set(
+            name,
+            lua.create_function(move |lua, args: Variadic<Value>| {
+                let first = at(lua, &args, 0)?;
+                let o = match &first {
+                    Json::Object(map) if !map.contains_key("point") => map.clone(),
+                    _ => {
+                        let mut map = options(lua, &args, 1)?;
+                        map.insert("plane".to_string(), first.clone());
+                        map
+                    }
+                };
+                let takes: &[&str] = match op {
+                    "mirror" => &["plane", "tolerance", "mesh"],
+                    "symmetrize" => &["plane", "mesh"],
+                    _ => &["plane"],
+                };
+                only(name, &o, takes)?;
+                let plane = match o.get("plane") {
+                    Some(p) if !p.is_null() => plane_named(host.as_ref(), p.clone())?,
+                    _ => {
+                        return Err(mlua::Error::external(format!(
+                            "gecko.{name} needs a plane: plane = a number from \
+                             gecko.symmetry_planes(), or {{ point = ..., normal = ... }}"
+                        )))
+                    }
+                };
+                let command = with(json!({ "op": op, "plane": plane }), &o, &["tolerance"]);
+                let mut message = said(&host.apply(&command.to_string()))?;
+                match o.get("mesh") {
+                    None | Some(Json::Null) | Some(Json::Bool(false)) => {}
+                    Some(mesh) => {
+                        let mut meshing = json!({ "op": "mesh" });
+                        if let Some(n) = mesh.as_u64() {
+                            meshing["segments"] = json!(n);
+                        }
+                        said(&host.apply(&meshing.to_string()))?;
+                        let exact = json!({ "op": "symmetrize_mesh", "plane": plane });
+                        message = format!("{message}; {}", said(&host.apply(&exact.to_string()))?);
+                    }
+                }
+                Ok(message)
+            })?,
+        )?;
+    }
+
     // --- going back ------------------------------------------------------
     command(lua, &gecko, &kernel, "undo", |_, _| {
         Ok(json!({ "op": "undo" }))
@@ -960,6 +1067,36 @@ fn shown_after(lua: &Lua, host: &dyn Kernel, command: &Json, n: usize) -> mlua::
         Json::Array(last)
     };
     answer(lua, &value.to_string())
+}
+
+/// A plane as the kernel takes one, from a script's: its number among
+/// `gecko.symmetry_planes()`, or a table with a point and a normal.
+fn plane_named(host: &dyn Kernel, plane: Json) -> mlua::Result<Json> {
+    if let Some(k) = plane.as_u64() {
+        let all: Json =
+            serde_json::from_str(&host.query("planes", "")).map_err(mlua::Error::external)?;
+        let all = all.as_array().cloned().unwrap_or_default();
+        return all
+            .iter()
+            .find(|p| p["number"].as_u64() == Some(k))
+            .map(|p| json!({ "point": p["point"], "normal": p["normal"] }))
+            .ok_or_else(|| {
+                mlua::Error::external(if all.is_empty() {
+                    format!("there is no plane {k}: the model has no plane of symmetry, or there is no model — give the plane as {{ point = ..., normal = ... }}")
+                } else {
+                    format!("there is no plane {k}: gecko.symmetry_planes() lists the {} there are", all.len())
+                })
+            });
+    }
+    match (&plane["point"], &plane["normal"]) {
+        (Json::Array(p), Json::Array(n)) if p.len() == 3 && n.len() == 3 => {
+            Ok(json!({ "point": p, "normal": n }))
+        }
+        _ => Err(mlua::Error::external(format!(
+            "{plane} is not a plane: a number from gecko.symmetry_planes(), or \
+             {{ point = {{x, y, z}}, normal = {{x, y, z}} }}"
+        ))),
+    }
 }
 
 /// What the kernel answered, or its refusal as a Lua error.

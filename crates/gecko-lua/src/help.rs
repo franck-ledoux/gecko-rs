@@ -577,6 +577,43 @@ pub const HELP: &[Help] = &[
         "How a function is called and what it does, with the page of the guide; every function, without a name.",
         "user-guide/scripting/#help",
     ),
+    // --- planes of symmetry
+    h(
+        "symmetry_planes",
+        "gecko.symmetry_planes{ tolerance = 0.005 }",
+        "The model's planes of symmetry, numbered: its mirrors, then the flat faces it could have been cut along.",
+        "user-guide/symmetry/#finding-them",
+    ),
+    h(
+        "show_planes",
+        "gecko.show_planes{ 1, 3 }",
+        "Show planes — numbers from `symmetry_planes`, or `{ point = ..., normal = ... }` — all of them when none are named.",
+        "user-guide/symmetry/#showing-them",
+    ),
+    h(
+        "hide_planes",
+        "gecko.hide_planes()",
+        "Stop showing the planes.",
+        "user-guide/symmetry/#showing-them",
+    ),
+    h(
+        "mirror",
+        "gecko.mirror{ plane = 2, tolerance = 0.001, mesh = true }",
+        "Put the image of every block across a plane, glued to it along the plane; the blocks have to be on one side of it.",
+        "user-guide/symmetry/#mirroring-a-half",
+    ),
+    h(
+        "symmetrize",
+        "gecko.symmetrize{ plane = 2, mesh = true }",
+        "Move the nodes so that the blocks are their own mirror image in a plane, segments and gradings with them.",
+        "user-guide/symmetry/#making-a-blocking-symmetric",
+    ),
+    h(
+        "symmetrize_mesh",
+        "gecko.symmetrize_mesh{ plane = 2 }",
+        "Make the mesh exactly symmetric about a plane the blocks are symmetric about.",
+        "user-guide/symmetry/#the-mesh",
+    ),
 ];
 
 /// The entry for a name.

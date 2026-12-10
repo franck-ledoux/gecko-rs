@@ -389,7 +389,17 @@ pub fn line(command: &Command) -> String {
         | Command::ShowChordsOf { .. }
         | Command::ShowAllSheets { .. }
         | Command::ShowAllChords { .. }
-        | Command::Hide { .. } => String::new(),
+        | Command::Hide { .. }
+        | Command::ShowPlanes { .. } => String::new(),
+        Command::Mirror { plane, tolerance } => format!(
+            "gecko.mirror{{ plane = {}{} }}",
+            given(plane),
+            tolerance.map_or(String::new(), |t| format!(", tolerance = {}", number(t)))
+        ),
+        Command::Symmetrize { plane } => format!("gecko.symmetrize{{ plane = {} }}", given(plane)),
+        Command::SymmetrizeMesh { plane } => {
+            format!("gecko.symmetrize_mesh{{ plane = {} }}", given(plane))
+        }
         Command::SetHistory { steps } => format!("gecko.set_history({steps})"),
     }
 }
@@ -429,6 +439,15 @@ fn point(p: &[f64; 3]) -> String {
 
 /// A name, as Lua reads one. Rust's debug form of a string is a quoted
 /// Lua string too, escapes and all.
+/// A plane as Lua writes one.
+fn given(plane: &crate::GivenPlane) -> String {
+    format!(
+        "{{ point = {}, normal = {} }}",
+        point(&plane.point),
+        point(&plane.normal)
+    )
+}
+
 fn quoted(name: &str) -> String {
     format!("{name:?}")
 }

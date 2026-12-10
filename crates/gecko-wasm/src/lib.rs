@@ -216,6 +216,14 @@ impl WasmSession {
         self.inner.script()
     }
 
+    /// The geometry's planes of symmetry, numbered: see
+    /// `Session::planes_json`. `share`, how far a reflected node may be
+    /// from the model as a share of its size; the default when absent.
+    #[wasm_bindgen(js_name = planesJson)]
+    pub fn planes_json(&self, share: Option<f64>) -> String {
+        self.inner.planes_json(share)
+    }
+
     /// The block structure as a `.gblock` file, classification left out.
     #[wasm_bindgen(js_name = blockingFile)]
     pub fn blocking_file(&self) -> String {

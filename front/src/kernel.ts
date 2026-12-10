@@ -279,6 +279,21 @@ export interface Group {
   blocks: number;
 }
 
+/** A plane of symmetry of the geometry, as the kernel finds it. */
+export interface SymmetryPlane {
+  /** Its number, from 1: what Lua's `gecko.mirror{ plane = n }` takes. */
+  number: number;
+  /** A mirror of the whole model, or the flat face a half was cut along. */
+  kind: "mirror" | "cut";
+  point: [number, number, number];
+  normal: [number, number, number];
+  /** How far off the model the farthest node reflects, as a share of its
+   *  size: nought for a cut. */
+  off: number;
+  /** The surfaces in the plane. */
+  surfaces: number[];
+}
+
 /** An entity of the geometry, as the kernel lists it. */
 export interface Entity {
   dim: number;
@@ -365,6 +380,8 @@ export interface Kernel {
   version(): string;
   /** The session as a Lua script: what it would take to arrive here. */
   script(): string;
+  /** The geometry's planes of symmetry, numbered; none without one. */
+  planes(): SymmetryPlane[];
   /** The block structure as a `.gblock` file: the blocks, their segments,
    *  grading and groups, and nothing about the geometry. */
   blockingFile(): string;

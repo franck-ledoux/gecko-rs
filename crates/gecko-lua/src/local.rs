@@ -87,6 +87,9 @@ impl Kernel for Local {
             // rather than a special case for the caller.
             "vtk" => serde_json::to_string(&session.mesh_vtk()).unwrap_or_else(|_| "null".into()),
             "script" => serde_json::to_string(&session.script()).unwrap_or_else(|_| "null".into()),
+            // How far a reflected node may be from the model, as a share
+            // of its size; the default when it is not a number.
+            "planes" => session.planes_json(arg.trim().parse().ok()),
             "blocking_file" => {
                 serde_json::to_string(&session.blocking_file()).unwrap_or_else(|_| "null".into())
             }

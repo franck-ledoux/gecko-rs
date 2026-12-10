@@ -5806,6 +5806,58 @@ test("the toolbar links to the documentation", async ({ page }) => {
   expect(errors).toEqual([]);
 });
 
+test("the planes of symmetry are listed, shown, and mirror and symmetrize the blocks", async ({
+  page,
+}) => {
+  // The half dome: a hemisphere on the plane y = 0 it was cut along, in a
+  // far field cut likewise. Two mirrors, x = 0 and z = 0, and the cut.
+  const errors = await boot(page);
+  const msh = await readFile("../crates/gecko-lua/tests/fixtures/dome.msh", "utf8");
+  await page.evaluate((m) => (window as any).__gecko.loadGeometry("dome.msh", m), msh);
+  await page.evaluate(() => (window as any).__gecko.refresh());
+  await openSection(page, "planes");
+  const rows = page.locator("[data-test=plane]");
+  await expect(rows).toHaveCount(3);
+  await expect(rows.nth(0)).toContainText("1 · mirror ⟂ x");
+  await expect(rows.nth(2)).toContainText("3 · cut ⟂ y");
+  await expect(rows.nth(2)).toContainText("cut along surfaces 2, 3");
+
+  // Shown, it is drawn with what is shown of sheets and chords.
+  const before = await page.evaluate(() => (window as any).__gecko.overlaysDrawn());
+  await rows.nth(2).locator("[data-test=plane-shown]").check();
+  await page.waitForFunction(
+    (n) => (window as any).__gecko.overlaysDrawn() > n,
+    before,
+  );
+  expect(await page.evaluate(() => (window as any).__gecko.message())).toBe("1 plane shown");
+
+  // A box round the whole half: every node on one side of the cut.
+  await page.evaluate(() => {
+    (window as any).__gecko.apply({ op: "box_geometry", surfaces: [], margin: 0 });
+  });
+  await page.evaluate(() => (window as any).__gecko.refresh());
+  await page.locator("[data-test=plane]").nth(2).locator("[data-test=plane-mirror]").click();
+  await page.waitForFunction(() => (window as any).__gecko.stats().blocks === 2);
+  expect(await page.evaluate(() => (window as any).__gecko.message())).toContain(
+    "the images on nothing: the model stops at this plane",
+  );
+
+  // Made symmetric again, the mesh with it, exactly.
+  await page.locator("[data-test=planes-mesh]").check();
+  await page.locator("[data-test=plane]").nth(2).locator("[data-test=plane-symmetrize]").click();
+  await page.waitForFunction(() =>
+    String((window as any).__gecko.message()).includes("the mesh made symmetric"),
+  );
+  expect(await page.evaluate(() => (window as any).__gecko.stats().mesh.nodes)).toBeGreaterThan(0);
+  // Across x = 0 the box is on both sides: refused, and said.
+  await page.locator("[data-test=plane]").nth(0).locator("[data-test=plane-mirror]").click();
+  await page.waitForFunction(() =>
+    String((window as any).__gecko.message()).includes("on both sides of the plane"),
+  );
+  expect(await page.evaluate(() => (window as any).__gecko.stats().blocks)).toBe(2);
+  expect(errors).toEqual([]);
+});
+
 test("what the mouse does is written in the console as Lua", async ({
   page,
 }) => {

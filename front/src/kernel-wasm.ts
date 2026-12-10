@@ -21,6 +21,7 @@ import type {
   Sheet,
   SheetCells,
   Stats,
+  SymmetryPlane,
   EdgeCurves,
   FacePatches,
   BlockVolumes,
@@ -106,6 +107,10 @@ export class WasmKernel implements Kernel {
             return JSON.stringify(this.session.script());
           case "blocking_file":
             return JSON.stringify(this.session.blockingFile());
+          case "planes":
+            return this.session.planesJson(
+              arg.trim() ? Number(arg) : undefined,
+            );
           case "overlays":
             return this.session.overlaysJson();
           case "shown":
@@ -226,5 +231,9 @@ export class WasmKernel implements Kernel {
 
   blockingFile(): string {
     return this.session.blockingFile();
+  }
+
+  planes(): SymmetryPlane[] {
+    return JSON.parse(this.session.planesJson(undefined)) as SymmetryPlane[];
   }
 }

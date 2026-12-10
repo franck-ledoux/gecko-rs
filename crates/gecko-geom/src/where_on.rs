@@ -382,7 +382,7 @@ fn along(from: [f64; 3], direction: [f64; 3], t: f64) -> [f64; 3] {
 
 /// The point of a segment nearest `p`, ends included, and how far along
 /// the segment it is, from nought at `a` to one at `b`.
-fn on_segment(p: [f64; 3], a: [f64; 3], b: [f64; 3]) -> ([f64; 3], f64) {
+pub(crate) fn on_segment(p: [f64; 3], a: [f64; 3], b: [f64; 3]) -> ([f64; 3], f64) {
     let ab = minus(b, a);
     let length = dot(ab, ab);
     if length <= 0.0 {
@@ -394,7 +394,7 @@ fn on_segment(p: [f64; 3], a: [f64; 3], b: [f64; 3]) -> ([f64; 3], f64) {
 
 /// The barycentric coordinates of a point of a triangle's plane, or nothing
 /// for a triangle with no area.
-fn barycentric(q: [f64; 3], t: [[f64; 3]; 3]) -> Option<[f64; 3]> {
+pub(crate) fn barycentric(q: [f64; 3], t: [[f64; 3]; 3]) -> Option<[f64; 3]> {
     let (v0, v1, v2) = (minus(t[1], t[0]), minus(t[2], t[0]), minus(q, t[0]));
     let (d00, d01, d11) = (dot(v0, v0), dot(v0, v1), dot(v1, v1));
     let (d20, d21) = (dot(v2, v0), dot(v2, v1));

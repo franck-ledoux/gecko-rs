@@ -648,6 +648,10 @@ pub enum BlockingError {
     FrozenApart(CellId, CellId),
     #[error("not a block structure: {0}")]
     BadStored(String),
+    /// A blocking that cannot be mirrored across a plane, or made
+    /// symmetric about one: why, in full.
+    #[error("{0}")]
+    Mirror(String),
 }
 
 /// A corner of a glue whose two nodes were classified on entities with

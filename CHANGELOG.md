@@ -3,6 +3,24 @@
 Versions are what a reader can download, and this is what they get. Dates are
 the day a tag was cut.
 
+## Unreleased
+
+- **Planes of symmetry**: `gecko.symmetry_planes()` finds the planes a
+  model is its own mirror image in, and the flat faces a half model was
+  cut along; `gecko.show_planes()` draws them. In the page, the *Planes of
+  symmetry* fold of the side panel.
+
+- **Mirroring a half**: `gecko.mirror{ plane = 3 }` puts the image of every
+  block across a plane, glued to it along the plane, with its segments,
+  gradings, frozen nodes and groups; across a mirror of the model, each
+  image on the image of what its cell is on.
+
+- **Making a blocking symmetric**: `gecko.symmetrize{ plane = 1 }` pairs
+  every block with its image, from how the blocks hold together, and moves
+  the nodes until each side is the other's mirror image — or says where
+  the two sides stop matching. `gecko.symmetrize_mesh` makes the mesh
+  symmetric to the last digit, and `mesh = true` does it with either.
+
 ## 0.3.7
 
 - **A blocking carried to another geometry**: opening a geometry keeps the
