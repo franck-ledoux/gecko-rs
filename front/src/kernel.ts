@@ -380,8 +380,10 @@ export interface Kernel {
   version(): string;
   /** The session as a Lua script: what it would take to arrive here. */
   script(): string;
-  /** The geometry's planes of symmetry, numbered; none without one. */
-  planes(): SymmetryPlane[];
+  /** The geometry's planes of symmetry, numbered; none without one. A
+   *  mirror is a plane the model is its own image in to within `tolerance`
+   *  of its size — the kernel's default when not given. */
+  planes(tolerance?: number): SymmetryPlane[];
   /** The block structure as a `.gblock` file: the blocks, their segments,
    *  grading and groups, and nothing about the geometry. */
   blockingFile(): string;

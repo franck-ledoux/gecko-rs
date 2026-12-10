@@ -215,6 +215,39 @@
       <details class="section" id="sec-planes">
         <summary>Planes of symmetry</summary>
         <div id="planes" data-test="planes"></div>
+        <!-- Any plane, by a point on it and its normal: one gecko did not
+             find, or one found and nudged. -->
+        <div class="group plane given" data-test="plane-given">
+          <div class="top">
+            <label class="check"><input id="given-shown" type="checkbox" data-test="given-shown" title="draw this plane" /></label>
+            <i class="swatch" id="given-swatch"></i>
+            <span class="plane-name">Another plane</span>
+          </div>
+          <div class="coords">
+            <span>point</span>
+            <input id="given-px" type="number" step="any" value="0" data-test="given-px" aria-label="point x" />
+            <input id="given-py" type="number" step="any" value="0" data-test="given-py" aria-label="point y" />
+            <input id="given-pz" type="number" step="any" value="0" data-test="given-pz" aria-label="point z" />
+            <span>normal</span>
+            <input id="given-nx" type="number" step="any" value="1" data-test="given-nx" aria-label="normal x" />
+            <input id="given-ny" type="number" step="any" value="0" data-test="given-ny" aria-label="normal y" />
+            <input id="given-nz" type="number" step="any" value="0" data-test="given-nz" aria-label="normal z" />
+          </div>
+          <div class="actions">
+            <button id="given-mirror" data-test="given-mirror" title="put the image of every block across this plane">mirror the blocks</button>
+            <button id="given-symmetrize" data-test="given-symmetrize" title="move the nodes so that the blocks are symmetric about this plane">make symmetric</button>
+          </div>
+        </div>
+        <label class="check plane-option"><input id="planes-mesh" type="checkbox" data-test="planes-mesh" /> then mesh, exactly symmetric</label>
+        <!-- Shares of the model's size, as percentages. -->
+        <label class="plane-option tolerance" title="How near its own mirror image the model has to be for a plane to be listed — what a coarse faceting sags by"
+          >planes found within
+          <input id="planes-found" type="number" min="0" step="0.1" value="0.5" data-test="planes-found" /> %</label
+        >
+        <label class="plane-option tolerance" title="How near the plane a node has to be, when mirroring, to be put in it and shared by a block and its image"
+          >in the plane within
+          <input id="planes-within" type="number" min="0" step="0.05" value="0.1" data-test="planes-within" /> %</label
+        >
       </details>
 
       <details class="section" id="sec-mesh">

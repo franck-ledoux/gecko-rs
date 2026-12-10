@@ -1203,6 +1203,32 @@ async function boot() {
     return { point: p.point, normal: p.normal };
   }
 
+  /** A percentage from one of the fold's fields as a share of the model's
+   *  size, or nothing when it is empty or not a number: the kernel's own
+   *  default then. */
+  function percent(id: string): number | undefined {
+    const v = Number($<HTMLInputElement>(id).value);
+    return $<HTMLInputElement>(id).value.trim() !== "" &&
+      Number.isFinite(v) &&
+      v >= 0
+      ? v / 100
+      : undefined;
+  }
+
+  /** The plane typed in: a point and a normal. */
+  function givenPlane() {
+    const read = (ids: [string, string, string]) =>
+      ids.map((id) => Number($<HTMLInputElement>(id).value) || 0) as [
+        number,
+        number,
+        number,
+      ];
+    return {
+      point: read(["given-px", "given-py", "given-pz"]),
+      normal: read(["given-nx", "given-ny", "given-nz"]),
+    };
+  }
+
   /** Which way a plane faces, in a word when it is an axis's. */
   function facing(n: number[]): string {
     for (const [k, axis] of ["x", "y", "z"].entries()) {
@@ -1211,20 +1237,33 @@ async function boot() {
     return `⟂ (${n.map((x) => x.toFixed(3)).join(", ")})`;
   }
 
+  /** The planes ticked, found ones first and the typed one last: the order
+   *  the kernel colors them in. */
+  function planesWanted() {
+    const wanted = planeList
+      .filter((p) => planesShown.has(p.number))
+      .map(planeOf);
+    if ($<HTMLInputElement>("given-shown").checked) wanted.push(givenPlane());
+    return wanted;
+  }
+
   async function showPlanes() {
-    const wanted = planeList.filter((p) => planesShown.has(p.number));
-    const reply = await send({
-      op: "show_planes",
-      planes: wanted.map(planeOf),
-    });
+    const reply = await send({ op: "show_planes", planes: planesWanted() });
     after(reply);
   }
 
   /** Mirror the blocks across a plane, or make them symmetric about it —
    *  and the mesh exactly symmetric after, if asked. */
-  async function bySymmetry(op: "mirror" | "symmetrize", p: SymmetryPlane) {
-    const plane = planeOf(p);
-    let reply = await send({ op, plane });
+  async function bySymmetry(
+    op: "mirror" | "symmetrize",
+    plane: ReturnType<typeof givenPlane>,
+  ) {
+    const within = percent("planes-within");
+    let reply = await send(
+      op === "mirror" && within !== undefined
+        ? { op, plane, tolerance: within }
+        : { op, plane },
+    );
     if (reply.ok && $<HTMLInputElement>("planes-mesh").checked) {
       const meshed = await send({ op: "mesh", segments: prefs.segments });
       if (meshed.ok) {
@@ -1242,17 +1281,18 @@ async function boot() {
     if (!section.open) return;
     if (generation !== planesFor) {
       planesFor = generation;
-      planeList = kernel.planes();
+      planeList = kernel.planes(percent("planes-found"));
       if (planesShown.size) {
         planesShown.clear();
         void showPlanes();
       }
     }
-    const meshing = document.getElementById(
-      "planes-mesh",
-    ) as HTMLInputElement | null;
-    const exact = meshing?.checked ?? false;
     const shown = planeList.filter((p) => planesShown.has(p.number));
+    // The typed plane, when shown, is drawn after the found ones.
+    $("given-swatch").style.background = $<HTMLInputElement>("given-shown")
+      .checked
+      ? PLANE_COLORS[shown.length % PLANE_COLORS.length]
+      : "transparent";
     $("planes").innerHTML =
       planeList.length === 0
         ? `<p class="aside">${
@@ -1283,16 +1323,14 @@ async function boot() {
                 `<span class="plane-name">${p.number} · ${p.kind} ${facing(p.normal)}</span>` +
                 `</div>` +
                 `<div class="note">${what}</div>` +
-                `<div class="row actions">` +
+                `<div class="actions">` +
                 `<button data-test="plane-mirror" title="put the image of every block across this plane">mirror the blocks</button>` +
                 `<button data-test="plane-symmetrize" title="move the nodes so that the blocks are symmetric about this plane">make symmetric</button>` +
                 `</div>` +
                 `</div>`
               );
             })
-            .join("") +
-          `<label class="check"><input id="planes-mesh" type="checkbox" data-test="planes-mesh"` +
-          `${exact ? " checked" : ""} /> then mesh, exactly symmetric</label>`;
+            .join("");
     for (const row of $("planes").querySelectorAll<HTMLElement>(".plane")) {
       const p = planeList.find((q) => q.number === Number(row.dataset.plane));
       if (!p) continue;
@@ -1305,17 +1343,40 @@ async function boot() {
       });
       find("plane-mirror").addEventListener(
         "click",
-        () => void bySymmetry("mirror", p),
+        () => void bySymmetry("mirror", planeOf(p)),
       );
       find("plane-symmetrize").addEventListener(
         "click",
-        () => void bySymmetry("symmetrize", p),
+        () => void bySymmetry("symmetrize", planeOf(p)),
       );
     }
   }
   $("sec-planes").addEventListener("toggle", () =>
     drawPlanes(kernel.stats().geometry.generation),
   );
+  // The typed plane: drawn again as it is typed, when it is shown.
+  $("given-shown").addEventListener("change", () => {
+    drawPlanes(kernel.stats().geometry.generation);
+    void showPlanes();
+  });
+  for (const id of ["px", "py", "pz", "nx", "ny", "nz"]) {
+    $(`given-${id}`).addEventListener("change", () => {
+      if ($<HTMLInputElement>("given-shown").checked) void showPlanes();
+    });
+  }
+  $("given-mirror").addEventListener(
+    "click",
+    () => void bySymmetry("mirror", givenPlane()),
+  );
+  $("given-symmetrize").addEventListener(
+    "click",
+    () => void bySymmetry("symmetrize", givenPlane()),
+  );
+  // Another tolerance, another list.
+  $("planes-found").addEventListener("change", () => {
+    planesFor = -2;
+    drawPlanes(kernel.stats().geometry.generation);
+  });
 
   /** A box in a fold's own line toggles the group, never the fold. */
   function keepFolds(where: string) {

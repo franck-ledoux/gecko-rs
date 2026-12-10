@@ -233,7 +233,7 @@ export class WasmKernel implements Kernel {
     return this.session.blockingFile();
   }
 
-  planes(): SymmetryPlane[] {
-    return JSON.parse(this.session.planesJson(undefined)) as SymmetryPlane[];
+  planes(tolerance?: number): SymmetryPlane[] {
+    return JSON.parse(this.session.planesJson(tolerance)) as SymmetryPlane[];
   }
 }

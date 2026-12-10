@@ -48,6 +48,9 @@ size unless you say, which is what a coarse faceting sags by:
 gecko.symmetry_planes{ tolerance = 0.001 }   -- stricter
 ```
 
+In the page, that is the **planes found within** field at the bottom of
+the fold, as a percentage: 0.5 unless you change it.
+
 A mirror also pairs the model's **entities**: which surface, curve and
 corner is the image of which. That is what the blocks mirrored across it
 are classified with. An entity that has none — a seam on one side that
@@ -79,6 +82,10 @@ page, the **Planes of symmetry** fold of the side panel lists them — the
 list is drawn up when the fold is opened — with a box to show each.
 Showing a plane changes nothing: it is not a step of undo, and it is not
 in the script.
+
+A plane gecko did not find goes in the **Another plane** box under the
+list: a point on it and its normal, three numbers each. It has the same box
+to show it and the same two buttons as a found one.
 
 ## Mirroring a half
 
@@ -118,7 +125,9 @@ it was cut along — see [Blocking around a vehicle](aero.md#the-options).*
 
 *Mirrored across it: the whole, its two halves glued along the plane.*
 
-In the page, the **mirror the blocks** button of a plane's row.
+In the page, the **mirror the blocks** button of a plane's row. The
+`tolerance` is the **in the plane within** field at the bottom of the fold,
+as a percentage: 0.1 unless you change it.
 
 ## Making a blocking symmetric
 

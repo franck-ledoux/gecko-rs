@@ -5855,6 +5855,34 @@ test("the planes of symmetry are listed, shown, and mirror and symmetrize the bl
     String((window as any).__gecko.message()).includes("on both sides of the plane"),
   );
   expect(await page.evaluate(() => (window as any).__gecko.stats().blocks)).toBe(2);
+
+  // A plane typed in, by a point and a normal: shown with the found one,
+  // in a color of its own.
+  await page.locator("[data-test=given-nx]").fill("0");
+  await page.locator("[data-test=given-nz]").fill("1");
+  await page.locator("[data-test=given-pz]").fill("5.004");
+  await page.locator("[data-test=given-shown]").check();
+  await page.waitForFunction(
+    () => (window as any).__gecko.message() === "2 planes shown",
+  );
+  await expect(page.locator("#given-swatch")).not.toHaveCSS(
+    "background-color",
+    "rgba(0, 0, 0, 0)",
+  );
+  // Mirrored across it, with no tolerance: the box's top, 0.004 under the
+  // plane, is not taken as in it — as it would be at the default 0.1%.
+  await page.locator("[data-test=planes-mesh]").uncheck();
+  await page.locator("[data-test=planes-within]").fill("0");
+  await page.locator("[data-test=given-mirror]").click();
+  await page.waitForFunction(() => (window as any).__gecko.stats().blocks === 4);
+  expect(await page.evaluate(() => (window as any).__gecko.message())).toContain(
+    "0 nodes in the plane shared",
+  );
+  // The words on the buttons fit in them.
+  const cut = await page
+    .locator("#sec-planes button")
+    .evaluateAll((all) => all.filter((b) => b.scrollWidth > b.clientWidth).length);
+  expect(cut).toBe(0);
   expect(errors).toEqual([]);
 });
 
