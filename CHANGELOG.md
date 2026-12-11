@@ -3,6 +3,26 @@
 Versions are what a reader can download, and this is what they get. Dates are
 the day a tag was cut.
 
+## 0.3.10
+
+- **A section** in the page: the *Section* fold of the display panel cuts
+  the model with any plane, leaving out the blocks, mesh cells and
+  geometry triangles beyond it, whole, so the inside of a blocking and of
+  its mesh can be seen and worked on — the rule `gecko.render`'s `cut`
+  already followed. The plane is a point and a normal, as in ParaView:
+  typed, set along an axis or the line of sight, or dragged in the view —
+  a ball for the point, an arrow for the normal, the translucent sheet to
+  slide it along the normal.
+- **The mesh's faces shaded the way they face**: each face of the mesh
+  is wound outward from its own cell, left-handed cells too, and shaded
+  by that. It used to be turned away from the middle of the whole mesh,
+  which turned inside out every face looking back towards it — a groove's
+  walls, the steps a section leaves — and shaded them as dark as holes.
+- **Gliding follows the pointer**: a right-button or `ctrl` drag slides
+  the model a pixel for a pixel, at any size and zoom. It was a fixed
+  hundredth of a model unit a pixel — three times too fast on a unit cube
+  and a crawl on a model a hundred across.
+
 ## 0.3.9
 
 - **0.3.8, published**: its release stopped short of publishing, on a test

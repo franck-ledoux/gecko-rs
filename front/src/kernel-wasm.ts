@@ -177,6 +177,10 @@ export class WasmKernel implements Kernel {
     return this.session.meshBuffer();
   }
 
+  setSection(section: [number, number, number, number] | null): void {
+    this.session.setSection(new Float64Array(section ?? []));
+  }
+
   vtk(): string | null {
     return this.session.meshVtk() ?? null;
   }

@@ -18,7 +18,7 @@ import { PointerEventTypes } from "@babylonjs/core/Events/pointerEvents";
 import { Viewport } from "@babylonjs/core/Maths/math.viewport";
 import { HemisphericLight } from "@babylonjs/core/Lights/hemisphericLight";
 import { DirectionalLight } from "@babylonjs/core/Lights/directionalLight";
-import { Matrix, Vector2, Vector3 } from "@babylonjs/core/Maths/math.vector";
+import { Matrix, Quaternion, Vector2, Vector3 } from "@babylonjs/core/Maths/math.vector";
 import { Animation } from "@babylonjs/core/Animations/animation";
 import { CubicEase, EasingFunction } from "@babylonjs/core/Animations/easing";
 import "@babylonjs/core/Animations/animatable";
@@ -32,6 +32,8 @@ import { VertexBuffer } from "@babylonjs/core/Buffers/buffer";
 import type { LinesMesh } from "@babylonjs/core/Meshes/linesMesh";
 import { CreateBox } from "@babylonjs/core/Meshes/Builders/boxBuilder";
 import { CreateSphere } from "@babylonjs/core/Meshes/Builders/sphereBuilder";
+import { CreateCylinder } from "@babylonjs/core/Meshes/Builders/cylinderBuilder";
+import { CreatePlane } from "@babylonjs/core/Meshes/Builders/planeBuilder";
 import "@babylonjs/core/Meshes/thinInstanceMesh";
 import { CreateLineSystem } from "@babylonjs/core/Meshes/Builders/linesBuilder";
 import { CreateGreasedLine } from "@babylonjs/core/Meshes/Builders/greasedLineBuilder";
@@ -649,6 +651,22 @@ export function worldSizeForPixels(
   return (pixels * 2 * Math.tan(fieldOfView / 2) * distance) / renderHeight;
 }
 
+/**
+ * How Babylon's pan setting has to be set for a drag to carry what is
+ * under the pointer along with it, a pixel of drag a pixel of model.
+ *
+ * Babylon moves the target by `pixels / panningSensibility` world units on
+ * the first frame of a drag and keeps going, each frame `inertia` times the
+ * last: `1 / (1 - inertia)` times that in all. Left at its default of a
+ * thousand, a pixel was a fixed hundredth of a **world unit**, whatever the
+ * model's size and however far away the camera: fine on a model ten units
+ * across, a crawl on one a hundred across.
+ */
+export function panSensibility(worldPerPixel: number, inertia: number): number {
+  if (!(worldPerPixel > 0)) return 1000;
+  return 1 / (worldPerPixel * (1 - inertia));
+}
+
 /** A side as six numbers, either way round, as a key. */
 function sideKey(side: number[]): string {
   return [side.slice(0, 3), side.slice(3)]
@@ -757,6 +775,39 @@ export class Viewer {
     nodes: Set<number>;
     edges: Set<number>;
     blocks: Set<number>;
+  } | null = null;
+
+  /** The section looked through, in **model** coordinates: what has its
+   *  middle beyond `normal · x = d`, on the side the normal points to, is
+   *  left out. The rule `gecko.render`'s `cut` draws by. */
+  private section: { normal: [number, number, number]; d: number } | null =
+    null;
+  /** The plane widget: where it is and how big, in model coordinates. */
+  private widget: {
+    origin: [number, number, number];
+    normal: [number, number, number];
+    size: number;
+  } | null = null;
+  private widgetParts?: { ball: Mesh; shaft: Mesh; head: Mesh; sheet: Mesh };
+  private widgetSize = 0;
+  /** A drag of a part of the widget, in scene coordinates. */
+  private widgetDrag?: {
+    part: "origin" | "normal" | "plane";
+    through: Vector3;
+    facing: Vector3;
+    origin: Vector3;
+    normal: Vector3;
+    grab: number;
+  };
+  /** What the section keeps of the blocking, worked out when the view or
+   *  the section changes and not while a node is dragged: a block that
+   *  vanished as its middle crossed the plane would take the handle being
+   *  dragged with it. By index into the view's arrays, blocks by name. */
+  private sectionKept: {
+    blocks: Set<number>;
+    quads: Set<number>;
+    nodes: Set<number>;
+    edges: Set<number>;
   } | null = null;
 
   /** The blocking's wireframe: ribbons rather than GL lines, because a GL
@@ -1076,6 +1127,7 @@ export class Viewer {
       this.rescaleHandles(camera as ArcRotateCamera);
     });
     this.scene.onBeforeRenderObservable.add(() => this.fitPickTolerance());
+    this.scene.onBeforeRenderObservable.add(() => this.fitPanning());
     this.scene.onBeforeRenderObservable.add(() => this.followHalo());
     this.scene.onBeforeRenderObservable.add(() => this.quietGlow());
     this.occlusion = new Occlusion(this.scene, this.camera);
@@ -1464,6 +1516,429 @@ export class Viewer {
     this.paintNodes();
   }
 
+  /**
+   * Look through a section, or at everything again with `null`: what has
+   * its middle beyond the plane `normal · x = d` (model coordinates), on
+   * the side the normal points to, is left out — whole blocks, with their
+   * faces, edges and nodes, and whole triangles of the geometry. What is
+   * left is drawn entire, so the inside of the blocking shows where the
+   * cut opened it. The mesh is cut by the kernel, which holds its cells.
+   */
+  setSection(section: { normal: [number, number, number]; d: number } | null) {
+    this.section = section && {
+      normal: [...section.normal] as [number, number, number],
+      d: section.d,
+    };
+    this.sectionKept = this.keptBySection();
+    this.rebuildEdges();
+    this.rebuildHighlight();
+    this.rebuildSurface("faces");
+    this.rebuildSurface("blocks");
+    this.paintNodes();
+    if (this.geometry) this.rebuildGeometry();
+  }
+
+  /**
+   * How far the model runs along an axis, in model coordinates: its
+   * blocks and its geometry. `null` with neither.
+   */
+  modelRange(axis: 0 | 1 | 2): [number, number] | null {
+    let lo = Infinity;
+    let hi = -Infinity;
+    const take = (p: ArrayLike<number>, center: readonly number[]) => {
+      for (let i = axis; i < p.length; i += 3) {
+        const v = p[i] + center[axis];
+        if (v < lo) lo = v;
+        if (v > hi) hi = v;
+      }
+    };
+    if (this.view) take(this.view.positions, this.view.center);
+    if (this.geometry) take(this.geometry.positions, this.geometry.center);
+    return lo <= hi ? [lo, hi] : null;
+  }
+
+  /** The section looked through, for the page and a test. */
+  get sectionPlane(): { normal: [number, number, number]; d: number } | null {
+    return this.section && { normal: [...this.section.normal], d: this.section.d } as {
+      normal: [number, number, number];
+      d: number;
+    };
+  }
+
+  /**
+   * The plane widget, as ParaView has it: a ball at a point of the plane,
+   * an arrow along its normal, and the plane itself, translucent. Drag the
+   * ball and the plane goes with it; drag the arrow's head and the plane
+   * turns about the ball; drag the plane and it slides along its normal.
+   * `null` takes it off the screen. In model coordinates; `size` is how
+   * big the model is, which the widget is drawn in proportion to.
+   */
+  setSectionWidget(
+    widget: {
+      origin: [number, number, number];
+      normal: [number, number, number];
+      size: number;
+    } | null,
+  ) {
+    this.widget = widget && {
+      origin: [...widget.origin] as [number, number, number],
+      normal: [...widget.normal] as [number, number, number],
+      size: widget.size,
+    };
+    this.placeSectionWidget();
+  }
+
+  /** Which way the 3-D view looks, a unit vector in model coordinates. */
+  lineOfSight(): [number, number, number] {
+    const d = this.camera.getForwardRay().direction.normalizeToNew();
+    return [d.x, d.y, d.z];
+  }
+
+  /** The widget as drawn, in model coordinates: what a test aims at. */
+  get sectionWidget(): {
+    origin: [number, number, number];
+    normal: [number, number, number];
+    tip: [number, number, number];
+    size: number;
+  } | null {
+    const w = this.widget;
+    if (!w) return null;
+    const length = this.arrowLength(w.size);
+    return {
+      origin: [...w.origin] as [number, number, number],
+      normal: [...w.normal] as [number, number, number],
+      tip: [0, 1, 2].map((k) => w.origin[k] + w.normal[k] * length) as [
+        number,
+        number,
+        number,
+      ],
+      size: w.size,
+    };
+  }
+
+  private arrowLength(size: number): number {
+    return 0.4 * size;
+  }
+
+  /** Build the widget's meshes for its size, or only move them. */
+  private placeSectionWidget() {
+    const w = this.widget;
+    const parts = this.widgetParts;
+    if (!w) {
+      if (parts) for (const m of Object.values(parts)) m.setEnabled(false);
+      return;
+    }
+    if (!parts || this.widgetSize !== w.size) {
+      if (parts) for (const m of Object.values(parts)) m.dispose(false, true);
+      this.widgetParts = this.buildSectionWidget(w.size);
+      this.widgetSize = w.size;
+    }
+    const p = this.widgetParts!;
+    const n = new Vector3(...w.normal);
+    const o = new Vector3(
+      w.origin[0] - this.center[0],
+      w.origin[1] - this.center[1],
+      w.origin[2] - this.center[2],
+    );
+    const up = Quaternion.Identity();
+    Quaternion.FromUnitVectorsToRef(Vector3.Up(), n, up);
+    const facing = Quaternion.Identity();
+    Quaternion.FromUnitVectorsToRef(new Vector3(0, 0, -1), n, facing);
+    const length = this.arrowLength(w.size);
+    const head = 0.25 * length;
+    p.ball.position.copyFrom(o);
+    p.shaft.position.copyFrom(o.add(n.scale((length - head) / 2)));
+    p.shaft.rotationQuaternion = up;
+    p.head.position.copyFrom(o.add(n.scale(length - head / 2)));
+    p.head.rotationQuaternion = up.clone();
+    p.sheet.position.copyFrom(o);
+    p.sheet.rotationQuaternion = facing;
+    for (const m of Object.values(p)) m.setEnabled(true);
+  }
+
+  private buildSectionWidget(size: number) {
+    const length = this.arrowLength(size);
+    const head = 0.25 * length;
+    const solid = (name: string, color: Color3) => {
+      const m = new StandardMaterial(name, this.scene);
+      m.emissiveColor = color;
+      m.diffuseColor = color.scale(0.4);
+      return m;
+    };
+    const handle = new Color3(1, 0.85, 0.2);
+    const arrow = new Color3(1, 0.55, 0.1);
+    const ball = CreateSphere(
+      "section-ball",
+      { diameter: 0.12 * size, segments: 16 },
+      this.scene,
+    );
+    ball.material = solid("section-ball-mat", handle);
+    const shaft = CreateCylinder(
+      "section-shaft",
+      { height: length - head, diameter: 0.025 * size, tessellation: 16 },
+      this.scene,
+    );
+    shaft.material = solid("section-shaft-mat", arrow);
+    const tip = CreateCylinder(
+      "section-head",
+      {
+        height: head,
+        diameterTop: 0,
+        diameterBottom: 0.09 * size,
+        tessellation: 24,
+      },
+      this.scene,
+    );
+    tip.material = solid("section-head-mat", arrow);
+    // A square a little wider than the model, translucent, outlined.
+    const side = 2.2 * size;
+    const sheet = CreatePlane(
+      "section-sheet",
+      { size: side, sideOrientation: Mesh.DOUBLESIDE },
+      this.scene,
+    );
+    const glass = new StandardMaterial("section-sheet-mat", this.scene);
+    glass.emissiveColor = new Color3(0.45, 0.7, 1);
+    glass.disableLighting = true;
+    glass.alpha = 0.18;
+    glass.backFaceCulling = false;
+    sheet.material = glass;
+    const h = side / 2;
+    const rim = CreateLineSystem(
+      "section-rim",
+      {
+        lines: [
+          [
+            new Vector3(-h, -h, 0),
+            new Vector3(h, -h, 0),
+            new Vector3(h, h, 0),
+            new Vector3(-h, h, 0),
+            new Vector3(-h, -h, 0),
+          ],
+        ],
+      },
+      this.scene,
+    );
+    rim.color = new Color3(0.45, 0.7, 1);
+    rim.parent = sheet;
+    const parts = { ball, shaft, head: tip, sheet };
+    for (const m of [ball, shaft, tip, sheet, rim]) {
+      m.isPickable = false;
+      m.layerMask = MAIN_LAYER;
+    }
+    // The handles over everything, so the model never hides them; the
+    // sheet in among the model, where it says where the cut is.
+    ball.renderingGroupId = PASS.aiming;
+    shaft.renderingGroupId = PASS.aiming;
+    tip.renderingGroupId = PASS.aiming;
+    sheet.renderingGroupId = PASS.blocking;
+    rim.renderingGroupId = PASS.blocking;
+    return parts;
+  }
+
+  /** The part of the widget a press at a point of the canvas takes: the
+   *  ball, the arrow (its head or its shaft), the sheet, or nothing. */
+  sectionWidgetAt(x: number, y: number): "origin" | "normal" | "plane" | null {
+    const p = this.widgetParts;
+    if (!this.widget || !p) return null;
+    const ray = this.scene.createPickingRay(
+      x,
+      y,
+      Matrix.Identity(),
+      this.cameraFor(x, y),
+    );
+    if (this.scene.pickWithRay(ray, (m) => m === p.ball)?.hit) return "origin";
+    if (this.scene.pickWithRay(ray, (m) => m === p.head || m === p.shaft)?.hit)
+      return "normal";
+    // A few pixels of slack round the ball and the arrow: a thin shaft
+    // seen from afar is a hard thing to land on.
+    const w = this.widget;
+    const pane = this.paneFor(x, y);
+    const o = new Vector3(
+      w.origin[0] - this.center[0],
+      w.origin[1] - this.center[1],
+      w.origin[2] - this.center[2],
+    );
+    const tip = o.add(new Vector3(...w.normal).scale(this.arrowLength(w.size)));
+    const [ox, oy] = this.toScreen(o, pane);
+    const [tx, ty] = this.toScreen(tip, pane);
+    const SLACK = 8;
+    if (Math.hypot(x - ox, y - oy) < SLACK * 1.5) return "origin";
+    const [dx, dy] = [tx - ox, ty - oy];
+    const along = dx * dx + dy * dy;
+    if (along > 0) {
+      const s = Math.max(0, Math.min(1, ((x - ox) * dx + (y - oy) * dy) / along));
+      if (Math.hypot(ox + s * dx - x, oy + s * dy - y) < SLACK) return "normal";
+    }
+    if (this.scene.pickWithRay(ray, (m) => m === p.sheet)?.hit) return "plane";
+    return null;
+  }
+
+  /** Start dragging a part of the widget from a point of the canvas. */
+  beginSectionDrag(part: "origin" | "normal" | "plane", x: number, y: number) {
+    const w = this.widget;
+    if (!w) return;
+    const camera = this.cameraFor(x, y);
+    const facing = camera.getForwardRay().direction.normalizeToNew();
+    const o = new Vector3(
+      w.origin[0] - this.center[0],
+      w.origin[1] - this.center[1],
+      w.origin[2] - this.center[2],
+    );
+    const n = new Vector3(...w.normal);
+    const through =
+      part === "normal" ? o.add(n.scale(this.arrowLength(w.size))) : o;
+    const grab = part === "plane" ? this.alongNormal(o, n, x, y) ?? 0 : 0;
+    this.widgetDrag = { part, through, facing, origin: o, normal: n, grab };
+  }
+
+  /** How far along the line through `o` along `n` the pointer is nearest. */
+  private alongNormal(o: Vector3, n: Vector3, x: number, y: number) {
+    const ray = this.scene.createPickingRay(
+      x,
+      y,
+      Matrix.Identity(),
+      this.cameraFor(x, y),
+    );
+    // The nearest points of two lines: o + s n and a + t d.
+    const d = ray.direction;
+    const w0 = o.subtract(ray.origin);
+    const b = Vector3.Dot(n, d);
+    const denom = 1 - b * b;
+    if (denom < 1e-9) return null;
+    return (b * Vector3.Dot(d, w0) - Vector3.Dot(n, w0)) / denom;
+  }
+
+  /**
+   * Where the pointer puts the part dragged: the new point and normal of
+   * the plane, in model coordinates, with the widget moved there. Nothing
+   * with no drag, or with the pointer running parallel to the plane it is
+   * dragged in.
+   */
+  dragSectionTo(
+    x: number,
+    y: number,
+  ): { origin: [number, number, number]; normal: [number, number, number] } | null {
+    const drag = this.widgetDrag;
+    const w = this.widget;
+    if (!drag || !w) return null;
+    let o = drag.origin;
+    let n = drag.normal;
+    if (drag.part === "plane") {
+      const s = this.alongNormal(drag.origin, drag.normal, x, y);
+      if (s === null) return null;
+      o = drag.origin.add(drag.normal.scale(s - drag.grab));
+    } else {
+      const ray = this.scene.createPickingRay(
+        x,
+        y,
+        Matrix.Identity(),
+        this.cameraFor(x, y),
+      );
+      const along = Vector3.Dot(ray.direction, drag.facing);
+      if (Math.abs(along) < 1e-12) return null;
+      const t =
+        Vector3.Dot(drag.through.subtract(ray.origin), drag.facing) / along;
+      const p = ray.origin.add(ray.direction.scale(t));
+      if (drag.part === "origin") o = p;
+      else {
+        const to = p.subtract(drag.origin);
+        if (to.length() < 1e-9 * w.size) return null;
+        n = to.normalize();
+      }
+    }
+    w.origin = [o.x + this.center[0], o.y + this.center[1], o.z + this.center[2]];
+    w.normal = [n.x, n.y, n.z];
+    this.placeSectionWidget();
+    return {
+      origin: [...w.origin] as [number, number, number],
+      normal: [...w.normal] as [number, number, number],
+    };
+  }
+
+  /** Let go of the widget. */
+  endSectionDrag() {
+    this.widgetDrag = undefined;
+  }
+
+  /** Whether a point relative to `center` is on the side the section
+   *  keeps. Everything is kept with no section. */
+  private sectionKeeps(
+    x: number,
+    y: number,
+    z: number,
+    center: readonly number[],
+  ): boolean {
+    const s = this.section;
+    if (!s) return true;
+    const [a, b, c] = s.normal;
+    return (
+      a * (x + center[0]) + b * (y + center[1]) + c * (z + center[2]) <= s.d
+    );
+  }
+
+  /**
+   * What the section keeps of the blocking. A block by the middle of its
+   * corners; a face that bounds no block by its own; an edge or a node
+   * when a quadrangle kept has it.
+   */
+  private keptBySection(): {
+    blocks: Set<number>;
+    quads: Set<number>;
+    nodes: Set<number>;
+    edges: Set<number>;
+  } | null {
+    const view = this.view;
+    if (!this.section || !view) return null;
+    const p = view.positions;
+    const corners = new Map<number, Set<number>>();
+    for (let q = 0; q < view.quadBlocks.length; q++) {
+      const block = view.quadBlocks[q];
+      if (block === 0xffffffff) continue;
+      let set = corners.get(block);
+      if (!set) corners.set(block, (set = new Set()));
+      for (let k = 0; k < 4; k++) set.add(view.quads[q * 4 + k]);
+    }
+    const middle = (nodes: Iterable<number>) => {
+      let x = 0,
+        y = 0,
+        z = 0,
+        n = 0;
+      for (const i of nodes) {
+        x += p[i * 3];
+        y += p[i * 3 + 1];
+        z += p[i * 3 + 2];
+        n++;
+      }
+      return this.sectionKeeps(x / n, y / n, z / n, view.center);
+    };
+    const blocks = new Set<number>();
+    corners.forEach((nodes, block) => {
+      if (middle(nodes)) blocks.add(block);
+    });
+    const quads = new Set<number>();
+    const nodes = new Set<number>();
+    const sides = new Set<string>();
+    for (let q = 0; q < view.quadBlocks.length; q++) {
+      const block = view.quadBlocks[q];
+      const four = [0, 1, 2, 3].map((k) => view.quads[q * 4 + k]);
+      const kept = block === 0xffffffff ? middle(four) : blocks.has(block);
+      if (!kept) continue;
+      quads.add(q);
+      for (let k = 0; k < 4; k++) {
+        nodes.add(four[k]);
+        const [i, j] = [four[k], four[(k + 1) % 4]];
+        sides.add(i < j ? `${i},${j}` : `${j},${i}`);
+      }
+    }
+    const edges = new Set<number>();
+    for (let e = 0; e < view.edges.length / 2; e++) {
+      const [i, j] = [view.edges[e * 2], view.edges[e * 2 + 1]];
+      if (sides.has(i < j ? `${i},${j}` : `${j},${i}`)) edges.add(e);
+    }
+    return { blocks, quads, nodes, edges };
+  }
+
   /** What the shading is computed from, by name, for a test: the rule that
    *  keeps the wireframe and the handles out of it is worth stating
    *  exactly rather than inferring from how dark the picture came out. */
@@ -1506,10 +1981,12 @@ export class Viewer {
       this.shown.lo === 0xffffffff &&
       this.shown.hi === 0xffffffff &&
       this.shown.ungrouped;
-    if (everyGroup && !this.only) return undefined;
+    const cut = this.sectionKept;
+    if (everyGroup && !this.only && !cut) return undefined;
     const kept = new Set<number>();
     for (let q = 0; q < view.quadFaces.length; q++) {
       if (this.only && !this.only.blocks.has(view.quadBlocks[q])) continue;
+      if (cut && !cut.quads.has(q)) continue;
       // A quadrangle is drawn with one block, so its own mask is the
       // whole answer: zero means that block is in no group.
       if (this.inShown(view.quadGroupsLo[q], view.quadGroupsHi[q])) kept.add(q);
@@ -3406,7 +3883,10 @@ export class Viewer {
   }
 
   private buildGeomSurfaces() {
-    for (const surface of geomSurfaces(this.geometry!)) {
+    const center = this.geometry!.center;
+    for (const whole of geomSurfaces(this.geometry!)) {
+      const surface = this.section ? { ...whole, indices: this.cutTriangles(whole.positions, whole.indices, center) } : whole;
+      if (!surface.indices.length) continue;
       const mesh = new Mesh(`geom-surfaces-${surface.tag}`, this.scene);
       const vertices = new VertexData();
       vertices.positions = surface.positions;
@@ -3444,10 +3924,38 @@ export class Viewer {
     }
   }
 
+  /** The triangles of a surface whose middle the section keeps. */
+  private cutTriangles(
+    positions: ArrayLike<number>,
+    indices: ArrayLike<number>,
+    center: readonly number[],
+  ): number[] {
+    const kept: number[] = [];
+    for (let t = 0; t < indices.length; t += 3) {
+      const [a, b, c] = [indices[t], indices[t + 1], indices[t + 2]];
+      const m = [0, 1, 2].map(
+        (k) => (positions[a * 3 + k] + positions[b * 3 + k] + positions[c * 3 + k]) / 3,
+      );
+      if (this.sectionKeeps(m[0], m[1], m[2], center)) kept.push(a, b, c);
+    }
+    return kept;
+  }
+
   private buildGeomCurves() {
+    const center = this.geometry!.center;
     for (const curve of geomCurves(this.geometry!)) {
       const lines: Vector3[][] = [];
       for (let at = 0; at < curve.segments.length; at += 6) {
+        const g = curve.segments;
+        if (
+          !this.sectionKeeps(
+            (g[at] + g[at + 3]) / 2,
+            (g[at + 1] + g[at + 4]) / 2,
+            (g[at + 2] + g[at + 5]) / 2,
+            center,
+          )
+        )
+          continue;
         lines.push([
           new Vector3(
             curve.segments[at],
@@ -3461,6 +3969,7 @@ export class Viewer {
           ),
         ]);
       }
+      if (!lines.length) continue;
       const mesh = CreateLineSystem(
         `geom-curves-${curve.tag}`,
         { lines },
@@ -3472,7 +3981,9 @@ export class Viewer {
   }
 
   private buildGeomCorners() {
+    const center = this.geometry!.center;
     for (const corner of geomCorners(this.geometry!)) {
+      if (!this.sectionKeeps(...corner.at, center)) continue;
       // Unit diameter; `rescaleHandles` sizes it in pixels every frame, the
       // same way the node handles are sized.
       const mesh = CreateSphere(
@@ -3769,6 +4280,8 @@ export class Viewer {
       nodeLoose: Uint32Array.from(view.nodeLoose),
       edgeLoose: Uint32Array.from(view.edgeLoose),
     };
+    this.sectionKept = this.keptBySection();
+    this.placeSectionWidget();
     this.nodes.forEach((m) => m.dispose());
     this.nodes = [];
     this.rebuildEdges();
@@ -4135,7 +4648,7 @@ export class Viewer {
       this.shown.lo === 0xffffffff &&
       this.shown.hi === 0xffffffff &&
       this.shown.ungrouped;
-    if (everyGroup && !this.only) return null;
+    if (everyGroup && !this.only && !this.sectionKept) return null;
     return new Set(this.edgesShown().map((e) => this.view!.edgeNames[e]));
   }
 
@@ -4144,6 +4657,7 @@ export class Viewer {
     const out: number[] = [];
     for (let e = 0; e < (this.view?.edgeNames.length ?? 0); e++) {
       if (this.only && !this.only.edges.has(this.view!.edgeNames[e])) continue;
+      if (this.sectionKept && !this.sectionKept.edges.has(e)) continue;
       const loose = this.view!.edgeLoose[e] === 1;
       if (
         this.inShown(
@@ -4176,6 +4690,7 @@ export class Viewer {
       mesh.isVisible =
         this.prefs.nodes.visible &&
         (!this.only || this.only.nodes.has(this.view?.names[n] ?? -1)) &&
+        (!this.sectionKept || this.sectionKept.nodes.has(n)) &&
         this.inShown(
           this.view?.nodeGroupsLo[n] ?? 0,
           this.view?.nodeGroupsHi[n] ?? 0,
@@ -5261,6 +5776,31 @@ export class Viewer {
    * This one really is per frame rather than per camera: it is about
    * where the mouse is, and the mouse is in one pane.
    */
+  /**
+   * Set every camera's pan to its zoom, each frame: a drag moves the model
+   * with the pointer, at any size of model and any distance. The pointer
+   * moves in CSS pixels, so the pane is measured in them too.
+   */
+  private fitPanning() {
+    const canvas = this.scene.getEngine().getRenderingCanvas();
+    const css = canvas?.clientHeight ?? 0;
+    for (const pane of PANES) {
+      const camera = this.panes[pane];
+      const height = css * camera.viewport.height;
+      const ortho = PANE_AXIS[pane] ? this.half[pane] : null;
+      const perPixel =
+        ortho === null
+          ? worldSizeForPixels(
+              1,
+              Vector3.Distance(camera.target, camera.position),
+              camera.fov,
+              height,
+            )
+          : worldSizeForPixelsOrtho(1, ortho, height);
+      camera.panningSensibility = panSensibility(perPixel, camera.panningInertia);
+    }
+  }
+
   private fitPickTolerance() {
     const engine = this.scene.getEngine();
     const camera = this.panes[this.hovered];

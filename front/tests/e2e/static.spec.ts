@@ -573,6 +573,228 @@ test("a part far away does not keep the camera off the rest", async ({
   expect(errors).toEqual([]);
 });
 
+test("a section leaves out the blocks and the cells beyond its plane", async ({
+  page,
+}) => {
+  // Two blocks side by side along x, meshed: the section square to x at
+  // its middle keeps the one block whose middle is short of the plane,
+  // whole, with its nodes and its mesh, and the other side keeps the other.
+  const errors = await boot(page);
+  await page.evaluate(EDGE_NEAR);
+  await page.locator("#cube").click();
+  await page.waitForFunction(
+    () => (window as any).__gecko.counts().nodes === 8,
+  );
+  const edge = (await page.evaluate(() => edgeNear([0.5, 0, 0]))) as number;
+  await page.evaluate(async (e) => {
+    const g = (window as any).__gecko;
+    g.apply({ op: "split_sheet", edge: e, at: 0.5 });
+    g.apply({ op: "mesh", segments: 4 });
+    await g.refresh();
+  }, edge);
+  await expect(page.locator("[data-test=blocks]")).toHaveText("2");
+  const drawn = () =>
+    page.evaluate(() => {
+      const g = (window as any).__gecko;
+      const s = g.surface("faces");
+      return {
+        blocks: new Set(s ? s.blocks : []).size,
+        nodes: g.nodesDrawn(),
+        skin: g.skinCount(),
+      };
+    });
+  const whole = await drawn();
+  expect(whole.blocks).toBe(2);
+  expect(whole.nodes).toBe(12);
+
+  await openSection(page, "section");
+  await page.locator("[data-test=cut-on]").check();
+  // Through the middle of the model, square to x, to start with.
+  await expect(page.locator("[data-test=cut-px]")).toHaveValue("0.5");
+  await expect(page.locator("[data-test=cut-nx]")).toHaveValue("1");
+  let cut = await drawn();
+  expect(cut.blocks).toBe(1);
+  expect(cut.nodes).toBe(8);
+  // One block of four by four by four cells: its six faces, sixteen each,
+  // the face it shared with the other block now outside.
+  expect(cut.skin).toBe(96);
+  // The block kept is the one short of the plane.
+  const kept = await page.evaluate(() => {
+    const g = (window as any).__gecko;
+    return g.surface("faces").positions.filter((_: number, i: number) => i % 3 === 0);
+  });
+  const center = await page.evaluate(() => (window as any).__gecko.center());
+  expect(Math.max(...kept) + center[0]).toBeLessThan(0.5 + 1e-6);
+
+  await page.locator("[data-test=cut-flip]").click();
+  cut = await drawn();
+  expect(cut.blocks).toBe(1);
+  expect(cut.skin).toBe(96);
+  const other = await page.evaluate(() => {
+    const g = (window as any).__gecko;
+    return g.surface("faces").positions.filter((_: number, i: number) => i % 3 === 0);
+  });
+  expect(Math.min(...other) + center[0]).toBeGreaterThan(0.5 - 1e-6);
+
+  // Square to y, through the middle of both: both kept.
+  await page.locator("[data-test=cut-y]").click();
+  expect((await drawn()).blocks).toBe(2);
+  // Moved to the start, everything is beyond it.
+  await page.locator("[data-test=cut-x]").click();
+  await page.locator("[data-test=cut-px]").fill("0");
+  await page.locator("[data-test=cut-px]").press("Enter");
+  await expect.poll(async () => (await drawn()).blocks).toBe(0);
+  expect((await drawn()).skin).toBe(0);
+
+  // Off: the whole of it again, the mesh too.
+  await page.locator("[data-test=cut-on]").uncheck();
+  const back = await drawn();
+  expect(back.blocks).toBe(2);
+  expect(back.nodes).toBe(12);
+  expect(back.skin).toBe(whole.skin);
+  expect(errors).toEqual([]);
+});
+
+test("the section's plane is dragged by its ball, its arrow and itself", async ({
+  page,
+}) => {
+  // As in ParaView: the ball moves the point of the plane, the arrow's head
+  // turns its normal about the ball, and the sheet slides along the normal.
+  // Each drag is the widget's alone — the camera does not turn under it.
+  const errors = await boot(page);
+  await page.locator("#cube").click();
+  await page.waitForFunction(
+    () => (window as any).__gecko.counts().nodes === 8,
+  );
+  await openSection(page, "section");
+  await page.locator("[data-test=cut-on]").check();
+  type Widget = {
+    origin: number[];
+    normal: number[];
+    tip: number[];
+    size: number;
+  };
+  const widget = () =>
+    page.evaluate(() => (window as any).__gecko.sectionWidget()) as Promise<Widget>;
+  const screen = (p: number[]) =>
+    page.evaluate((q) => (window as any).__gecko.screenOf(q), p) as Promise<
+      [number, number]
+    >;
+  const box = (await page.locator("#view").boundingBox())!;
+  const drag = async (from: [number, number], by: [number, number]) => {
+    await page.mouse.move(box.x + from[0], box.y + from[1]);
+    await page.mouse.down();
+    for (let i = 1; i <= 8; i++) {
+      await page.mouse.move(
+        box.x + from[0] + (by[0] * i) / 8,
+        box.y + from[1] + (by[1] * i) / 8,
+      );
+    }
+    await page.mouse.up();
+  };
+  const dot = (a: number[], b: number[]) =>
+    a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+  const corner = await screen([1, 1, 1]);
+  const start = await widget();
+  expect(start.origin).toEqual([0.5, 0.5, 0.5]);
+  expect(start.normal).toEqual([1, 0, 0]);
+
+  // The ball: the point moves, the normal does not.
+  await drag(await screen(start.origin), [60, 0]);
+  const moved = await widget();
+  expect(Math.hypot(...moved.origin.map((x, k) => x - start.origin[k]))).toBeGreaterThan(0.1);
+  expect(moved.normal).toEqual(start.normal);
+  // What is cut is that plane, and the fields say so.
+  const plane = await page.evaluate(() => (window as any).__gecko.sectionPlane());
+  expect(plane.d).toBeCloseTo(dot(plane.normal, moved.origin), 9);
+  await expect(page.locator("[data-test=cut-px]")).toHaveValue(
+    String(Number(moved.origin[0].toPrecision(6))),
+  );
+  // The camera stood aside: the cube is where it was on the screen.
+  const still = await screen([1, 1, 1]);
+  expect(Math.hypot(still[0] - corner[0], still[1] - corner[1])).toBeLessThan(0.5);
+
+  // The arrow's head: the normal turns, a unit still, about the same point.
+  // Taken at its head, a little short of its point.
+  const head = moved.origin.map((x, k) => x + 0.88 * (moved.tip[k] - x));
+  await drag(await screen(head), [0, -70]);
+  const turned = await widget();
+  expect(turned.origin).toEqual(moved.origin);
+  expect(Math.hypot(...turned.normal)).toBeCloseTo(1, 9);
+  expect(dot(turned.normal, moved.normal)).toBeLessThan(Math.cos((10 * Math.PI) / 180));
+
+  // The sheet, away from the ball and the arrow: dragged the way the arrow
+  // points on the screen, the plane slides along its normal and only so.
+  const n = turned.normal;
+  const helper = Math.abs(n[0]) < 0.9 ? [1, 0, 0] : [0, 1, 0];
+  const t = [
+    n[1] * helper[2] - n[2] * helper[1],
+    n[2] * helper[0] - n[0] * helper[2],
+    n[0] * helper[1] - n[1] * helper[0],
+  ];
+  const tl = Math.hypot(...t);
+  const on = turned.origin.map((x, k) => x + (0.7 * turned.size * t[k]) / tl);
+  const [o2, t2] = [await screen(turned.origin), await screen(turned.tip)];
+  const way = [t2[0] - o2[0], t2[1] - o2[1]];
+  const wl = Math.hypot(way[0], way[1]);
+  await drag(await screen(on), [(40 * way[0]) / wl, (40 * way[1]) / wl]);
+  const slid = await widget();
+  expect(slid.normal).toEqual(turned.normal);
+  const by = slid.origin.map((x, k) => x - turned.origin[k]);
+  expect(dot(by, n)).toBeGreaterThan(0.05);
+  expect(Math.hypot(...by.map((x, k) => x - dot(by, n) * n[k]))).toBeLessThan(1e-9);
+
+  // Off, and the widget goes with the cut.
+  await page.locator("[data-test=cut-on]").uncheck();
+  expect(await widget()).toBeNull();
+  expect(errors).toEqual([]);
+});
+
+test("a drag slides the model with the pointer, however big it is", async ({
+  page,
+}) => {
+  // A right-button drag pans. It used to move a fixed hundredth of a model
+  // unit a pixel: right for a cube one across, a crawl on a tyre a hundred
+  // across. Now a pixel of drag is a pixel of model at the distance the
+  // camera looks at, whatever the size.
+  for (const size of [1, 100]) {
+    const errors = await boot(page);
+    const box = (await page.locator("#view").boundingBox())!;
+    await page.evaluate(
+      (size) =>
+        (window as any).__gecko.apply({
+          op: "create_cube",
+          origin: [0, 0, 0],
+          size,
+        }),
+      size,
+    );
+    await page.evaluate(() => (window as any).__gecko.refresh());
+    await page.evaluate(() => (window as any).__gecko.run("recenter"));
+    await page.waitForTimeout(700);
+    await page.evaluate(() => (window as any).__gecko.settled());
+    const before = await page.evaluate(() => (window as any).__gecko.camera());
+    // Above the model, below the toolbar.
+    const y = box.y + box.height * 0.2;
+    await page.mouse.move(box.x + box.width / 2 - 100, y);
+    await page.mouse.down({ button: "right" });
+    for (let i = 1; i <= 10; i++) {
+      await page.mouse.move(box.x + box.width / 2 - 100 + i * 20, y);
+    }
+    await page.mouse.up({ button: "right" });
+    // Let the inertia run out.
+    await page.waitForTimeout(1500);
+    const after = await page.evaluate(() => (window as any).__gecko.camera());
+    const moved = Math.hypot(
+      ...[0, 1, 2].map((k) => after.target[k] - before.target[k]),
+    );
+    const perPixel = (2 * before.radius * Math.tan(0.8 / 2)) / box.height;
+    expect(moved / (200 * perPixel)).toBeGreaterThan(0.9);
+    expect(moved / (200 * perPixel)).toBeLessThan(1.1);
+    expect(errors).toEqual([]);
+  }
+});
+
 test("the wheel zooms in on what the pointer is over", async ({ page }) => {
   const errors = await boot(page);
   await page.locator("#cube").click();

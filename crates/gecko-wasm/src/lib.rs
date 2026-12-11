@@ -149,6 +149,21 @@ impl WasmSession {
         }
     }
 
+    /// Look at the mesh through a section: four numbers `nx, ny, nz, d`,
+    /// the cells whose middle is beyond `n · x = d` left out of the mesh
+    /// buffer; none to see it whole.
+    #[wasm_bindgen(js_name = setSection)]
+    pub fn set_section(&mut self, section: Vec<f64>) -> Result<(), JsError> {
+        let section = match section.as_slice() {
+            [] => None,
+            [a, b, c, d] => Some([*a, *b, *c, *d]),
+            _ => return Err(JsError::new("a section is four numbers, or none")),
+        };
+        self.inner
+            .set_section(section)
+            .map_err(|e| JsError::new(&e))
+    }
+
     #[wasm_bindgen(js_name = meshBuffer)]
     pub fn mesh_buffer(&self) -> Vec<u8> {
         self.inner.mesh_buffer()

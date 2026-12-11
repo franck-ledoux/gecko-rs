@@ -324,6 +324,11 @@ export interface Kernel {
   /** The mesh's skin, on the same terms. Empty until something has been
    *  meshed, and empty again as soon as an edit throws it away. */
   mesh(): Uint8Array;
+  /** Look at the mesh through a section, `[nx, ny, nz, d]` in model
+   *  coordinates: the cells whose middle is beyond `n · x = d`, on the side
+   *  `n` points to, are left out of `mesh()` and `skinScores()`, and the
+   *  skin is what is left's. `null` shows it whole. */
+  setSection(section: [number, number, number, number] | null): void;
   /** Every face of every cell whose figure under `metric` is at least
    *  `from` and below `to`, the worst first, in the mesh buffer's encoding:
    *  the cells to look at, inside the mesh as well as on its skin. Either

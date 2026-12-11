@@ -724,9 +724,62 @@ pub struct MeshBuffer {
     pub quality: Vec<f32>,
 }
 
+/// A face of hexahedron `h`, wound so that it turns **away from the middle
+/// of that hexahedron**: corners 0, 1, 3 make a right-handed turn about the
+/// outward normal. What the page shades it by.
+///
+/// Worked out per cell rather than trusted to the order of its corners: a
+/// block mirrored, or built left-handed, has cells whose corners go round
+/// the other way, and its faces would be wound inward. And not by the
+/// middle of the whole skin, as the page used to: a face that looks back
+/// towards it — the wall of a groove, a step a section leaves — would be
+/// turned inside out, and shaded as dark as a hole.
+fn outward(mesh: &Mesh, h: usize, quad: [u32; 4]) -> [u32; 4] {
+    let at = |n: u32| mesh.points[n as usize];
+    let mean = |nodes: &[u32]| {
+        let mut m = [0.0; 3];
+        for n in nodes {
+            let p = at(*n);
+            for k in 0..3 {
+                m[k] += p[k] / nodes.len() as f64;
+            }
+        }
+        m
+    };
+    let cell = mean(&mesh.hexes[h]);
+    let face = mean(&quad);
+    // Across the two diagonals: a quadrangle that is not quite flat still
+    // has one direction it faces.
+    let (p0, p1, p2, p3) = (at(quad[0]), at(quad[1]), at(quad[2]), at(quad[3]));
+    let a = [p2[0] - p0[0], p2[1] - p0[1], p2[2] - p0[2]];
+    let b = [p3[0] - p1[0], p3[1] - p1[1], p3[2] - p1[2]];
+    let normal = [
+        a[1] * b[2] - a[2] * b[1],
+        a[2] * b[0] - a[0] * b[2],
+        a[0] * b[1] - a[1] * b[0],
+    ];
+    let away: f64 = (0..3).map(|k| normal[k] * (face[k] - cell[k])).sum();
+    if away < 0.0 {
+        [quad[0], quad[3], quad[2], quad[1]]
+    } else {
+        quad
+    }
+}
+
 impl MeshBuffer {
     pub fn of(mesh: &Mesh, center: [f64; 3]) -> MeshBuffer {
-        let (quads, cells) = mesh.skin_cells();
+        MeshBuffer::of_kept(mesh, center, |_| true)
+    }
+
+    /// The skin of the hexahedra `keep` says, by their place: what a
+    /// section through the mesh shows, the inside where it opened it.
+    pub fn of_kept(mesh: &Mesh, center: [f64; 3], keep: impl Fn(usize) -> bool) -> MeshBuffer {
+        let (quads, cells) = mesh.skin_cells_of(keep);
+        let quads: Vec<[u32; 4]> = quads
+            .iter()
+            .zip(&cells)
+            .map(|(quad, h)| outward(mesh, *h, *quad))
+            .collect();
         let quality = mesh.quality();
         let blocks: Vec<CellId> = cells.iter().map(|h| mesh.blocks[*h]).collect();
         let mut out = MeshBuffer::from_quads(mesh, center, &quads, &blocks);
@@ -738,7 +791,13 @@ impl MeshBuffer {
     /// lists, in the same order: what the skin is colored by when it is
     /// colored by a metric other than the one it carries.
     pub fn skin_scores(mesh: &Mesh, metric: Metric) -> Vec<f32> {
-        let (_, cells) = mesh.skin_cells();
+        MeshBuffer::skin_scores_kept(mesh, metric, |_| true)
+    }
+
+    /// [`MeshBuffer::skin_scores`] for the skin [`MeshBuffer::of_kept`]
+    /// lists, in its order.
+    pub fn skin_scores_kept(mesh: &Mesh, metric: Metric, keep: impl Fn(usize) -> bool) -> Vec<f32> {
+        let (_, cells) = mesh.skin_cells_of(keep);
         let values = mesh.metric(metric);
         cells
             .iter()
@@ -788,7 +847,7 @@ impl MeshBuffer {
         for h in picked {
             let score = metric.score(values[h]) as f32;
             for f in FACES {
-                quads.push(f.map(|c| mesh.hexes[h][c]));
+                quads.push(outward(mesh, h, f.map(|c| mesh.hexes[h][c])));
                 blocks.push(mesh.blocks[h]);
                 q.push(score);
             }

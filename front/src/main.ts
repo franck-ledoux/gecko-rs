@@ -1385,6 +1385,199 @@ async function boot() {
     drawPlanes(kernel.stats().geometry.generation);
   });
 
+  // --- the section -----------------------------------------------------------
+  //
+  // A way of looking, like the planes shown: not a step of undo, not in the
+  // script. The plane is a point on it and its normal, as in ParaView: typed
+  // in the fold, or dragged in the view — the ball moves the point, the
+  // arrow's head turns the normal, the sheet slides along the normal. What
+  // the normal points to is left out.
+  type Vec = [number, number, number];
+  const section: { origin: Vec | null; normal: Vec } = {
+    origin: null,
+    normal: [1, 0, 0],
+  };
+  const P = ["cut-px", "cut-py", "cut-pz"];
+  const N = ["cut-nx", "cut-ny", "cut-nz"];
+  /** The middle of the model and its half-diagonal, or null with nothing
+   *  to cut. */
+  function modelBox(): { middle: Vec; size: number } | null {
+    const r = ([0, 1, 2] as const).map((k) => viewer.modelRange(k));
+    if (r.some((x) => !x)) return null;
+    const ranges = r as [number, number][];
+    const middle = ranges.map(([lo, hi]) => (lo + hi) / 2) as Vec;
+    const size = Math.hypot(...ranges.map(([lo, hi]) => hi - lo)) / 2 || 1;
+    return { middle, size };
+  }
+  /** Six digits for a point, four for a normal: a box is narrow, and a
+   *  direction to a ten-thousandth is as good as one to a millionth. */
+  const round = (x: number, digits = 6) => String(Number(x.toPrecision(digits)));
+  /** Put the plane into the fields. */
+  function showCut() {
+    if (section.origin) {
+      P.forEach(
+        (id, k) => ($<HTMLInputElement>(id).value = round(section.origin![k])),
+      );
+    }
+    N.forEach(
+      (id, k) => ($<HTMLInputElement>(id).value = round(section.normal[k], 4)),
+    );
+  }
+  /** Read the plane from the fields; a normal of nothing is not taken. */
+  function readCut() {
+    const o = P.map((id) => Number($<HTMLInputElement>(id).value));
+    if (o.every(Number.isFinite)) section.origin = o as Vec;
+    const n = N.map((id) => Number($<HTMLInputElement>(id).value));
+    const length = Math.hypot(...n);
+    if (n.every(Number.isFinite) && length > 0) {
+      section.normal = n.map((x) => x / length) as Vec;
+    }
+  }
+  /** Point the plane at the middle of the model, the first time there is
+   *  a model to point it at. */
+  function placeCut() {
+    if (section.origin) return;
+    const box = modelBox();
+    if (!box) return;
+    section.origin = box.middle;
+    showCut();
+  }
+  /** The plane to the viewer, the kernel and the widget. */
+  function applyCut(withWidget = true) {
+    placeCut();
+    const on = $<HTMLInputElement>("cut-on").checked;
+    const o = section.origin;
+    const n = section.normal;
+    const plane =
+      on && o
+        ? { normal: [...n] as Vec, d: n[0] * o[0] + n[1] * o[1] + n[2] * o[2] }
+        : null;
+    viewer.setSection(plane);
+    kernel.setSection(plane && [...plane.normal, plane.d]);
+    if (kernel.stats().mesh.nodes !== undefined) viewer.setMesh(meshView());
+    if (withWidget) placeWidget();
+  }
+  function placeWidget() {
+    const box = modelBox();
+    const shown =
+      $<HTMLInputElement>("cut-on").checked &&
+      $<HTMLInputElement>("cut-widget").checked &&
+      $<HTMLDetailsElement>("sec-section").open &&
+      section.origin !== null &&
+      box !== null;
+    viewer.setSectionWidget(
+      shown
+        ? { origin: section.origin!, normal: section.normal, size: box!.size }
+        : null,
+    );
+  }
+  let cutQueued = false;
+  /** Once a frame at most, as the widget is dragged. */
+  function queueCut() {
+    if (cutQueued) return;
+    cutQueued = true;
+    requestAnimationFrame(() => {
+      cutQueued = false;
+      applyCut(false);
+    });
+  }
+  /** Any setting of the plane turns the cut on: that is what it is for. */
+  function cutOn() {
+    $<HTMLInputElement>("cut-on").checked = true;
+  }
+  $("cut-on").addEventListener("change", () => applyCut());
+  $("cut-widget").addEventListener("change", placeWidget);
+  for (const id of [...P, ...N]) {
+    $(id).addEventListener("change", () => {
+      readCut();
+      showCut();
+      cutOn();
+      applyCut();
+    });
+  }
+  for (const k of [0, 1, 2] as const) {
+    $(`cut-${"xyz"[k]}`).addEventListener("click", () => {
+      const n: Vec = [0, 0, 0];
+      n[k] = 1;
+      section.normal = n;
+      showCut();
+      cutOn();
+      applyCut();
+    });
+  }
+  $("cut-camera").addEventListener("click", () => {
+    section.normal = viewer.lineOfSight();
+    showCut();
+    cutOn();
+    applyCut();
+  });
+  $("cut-center").addEventListener("click", () => {
+    section.origin = null;
+    placeCut();
+    cutOn();
+    applyCut();
+  });
+  $("cut-flip").addEventListener("click", () => {
+    section.normal = section.normal.map((x) => (x === 0 ? 0 : -x)) as Vec;
+    showCut();
+    cutOn();
+    applyCut();
+  });
+  $("sec-section").addEventListener("toggle", () => applyCut());
+
+  // The widget is taken by hand ahead of every other press, as a control
+  // point is: nothing else gets the gesture, and the camera stands aside.
+  let widgetDrag = false;
+  canvas.addEventListener(
+    "pointerdown",
+    (e) => {
+      if (e.button !== 0 || e.shiftKey) return;
+      const part = viewer.sectionWidgetAt(e.offsetX, e.offsetY);
+      if (part === null) return;
+      e.stopImmediatePropagation();
+      e.preventDefault();
+      widgetDrag = true;
+      canvas.setPointerCapture(e.pointerId);
+      viewer.suspendCamera();
+      viewer.beginSectionDrag(part, e.offsetX, e.offsetY);
+    },
+    { capture: true },
+  );
+  canvas.addEventListener(
+    "pointermove",
+    (e) => {
+      if (!widgetDrag) {
+        // Say what is under the pointer by the cursor: something to take.
+        const over = viewer.sectionWidgetAt(e.offsetX, e.offsetY) !== null;
+        if (over) canvas.style.cursor = "grab";
+        else if (canvas.style.cursor === "grab") canvas.style.cursor = "";
+        return;
+      }
+      e.stopImmediatePropagation();
+      const to = viewer.dragSectionTo(e.offsetX, e.offsetY);
+      if (!to) return;
+      section.origin = to.origin;
+      section.normal = to.normal;
+      showCut();
+      queueCut();
+    },
+    { capture: true },
+  );
+  canvas.addEventListener(
+    "pointerup",
+    (e) => {
+      if (!widgetDrag) return;
+      e.stopImmediatePropagation();
+      widgetDrag = false;
+      canvas.releasePointerCapture(e.pointerId);
+      viewer.endSectionDrag();
+      viewer.resumeCamera();
+      canvas.style.cursor = "";
+      applyCut();
+    },
+    { capture: true },
+  );
+
   /** A box in a fold's own line toggles the group, never the fold. */
   function keepFolds(where: string) {
     for (const input of $(where).querySelectorAll("summary input")) {
@@ -4494,6 +4687,8 @@ async function boot() {
     edgeLine: (name: number) => viewer.edgeLine(name),
     netsDrawn: () => ({ ...viewer.netsDrawn }),
     controlHandles: () => viewer.controlHandles,
+    sectionWidget: () => viewer.sectionWidget,
+    sectionPlane: () => viewer.sectionPlane,
     faceDrawn: (name: number) => viewer.faceDrawn(name),
     faceOutline: (name: number) => viewer.faceOutline(name),
     /** Where a point of the model is on screen, in CSS pixels. */

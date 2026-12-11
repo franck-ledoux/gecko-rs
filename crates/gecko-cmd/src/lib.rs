@@ -1307,6 +1307,12 @@ pub struct Session {
     /// The planes shown, drawn with the sheets and chords and counted by
     /// their generation. Not state, like them.
     planes_shown: Vec<GivenPlane>,
+    /// The section the page looks through, `{nx, ny, nz, d}` in model
+    /// coordinates: the cells whose middle is beyond `n · x = d` on the
+    /// side `n` points to are left out of the mesh buffer, as
+    /// `gecko.render`'s `cut` leaves them out of a picture. A way of
+    /// looking, like the planes shown: not undone, not in the script.
+    section: Option<[f64; 4]>,
     /// The planes of symmetry last found, and the geometry and tolerance
     /// they were found for: finding them reads every node of the model,
     /// and the page asks every time it draws the list.
@@ -1406,6 +1412,7 @@ impl Session {
             smoothing_mesh: None,
             fields: None,
             planes_shown: Vec::new(),
+            section: None,
             planes_found: std::cell::RefCell::new(None),
             tolerance: SNAP_SHARE,
             degree: 1,
@@ -6527,8 +6534,46 @@ impl Session {
     pub fn mesh_buffer(&self) -> Vec<u8> {
         let center = self.origin.unwrap_or([0.0; 3]);
         match &self.mesh {
-            Some(mesh) => MeshBuffer::of(mesh, center).to_bytes(),
+            Some(mesh) => MeshBuffer::of_kept(mesh, center, self.section_keeps(mesh)).to_bytes(),
             None => MeshBuffer::empty(center),
+        }
+    }
+
+    /// Look at the mesh through a section, `[nx, ny, nz, d]`: the cells
+    /// whose middle is beyond the plane, on the side the normal points to,
+    /// are left out of [`Session::mesh_buffer`] and the skin is what is
+    /// left's. `None` shows it whole. A normal of no length is refused.
+    pub fn set_section(&mut self, section: Option<[f64; 4]>) -> Result<(), String> {
+        if let Some([a, b, c, d]) = section {
+            let length = a * a + b * b + c * c;
+            if length.is_nan() || length <= 0.0 || !d.is_finite() {
+                return Err(format!("({a}, {b}, {c}) and {d} are not a plane"));
+            }
+        }
+        self.section = section;
+        Ok(())
+    }
+
+    /// The section the mesh is looked at through, if any.
+    pub fn section(&self) -> Option<[f64; 4]> {
+        self.section
+    }
+
+    /// Which hexahedra of `mesh` the section keeps, by their place.
+    fn section_keeps<'a>(&self, mesh: &'a Mesh) -> impl Fn(usize) -> bool + 'a {
+        let section = self.section;
+        move |h| match section {
+            None => true,
+            Some([a, b, c, d]) => {
+                let mut m = [0.0; 3];
+                for n in mesh.hexes[h] {
+                    let p = mesh.points[n as usize];
+                    for k in 0..3 {
+                        m[k] += p[k] / 8.0;
+                    }
+                }
+                a * m[0] + b * m[1] + c * m[2] <= d
+            }
         }
     }
 
@@ -6552,7 +6597,7 @@ impl Session {
     /// what the skin is colored by. Empty with no mesh.
     pub fn skin_scores(&self, metric: Metric) -> Vec<u8> {
         match &self.mesh {
-            Some(mesh) => MeshBuffer::skin_scores(mesh, metric)
+            Some(mesh) => MeshBuffer::skin_scores_kept(mesh, metric, self.section_keeps(mesh))
                 .iter()
                 .flat_map(|x| x.to_le_bytes())
                 .collect(),

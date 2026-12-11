@@ -619,25 +619,12 @@ export function buildMesh(
   const normals = new Float32Array(n * 12);
   const uniform = hexToRgb(options.uniform);
 
-  // The middle of the skin, to turn its normals outward against.
-  //
-  // The skin is a closed surface, so its own middle is inside it, and that
-  // is all the question needs — there are no block centers to be had here,
-  // the skin being the outside of the whole mesh rather than a box. A
-  // deeply folded one could have a face whose middle is on the wrong side
-  // of that point; nothing but the shading reads these, and the shading
-  // would be a shade out on that face.
-  const inside: [number, number, number] = [0, 0, 0];
-  for (let i = 0; i < mesh.positions.length; i += 3) {
-    inside[0] += mesh.positions[i];
-    inside[1] += mesh.positions[i + 1];
-    inside[2] += mesh.positions[i + 2];
-  }
-  const count = mesh.positions.length / 3 || 1;
-  inside[0] /= count;
-  inside[1] /= count;
-  inside[2] /= count;
-
+  // Each quadrangle comes wound outward from the hexahedron it is a face
+  // of — the kernel sees to it, cell by cell — so its winding is its
+  // normal. It used to be turned away from the middle of the whole skin,
+  // which turned inside out every face that looks back towards it: the
+  // wall of a groove, a step a section leaves. Those were shaded as dark
+  // as holes.
   for (let q = 0; q < n; q++) {
     const rgb =
       options.coloring === "id"
@@ -655,7 +642,7 @@ export function buildMesh(
     const base = q * 4;
     indices.set([base, base + 1, base + 2, base, base + 2, base + 3], q * 6);
     const at = q * 12;
-    const normal = facing(positions, at, inside);
+    const normal = facing(positions, at, undefined);
     for (let k = 0; k < 4; k++) {
       normals[at + k * 3] = normal[0];
       normals[at + k * 3 + 1] = normal[1];

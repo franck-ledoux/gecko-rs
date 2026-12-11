@@ -513,3 +513,23 @@ body[data-dropping] #view {
   box-shadow: 0 1px 4px rgba(0, 0, 0, .25);
 }
 body.chrome-hidden .plane-tag { display: none; }
+
+/* The section: a box, the axis it is square to, the side kept, and where. */
+.cut .cut-on { display: flex; align-items: center; gap: 6px; margin: 4px 0 8px;
+               font-size: 12px; color: var(--fg); }
+.cut .cut-axes { display: flex; gap: 4px; margin-bottom: 6px; }
+.cut .cut-axes button {
+  flex: 1 1 0; width: auto; height: auto; min-width: 0; padding: 5px 2px;
+  font: inherit; font-size: 12px; line-height: 1.2; color: var(--fg);
+  background: var(--line); border: 1px solid transparent; border-radius: 7px;
+  cursor: pointer; white-space: normal; overflow-wrap: anywhere;
+}
+.cut .cut-axes button.flip { flex: 2 1 0; }
+.cut .cut-axes button.on { border-color: var(--accent); color: var(--accent); }
+.cut .cut-axes button:hover { color: var(--accent); }
+.cut .coords { display: grid; grid-template-columns: 46px repeat(3, minmax(0, 1fr));
+               gap: 4px; align-items: center; margin: 4px 0 8px; font-size: 12px; color: var(--dim); }
+.cut .coords input {
+  min-width: 0; font: inherit; font-size: 12px; padding: 3px 4px; color: var(--fg);
+  background: transparent; border: 1px solid var(--line); border-radius: 5px;
+}

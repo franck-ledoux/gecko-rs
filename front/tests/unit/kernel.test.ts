@@ -21,6 +21,7 @@ import {
   heightAlong,
   Viewer,
   worldSizeForPixels,
+  panSensibility,
   ZOOM_PER_NOTCH,
 } from "../../src/viewer";
 import {
@@ -39,6 +40,7 @@ import {
   UNNAMED,
 } from "../../src/palette";
 import {
+  buildMesh,
   buildSurface,
   edgeSegments,
   meshEdges,
@@ -756,6 +758,55 @@ describe("node handles", () => {
     expect(worldSizeForPixels(10, 5, 0.8, 1200)).toBeCloseTo(near / 2, 12);
     // A canvas with no height has no pixels to cover.
     expect(worldSizeForPixels(10, 5, 0.8, 0)).toBe(0);
+  });
+
+  it("pans a pixel of model for a pixel of drag, inertia and all", () => {
+    // What Babylon does with it: `pixels / sensibility` on the first frame,
+    // then `inertia` times the last, frame after frame, until it dies out.
+    const travel = (pixels: number, sensibility: number, inertia: number) => {
+      let step = pixels / sensibility;
+      let total = 0;
+      while (Math.abs(step) > 1e-15) {
+        total += step;
+        step *= inertia;
+      }
+      return total;
+    };
+    for (const perPixel of [0.001, 0.2, 7]) {
+      const s = panSensibility(perPixel, 0.9);
+      expect(travel(100, s, 0.9)).toBeCloseTo(100 * perPixel, 9);
+    }
+    // A model ten times larger, framed, slides ten times further.
+    expect(panSensibility(0.1, 0.9) / panSensibility(1, 0.9)).toBeCloseTo(10, 12);
+    // Nothing to measure by: Babylon's own default rather than infinity.
+    expect(panSensibility(0, 0.9)).toBe(1000);
+  });
+});
+
+describe("the mesh's shading", () => {
+  it("faces each quadrangle the way it is wound, even back at the middle", () => {
+    // Two quadrangles of a staircase a section leaves: a tread looking up,
+    // and the riser above it looking back towards the middle of the skin.
+    // The kernel winds both outward from their cells; turning them away
+    // from the middle of the skin instead turned the riser inside out.
+    const view = {
+      center: [0, 0, 0] as [number, number, number],
+      positions: new Float32Array([
+        // a tread at y = 0, x from 0 to 1, wound to look up (+y)
+        0, 0, 0, 0, 0, 1, 1, 0, 1, 1, 0, 0,
+        // a riser at x = 1, y from 0 to 1, wound to look back at -x
+        1, 0, 0, 1, 0, 1, 1, 1, 1, 1, 1, 0,
+        // and one far off at -x, -y, which pulls the middle of the skin
+        // there: the riser looks towards it, the tread away
+        -9, -9, 0,
+      ]),
+      quads: new Uint32Array([0, 1, 2, 3, 4, 5, 6, 7]),
+      blocks: new Uint32Array([0, 0]),
+      quality: new Float32Array([1, 1]),
+    };
+    const { normals } = buildMesh(view, { uniform: "#888888", coloring: "uniform" });
+    expect(Array.from(normals.slice(0, 3))).toEqual([0, 1, 0]);
+    expect(Array.from(normals.slice(12, 15))).toEqual([-1, 0, 0]);
   });
 });
 

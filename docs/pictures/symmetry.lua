@@ -81,3 +81,10 @@ L.shot("symmetry-mirrored", SIDE)
 print(gecko.symmetrize({ plane = cut, mesh = 4 }))
 gecko.hide_planes()
 L.shot("symmetry-mesh", { center = { 0, 0, 0 }, radius = 5.5, view = { 0, 0, 1 }, up = { 0, 1, 0 }, cut = { 0, 0, 1, 0 } })
+
+-- A section, for docs/user-guide/display.md: the whole blocking and its
+-- mesh, everything with its middle at x > 0 left out, seen from that side.
+L.shot("section", {
+  center = { 0, 0, 0 }, radius = 5.5, view = { 1, 0.7, 0.9 }, up = { 0, 1, 0 },
+  show = { "blocks", "mesh" }, color = "block", cut = { 1, 0, 0, 0 },
+})

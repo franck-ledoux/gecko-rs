@@ -209,6 +209,41 @@
         <div id="geometry"></div>
       </details>
 
+      <!-- A section: everything beyond a plane left out, whole blocks and
+           whole cells, so the inside shows. The plane is set by a point
+           and a normal, typed or dragged in the view as in ParaView. -->
+      <details class="section" id="sec-section">
+        <summary>Section</summary>
+        <div class="cut" data-test="cut">
+          <label class="check cut-on"
+            ><input id="cut-on" type="checkbox" data-test="cut-on" /> cut through the model</label
+          >
+          <label class="check cut-on"
+            ><input id="cut-widget" type="checkbox" checked data-test="cut-widget" /> show the plane to drag</label
+          >
+          <div class="coords">
+            <span>point</span>
+            <input id="cut-px" type="number" step="any" value="0" data-test="cut-px" aria-label="point x" />
+            <input id="cut-py" type="number" step="any" value="0" data-test="cut-py" aria-label="point y" />
+            <input id="cut-pz" type="number" step="any" value="0" data-test="cut-pz" aria-label="point z" />
+            <span>normal</span>
+            <input id="cut-nx" type="number" step="any" value="1" data-test="cut-nx" aria-label="normal x" />
+            <input id="cut-ny" type="number" step="any" value="0" data-test="cut-ny" aria-label="normal y" />
+            <input id="cut-nz" type="number" step="any" value="0" data-test="cut-nz" aria-label="normal z" />
+          </div>
+          <div class="cut-axes">
+            <button id="cut-x" data-test="cut-x" title="the normal along x">X</button>
+            <button id="cut-y" data-test="cut-y" title="the normal along y">Y</button>
+            <button id="cut-z" data-test="cut-z" title="the normal along z">Z</button>
+            <button id="cut-camera" class="flip" data-test="cut-camera" title="the normal along the line of sight">camera</button>
+          </div>
+          <div class="cut-axes">
+            <button id="cut-center" class="flip" data-test="cut-center" title="the point back to the middle of the model">middle</button>
+            <button id="cut-flip" class="flip" data-test="cut-flip" title="keep the other side of the plane">other side</button>
+          </div>
+        </div>
+      </details>
+
       <!-- The model's planes of symmetry: drawn, and the blocks mirrored
            across one or made symmetric about it. Found while this is open:
            finding them reads every node of the model. -->

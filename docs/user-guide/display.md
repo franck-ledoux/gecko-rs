@@ -257,6 +257,51 @@ leaves both halves in whatever it was in, and welding two blocks gives the
 result both their groups: the model carries this through its own operations
 rather than having it recomputed, so there is nothing to go stale.
 
+## A section
+
+The **Section** fold looks inside the model. Tick **cut through the
+model**: the plane goes through the middle of the model, square to x. It is
+set, as in ParaView, by a **point** on it and its **normal**, and the side
+the normal points to is the side left out. Type them in the fold, or take
+the plane in the view:
+
+- the **ball** is the point: drag it and the plane goes with it, in the
+  plane of the screen;
+- the **arrow** is the normal: drag its head and the plane turns about the
+  ball;
+- the **sheet**, translucent and outlined, is the plane: drag it and it
+  slides along its normal, the way the arrow points or back.
+
+The camera stands aside while you drag. Turn the view to drag in another
+direction: the ball and the arrow's head move in the plane of the screen.
+
+**X**, **Y** and **Z** point the normal along an axis, **camera** along
+the line of sight — a cut square to the screen, seen face on — **middle**
+puts the point back at the middle of the model, and **other side** turns
+the normal round, to keep the other half. **show the plane to drag** hides
+the ball, the arrow and the sheet and keeps the cut.
+
+What has its middle beyond the plane is left out: whole blocks, with their
+faces, edges and nodes; whole cells of the mesh; whole triangles of the
+geometry. What is left is drawn entire rather than sliced, so the blocks
+the cut opened show their faces, and the mesh its cells, where the cut
+went through. It is the rule `cut` follows in
+[`gecko.render`](programs.md), so a picture and the page agree on what a
+section shows.
+
+![The blocks round the dome of Planes of symmetry, meshed, cut square to x at the middle: the half beyond left out, and the cells of the mesh where the cut went through.](img/section.png)
+
+*The blocking round the dome of [Planes of symmetry](symmetry.md), meshed
+and cut square to x through its middle (drawn by `gecko.render`, without
+the plane to drag): whole cells, colored by block, and
+the vehicle's hollow at the heart of it.*
+
+A block left out is out of reach too: what you can click is what is drawn.
+A section is a way of looking, like a group hidden — not a step of undo and
+not in the script — and it stays as it is while you edit: a node dragged
+across the plane does not take its blocks away mid-drag. A mesh built while
+it is on comes cut.
+
 ## The mesh
 
 **Mesh** carries the last mesh built — shown or not, one color or one per
@@ -319,6 +364,20 @@ multiple of the model's size. Both follow the model: build a block from a
 script and the limits move with it, without the camera being yanked anywhere.
 A part placed far away makes the model bigger but not its blocks, so it does
 not keep the camera off the rest.
+
+## Gliding
+
+Dragging with the **right button**, or with `ctrl` held, slides the view
+left, right, up and down, and the model **follows the pointer**: what was
+under it at the start of the drag is under it at the end, whatever the
+model's size and however far in you have zoomed. It drifts on a little
+after you let go.
+
+The slide used to be a fixed number of model units for a pixel, which was
+right for a model ten units across and a crawl on one a hundred across, a
+tyre in millimeters, where a drag across the whole screen moved it a few
+percent. Like the zoom, it is now a share of what you are looking at. In
+the four views each pane slides at its own zoom.
 
 ## Recentring
 
