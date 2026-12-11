@@ -3,6 +3,13 @@
 Versions are what a reader can download, and this is what they get. Dates are
 the day a tag was cut.
 
+## 0.3.9
+
+- **0.3.8, published**: its release stopped short of publishing, on a test
+  of the planes panel that the wider fonts of the build machine failed. The
+  buttons of a plane's row now wrap their words onto two lines rather than
+  spill out of the button, whatever the font. Otherwise 0.3.8 as it was.
+
 ## 0.3.8
 
 - **Planes of symmetry**: `gecko.symmetry_planes()` finds the planes a
