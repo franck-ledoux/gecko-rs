@@ -336,6 +336,34 @@ fn two_curves_merged_swallow_the_corner_between_them() {
 }
 
 #[test]
+fn a_merge_grows_by_taking_in_the_merges_it_names() {
+    // Named by its tag or by a piece, a merge already made goes into the
+    // new one whole; its tag stands in no longer, and has a stand-in.
+    let g = pair();
+    for by_piece in [false, true] {
+        let mut c = Composites::new();
+        let first = c.merge(&g, CURVE, &[11, 16]).unwrap();
+        let named = if by_piece { 16 } else { first };
+        let grown = c.merge(&g, CURVE, &[named, 17]).unwrap();
+        assert_eq!(c.members(grown), Some((CURVE, &[11, 16, 17][..])));
+        assert_eq!(c.merges().collect::<Vec<_>>(), vec![grown]);
+        assert!(!c.is_merged(first));
+        assert_eq!(c.image(CURVE, first), (CURVE, grown));
+        for piece in [11, 16, 17] {
+            assert_eq!(c.image(CURVE, piece), (CURVE, grown));
+        }
+        // The corners between the pieces go into it, and the old merge is
+        // not said as something it swallowed.
+        assert_eq!(c.image(CORNER, 26), (CURVE, grown));
+        assert!(c.swallowed(grown).iter().all(|e| e.1 > 0));
+        // Grown again: the first one follows the second.
+        let again = c.merge(&g, CURVE, &[grown, 18]).unwrap();
+        assert_eq!(c.image(CURVE, first), (CURVE, again));
+        assert_eq!(c.image(CURVE, grown), (CURVE, again));
+    }
+}
+
+#[test]
 fn a_merge_is_refused_what_it_cannot_be() {
     let g = pair();
     let mut c = Composites::new();
@@ -348,10 +376,20 @@ fn a_merge_is_refused_what_it_cannot_be() {
         c.merge(&g, SURFACE, &[1, 9]),
         Err(MergeError::NotThere("surface 9".to_string()))
     );
-    c.merge(&g, CURVE, &[11, 16]).unwrap();
+    let first = c.merge(&g, CURVE, &[11, 16]).unwrap();
+    // The same merge again is that merge: nothing to grow.
     assert_eq!(
-        c.merge(&g, CURVE, &[16, 17]),
-        Err(MergeError::Taken("curve 16".to_string()))
+        c.merge(&g, CURVE, &[16, 11]),
+        Err(MergeError::Taken("curve 11".to_string()))
+    );
+    assert_eq!(
+        c.merge(&g, CURVE, &[first]),
+        Err(MergeError::Taken("curve 11".to_string()))
+    );
+    // A merge that is not there, or of the other kind, is not taken in.
+    assert_eq!(
+        c.merge(&g, SURFACE, &[1, first]),
+        Err(MergeError::NotThere(format!("surface {first}")))
     );
     // Without a merge nothing changed: a corner is a corner.
     let plain = Composites::new();

@@ -207,15 +207,7 @@ export const SHORTCUTS: readonly Shortcut[] = [
     show: "K",
     key: "k",
     action: "classify",
-    does: "put the whole blocking on the geometry",
-    group: "Geometry",
-  },
-  {
-    show: "⇧K",
-    key: "k",
-    shift: true,
-    action: "merge-smooth",
-    does: "merge smooth joins, or the selection",
+    does: "put the whole blocking on the geometry — picking geometry, merge the picked curves or surfaces",
     group: "Geometry",
   },
   {
@@ -224,6 +216,14 @@ export const SHORTCUTS: readonly Shortcut[] = [
     shift: true,
     action: "merge",
     does: "",
+    group: "Geometry",
+  },
+  {
+    show: "⇧K",
+    key: "k",
+    shift: true,
+    action: "merge-smooth",
+    does: "merge what meets smoothly",
     group: "Geometry",
   },
   {

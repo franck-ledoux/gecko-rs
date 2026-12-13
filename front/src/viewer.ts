@@ -351,6 +351,27 @@ export function clipPlanes(diagonal: number): { near: number; far: number } {
 }
 
 /**
+ * How far in front of the camera the near plane stands, as a share of its
+ * distance to what it orbits.
+ *
+ * The depth buffer's precision goes with the near plane: at distance `z` it
+ * tells apart surfaces about `z² / (near · 2²⁴)` apart. A near plane fixed
+ * at a hundred-thousandth of the model, which is what lets the camera come
+ * right up to it, left an aircraft seen from eight thousand units unable to
+ * tell its two wing skins apart where they are closer than twenty: the
+ * lower one's triangles came through the upper one. Moved with the camera,
+ * the same view resolves a twentieth of a unit, and close in it is as near
+ * as before.
+ */
+export const NEAR_SHARE = 0.01;
+
+/** The near plane for a camera this far from its target: a share of the
+ *  distance, never nearer than the model's own floor. */
+export function nearPlane(floor: number, radius: number): number {
+  return Math.max(floor, radius * NEAR_SHARE);
+}
+
+/**
  * How far along its axis an orthographic pane looks from, and how far it
  * sees: a diagonal out, so the whole model is in front of it, and three
  * past that. Never nearer than the hundred units and thousand of sight
@@ -386,6 +407,53 @@ export function typicalEdge(
   }
   lengths.sort();
   return lengths[Math.floor(count / 2)];
+}
+
+/**
+ * The median length of the geometry's facet edges: how fine its detail is,
+ * give or take. Zero when there are no triangles.
+ *
+ * The other half of how close the camera may come. A blocking's edges say
+ * how big a block is, which is no help on a part whose interesting bits are
+ * much smaller than any block — an aircraft seventeen thousand units long
+ * with a strip twenty-seven wide on it — nor with no blocks at all, when
+ * the whole model's size was all there was and the camera stopped six
+ * thousand units short of it.
+ */
+export function typicalFacet(
+  positions: ArrayLike<number>,
+  triangles: ArrayLike<number>,
+): number {
+  const count = Math.floor(triangles.length / 3);
+  if (!count) return 0;
+  const lengths = new Float64Array(3 * count);
+  for (let t = 0; t < count; t++) {
+    for (let k = 0; k < 3; k++) {
+      const a = triangles[3 * t + k] * 3;
+      const b = triangles[3 * t + ((k + 1) % 3)] * 3;
+      const dx = positions[b] - positions[a];
+      const dy = positions[b + 1] - positions[a + 1];
+      const dz = positions[b + 2] - positions[a + 2];
+      lengths[3 * t + k] = Math.sqrt(dx * dx + dy * dy + dz * dz);
+    }
+  }
+  lengths.sort();
+  return lengths[Math.floor(lengths.length / 2)];
+}
+
+/**
+ * How close the camera may come: a share of the smaller of a block's size
+ * and the geometry's detail, whichever there is, and of the whole model's
+ * size when there is neither.
+ */
+export function closestApproach(
+  blockEdge: number,
+  facet: number,
+  diagonal: number,
+): number | null {
+  const sizes = [blockEdge, facet].filter((x) => x > 0);
+  const scale = sizes.length ? Math.min(...sizes) : diagonal;
+  return scale ? scale * CLOSEST_APPROACH : null;
 }
 
 /**
@@ -1018,6 +1086,11 @@ export class Viewer {
   /** The geometry, if one has been loaded. Read-only here: nothing in the
    *  viewer edits it, and no operation moves it. */
   private geometry?: GeometryView;
+  /** The nearest the near plane may come, from the model's size; the
+   *  camera's distance pushes it further out — see `nearPlane`. */
+  private nearFloor = 0.001;
+  /** The geometry's typical facet edge, worked out once per geometry. */
+  private facet = 0;
   /** One mesh per geometric entity, so each can be colored, faded and
    *  hidden as the one thing it is — and so the transparency sorter has
    *  something to sort. */
@@ -1125,6 +1198,9 @@ export class Viewer {
     // camera's render happens after its own observable.
     this.scene.onBeforeCameraRenderObservable.add((camera) => {
       this.rescaleHandles(camera as ArcRotateCamera);
+    });
+    this.scene.onBeforeRenderObservable.add(() => {
+      this.camera.minZ = nearPlane(this.nearFloor, this.camera.radius);
     });
     this.scene.onBeforeRenderObservable.add(() => this.fitPickTolerance());
     this.scene.onBeforeRenderObservable.add(() => this.fitPanning());
@@ -3295,6 +3371,7 @@ export class Viewer {
    */
   setGeometry(view: GeometryView) {
     this.geometry = view;
+    this.facet = typicalFacet(view.positions, view.triangles);
     this.pickedGeom = [];
     this.showHover(null);
     this.rebuildGeometry();
@@ -5571,13 +5648,15 @@ export class Viewer {
 
   private fitLimits() {
     const diagonal = this.modelBounds();
-    // A geometry with no blocks on it yet has no edges to go by; its own
-    // size is what there is.
-    const scale =
-      (this.view && typicalEdge(this.view.positions, this.view.edges)) ||
-      diagonal;
-    // One node has no diagonal, and a limit of zero is worse than none.
-    this.camera.lowerRadiusLimit = scale ? scale * CLOSEST_APPROACH : null;
+    // The smaller of a block's size and the geometry's detail: a part is
+    // looked at closer than its blocks, and a geometry with no blocks on it
+    // yet has its facets to go by. One node has no diagonal, and a limit of
+    // zero is worse than none.
+    this.camera.lowerRadiusLimit = closestApproach(
+      (this.view && typicalEdge(this.view.positions, this.view.edges)) || 0,
+      this.geometry ? this.facet : 0,
+      diagonal,
+    );
     this.camera.upperRadiusLimit = diagonal ? diagonal * 60 : null;
     // The clipping planes follow the model too. Babylon's far plane is ten
     // thousand units whatever is in front of it, and framing stands back
@@ -5586,7 +5665,8 @@ export class Viewer {
     // near one goes with it, or the depth buffer spends all its precision
     // in the first millimeter of a model kilometers long.
     const planes = clipPlanes(diagonal);
-    this.camera.minZ = planes.near;
+    this.nearFloor = planes.near;
+    this.camera.minZ = nearPlane(planes.near, this.camera.radius);
     this.camera.maxZ = planes.far;
     // The panes look from a fixed distance along their axis, which has to
     // be outside the model, and see through to its far side.

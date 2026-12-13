@@ -15,7 +15,11 @@ import { decodeGeometry, decodeMesh, decodeView } from "../../src/decode";
 import { initKernel, WasmKernel } from "../../src/kernel-wasm";
 import {
   CLOSEST_APPROACH,
+  closestApproach,
   clipPlanes,
+  NEAR_SHARE,
+  nearPlane,
+  typicalFacet,
   paneDistance,
   HANDLE_PIXELS,
   heightAlong,
@@ -1418,6 +1422,54 @@ describe("how close the camera may get", () => {
     // Room to zoom in, and never as far as the center it orbits.
     expect(viewer.camera.lowerRadiusLimit!).toBeGreaterThan(0);
     expect(viewer.camera.lowerRadiusLimit!).toBeLessThan(viewer.camera.radius);
+  });
+
+  it("moves the near plane out with the camera, for the depth buffer's sake", async () => {
+    // Fixed at a hundred-thousandth of an aircraft, the near plane left the
+    // depth buffer unable to tell the two skins of a thin wing apart from
+    // eight thousand units: twenty units, against 0.05 with it moved out.
+    const depthStep = (near: number, z: number) => (z * z) / (near * 2 ** 24);
+    expect(depthStep(0.17, 8000)).toBeGreaterThan(20);
+    expect(depthStep(nearPlane(0.17, 8000), 8000)).toBeLessThan(0.1);
+    // Close in, never nearer than the floor, and never past what it orbits.
+    expect(nearPlane(0.17, 1)).toBe(0.17);
+    expect(nearPlane(0.17, 8000)).toBeCloseTo(8000 * NEAR_SHARE);
+    expect(NEAR_SHARE).toBeLessThan(CLOSEST_APPROACH);
+
+    // And the viewer does it every frame, whatever the wheel did.
+    const viewer = new Viewer(new NullEngine());
+    const kernel = new WasmKernel();
+    kernel.apply({ op: "create_cube", origin: [0, 0, 0], size: 1 });
+    viewer.setView(decodeView(kernel.view()));
+    viewer.camera.radius = 50;
+    viewer.scene.render();
+    expect(viewer.camera.minZ).toBeCloseTo(50 * NEAR_SHARE);
+  });
+
+  it("comes as close as the geometry's detail, not only a block's size", () => {
+    // An aircraft seventeen thousand units long, a strip on it twenty-seven
+    // wide, and no blocks yet: the limit was a share of the whole model and
+    // the camera stopped six thousand units short of the strip.
+    const positions = [0, 0, 0, 40, 0, 0, 0, 40, 0, 40, 40, 0];
+    const triangles = [0, 1, 2, 1, 3, 2];
+    // Edges 40, 40, 56.6 twice over: the median is 40.
+    expect(typicalFacet(positions, triangles)).toBeCloseTo(40, 6);
+    expect(typicalFacet(positions, [])).toBe(0);
+
+    const diagonal = 17000;
+    // No blocks: the facets, not the diagonal.
+    expect(closestApproach(0, 40, diagonal)).toBeCloseTo(40 * CLOSEST_APPROACH);
+    // Big blocks round a finely faceted part: the finer of the two.
+    expect(closestApproach(5000, 40, diagonal)).toBeCloseTo(
+      40 * CLOSEST_APPROACH,
+    );
+    // Small blocks on a coarse faceting: the blocks, as before.
+    expect(closestApproach(1, 40, diagonal)).toBeCloseTo(CLOSEST_APPROACH);
+    // Neither: the model's size; nothing at all: no limit.
+    expect(closestApproach(0, 0, diagonal)).toBeCloseTo(
+      diagonal * CLOSEST_APPROACH,
+    );
+    expect(closestApproach(0, 0, 0)).toBeNull();
   });
 
   it("leaves the limits off when there is nothing to scale them to", async () => {

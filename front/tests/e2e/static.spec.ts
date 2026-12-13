@@ -4394,6 +4394,108 @@ test("U takes a lit edge or picked faces off the geometry", async ({
   expect(errors).toEqual([]);
 });
 
+test("K merges the picked surfaces or curves while aiming at the geometry", async ({
+  page,
+}) => {
+  // Picking the pieces yourself, rather than letting ⇧K find what meets
+  // smoothly: M to aim at the geometry, click them, K.
+  const errors = await boot(page);
+  await boxedAndPinned(page);
+
+  // Aiming at the blocks, K classifies, whatever geometry is in hand.
+  await page.evaluate(() =>
+    (window as any).__gecko.selectGeom([
+      { dim: 2, tag: 1 },
+      { dim: 2, tag: 3 },
+    ]),
+  );
+  expect(await page.evaluate(() => (window as any).__gecko.picking())).toBe(
+    "blocks",
+  );
+  await page.keyboard.press("k");
+  await expect(page.locator("#status")).toContainText(
+    "8 nodes, 12 edges and 6 faces",
+  );
+
+  // Aiming at the geometry: two surfaces, merged.
+  await page.keyboard.press("m");
+  expect(await page.evaluate(() => (window as any).__gecko.picking())).toBe(
+    "geometry",
+  );
+  await page.evaluate(() => (window as any).__gecko.settled());
+  await page.keyboard.press("k");
+  await expect(page.locator("#status")).toContainText(
+    "merged into surface 1+3",
+  );
+  await page.evaluate(() => (window as any).__gecko.settled());
+  expect(
+    await page.evaluate(() => (window as any).__gecko.geomSelection()),
+  ).toEqual([]);
+  expect(
+    (await page.evaluate(() =>
+      (window as any).__gecko.geomTags("surfaces"),
+    )) as number[],
+  ).toHaveLength(5);
+
+  // A merge picked with another surface is grown, not refused: a click on
+  // a merge picks the merge, under its own tag.
+  const merge = (
+    (await page.evaluate(() =>
+      (window as any).__gecko.geomTags("surfaces"),
+    )) as number[]
+  ).find((t) => t < 0)!;
+  await page.evaluate(
+    (merge) =>
+      (window as any).__gecko.selectGeom([
+        { dim: 2, tag: merge },
+        { dim: 2, tag: 2 },
+      ]),
+    merge,
+  );
+  await page.keyboard.press("k");
+  await expect(page.locator("#status")).toContainText(
+    "merged into surface 1+2+3",
+  );
+  await page.evaluate(() => (window as any).__gecko.settled());
+  expect(
+    (await page.evaluate(() =>
+      (window as any).__gecko.geomTags("surfaces"),
+    )) as number[],
+  ).toHaveLength(4);
+
+  // Two curves, merged: one curve fewer drawn, the merge under its own tag.
+  const before = (await page.evaluate(() =>
+    (window as any).__gecko.geomTags("curves"),
+  )) as number[];
+  const two = before.filter((t) => t > 0).slice(0, 2);
+  await page.evaluate(
+    (two) =>
+      (window as any).__gecko.selectGeom(two.map((tag) => ({ dim: 1, tag }))),
+    two,
+  );
+  await page.keyboard.press("k");
+  await expect(page.locator("#status")).toContainText(
+    `merged into curve ${two[0]}+${two[1]}`,
+  );
+  await page.evaluate(() => (window as any).__gecko.settled());
+  const after = (await page.evaluate(() =>
+    (window as any).__gecko.geomTags("curves"),
+  )) as number[];
+  expect(after).toHaveLength(before.length - 1);
+  expect(after.some((t) => t < 0 && !before.includes(t))).toBe(true);
+
+  // A curve and a surface are not one thing: said, and nothing merged.
+  await page.evaluate(() =>
+    (window as any).__gecko.selectGeom([
+      { dim: 1, tag: 1 },
+      { dim: 2, tag: 2 },
+    ]),
+  );
+  await page.keyboard.press("k");
+  await expect(page.locator("#status")).toContainText("pick two curves");
+  expect(errors).toEqual([]);
+});
+
 test("the geometry is merged, and a face laid down on the merge", async ({
   page,
 }) => {

@@ -211,6 +211,12 @@ the merge, which contains it. It is drawn as one entity, one color, named by
 its pieces — `surface 2+3` — and a piece belongs to one merge. Undo takes a
 merge back like anything else.
 
+A merge **grows**: name it, by its tag or by any of its pieces, with
+other pieces, and it is taken into the new merge whole —
+`gecko.merge_surfaces({39, 47, 40})` after `merge_surfaces({40, 48})` makes
+`surface 39+40+47+48`, and what was on `40+48` is on that now. The same
+merge named again by itself is refused: there is nothing to add.
+
 `merge_smooth` merges surfaces that meet within **10°** of flat across a
 curve, then curves that meet within 10° of straight at a corner where they
 are the only two left. On a faceted geometry that is measured beyond how
@@ -219,9 +225,16 @@ at every node and is no less smooth for it. It says what it merged and the
 nearest miss, so a join that was nearly smooth enough is a number to raise:
 `gecko.merge_smooth{ angle = 20 }`.
 
-With the mouse: `⇧K`, or the button beside the magnet, for the smooth ones,
-within **merge within** in the settings panel; `M`, click the pieces, `⇧M`
-for any others.
+With the mouse, the pieces you choose yourself: `M` to aim at the
+geometry, click two curves or more — or two surfaces or more — and `K`.
+The status line says so once they are picked: *2 surfaces selected — K
+merges them into one*. A curve and a surface together are not a merge, and
+`K` says what to pick instead. Aiming at the blocks, `K` classifies as
+always, whatever geometry is in hand; so does the magnet button, whichever
+way you aim. `⇧M` merges the picked pieces too, in either mode.
+
+`⇧K`, or the button beside the magnet, finds the smooth ones for you,
+within **merge within** in the settings panel.
 
 ## A box round it
 

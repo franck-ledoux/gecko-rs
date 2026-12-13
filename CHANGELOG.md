@@ -3,6 +3,28 @@
 Versions are what a reader can download, and this is what they get. Dates are
 the day a tag was cut.
 
+## 0.3.11
+
+- **Curves and surfaces merged by hand with `K`**: aiming at the geometry
+  (`M`), pick two curves or more, or two surfaces or more, and `K` merges
+  them into one — the pieces you choose, where `⇧K` finds what meets
+  smoothly. Aiming at the blocks, `K` classifies as before, and so does the
+  toolbar's button.
+- **A merge grows**: merging a merge with more pieces — picked in the
+  page, or named by its tag or a piece in `merge_curves` /
+  `merge_surfaces` — takes it in whole, and what was on it follows. It used
+  to be refused, *surface 40 is merged already*.
+- **Zooming in on a small part of a big model**: the camera comes as close
+  as the geometry's facets allow, not only a block's size. With no blocks,
+  or blocks much bigger than the detail, it used to stop a third of the
+  model's size away — six thousand units short of a strip twenty-seven wide
+  on an aircraft — and the strip stayed a line.
+- **The near clipping plane follows the camera**: it stands at a share of
+  the distance to what the camera orbits rather than at a fixed
+  hundred-thousandth of the model, so the depth buffer can tell close
+  surfaces apart from afar — the two skins of a thin wing, whose triangles
+  could show through each other.
+
 ## 0.3.10
 
 - **A section** in the page: the *Section* fold of the display panel cuts

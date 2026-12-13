@@ -1411,7 +1411,8 @@ async function boot() {
   }
   /** Six digits for a point, four for a normal: a box is narrow, and a
    *  direction to a ten-thousandth is as good as one to a millionth. */
-  const round = (x: number, digits = 6) => String(Number(x.toPrecision(digits)));
+  const round = (x: number, digits = 6) =>
+    String(Number(x.toPrecision(digits)));
   /** Put the plane into the fields. */
   function showCut() {
     if (section.origin) {
@@ -2490,7 +2491,19 @@ async function boot() {
               : now[0].dim === 1 && now[0].tag > 0
                 ? " — P lays a pair of 3-fun sheets round it"
                 : "")
-          : `${now.length} entities selected`,
+          : mergeable(now)
+            ? `${now.length} ${now[0].dim === 1 ? "curves" : "surfaces"} selected — K merges them into one`
+            : `${now.length} entities selected`,
+    );
+  }
+
+  /** Two curves or more, or two surfaces or more, and nothing else. */
+  function mergeable(picked: readonly Spot[]): boolean {
+    const dim = picked[0]?.dim;
+    return (
+      picked.length >= 2 &&
+      (dim === 1 || dim === 2) &&
+      picked.every((s) => s.dim === dim)
     );
   }
 
@@ -2502,9 +2515,9 @@ async function boot() {
   async function mergePicked() {
     const picked = viewer.geomSelection;
     const dim = picked[0]?.dim;
-    if (picked.length < 2 || dim === 0 || picked.some((s) => s.dim !== dim)) {
+    if (!mergeable(picked)) {
       say(
-        "pick two curves or more, or two surfaces or more — press M and click them",
+        "pick two curves or more, or two surfaces or more — press M, click them, then K",
       );
       return;
     }
@@ -2652,6 +2665,24 @@ async function boot() {
     message = reply.message;
     if (reply.ok) lit = segments;
     say(message);
+  }
+
+  /**
+   * `K`: put the whole blocking on the geometry — or, aiming at the
+   * geometry with two pieces of it or more in hand, merge them.
+   *
+   * One key for both because they are the two halves of one job: say once
+   * what the model's pieces are, then put the blocking on them. Which one
+   * is meant is plain from the mode and the selection — a merge needs two
+   * curves or two surfaces picked, and they are only picked while aiming
+   * at the geometry. The toolbar's button classifies, whatever is picked.
+   */
+  async function classifyOrMerge() {
+    if (viewer.aimedAtGeometry && viewer.geomSelection.length >= 2) {
+      await mergePicked();
+      return;
+    }
+    await classify();
   }
 
   /** Put the whole blocking on the geometry. */
@@ -4305,7 +4336,7 @@ async function boot() {
     open: openGeometry,
     picking: () => setPicking(viewer.aimedAtGeometry ? "blocks" : "geometry"),
     box: () => boxGeometry(),
-    classify,
+    classify: classifyOrMerge,
     attach,
     mesh,
     export: exportMesh,
@@ -4426,7 +4457,6 @@ async function boot() {
     ["open", "open"],
     ["picking", "picking"],
     ["box", "box"],
-    ["classify", "classify"],
     ["merge-smooth", "merge-smooth"],
     ["attach", "attach"],
     ["mesh", "mesh"],
@@ -4443,7 +4473,9 @@ async function boot() {
     ["help-open", "help"],
   ] as [string, Action][]) {
     $(id).addEventListener("click", () => run(action));
-  }
+  } // The button says what it does, and does only that: the merge `K` makes
+  // of a geometry selection is the key's, not the button's.
+  $("classify").addEventListener("click", () => void classify());
 
   // --- the console's own keys ---------------------------------------------
   //

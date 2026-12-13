@@ -2231,11 +2231,72 @@ fn a_flat_seam_and_the_straight_runs_through_it_are_merged() {
     let err = s
         .apply(Command::Merge {
             dim: 1,
-            tags: vec![16, 17],
+            tags: vec![16, 11],
         })
         .unwrap_err()
         .to_string();
-    assert_eq!(err, "curve 16 is merged already");
+    assert_eq!(err, "curve 11 is merged already");
+}
+
+#[test]
+fn a_merge_is_grown_by_a_merge_naming_it_and_what_was_on_it_follows() {
+    // Surfaces 39 and 47 with 40+48: the merge already made is taken in
+    // whole, named by its tag or by a piece of it, and a node on it goes
+    // onto the bigger one.
+    let mut s = Session::new().unwrap();
+    s.apply(Command::LoadGeometry {
+        msh: FLAT.to_string(),
+        name: "flat.msh".to_string(),
+    })
+    .unwrap();
+    // The seam between the two surfaces gone, so that corner 23 is where
+    // two runs meet and nothing else.
+    s.apply(Command::Merge {
+        dim: 2,
+        tags: vec![1, 2],
+    })
+    .unwrap();
+    s.apply(Command::Merge {
+        dim: 1,
+        tags: vec![11, 16],
+    })
+    .unwrap();
+    s.apply(Command::CreateCube {
+        origin: [0.0, 0.0, 0.0],
+        size: 1.0,
+    })
+    .unwrap();
+    s.apply(Command::Classify {
+        tolerance: SNAP_SHARE,
+    })
+    .unwrap();
+    let at_c = gecko_core::CellId::from_raw(node_at(&s, [1.0, 0.0, 0.0]));
+    let first = s.blocking().node_class(at_c).expect("on something");
+    assert!(first.dim == 1 && first.tag < 0, "{first:?}");
+
+    for named in [vec![first.tag, 17], vec![16, 17]] {
+        let out = s
+            .apply(Command::Merge {
+                dim: 1,
+                tags: named.clone(),
+            })
+            .unwrap_or_else(|e| panic!("{named:?}: {e}"));
+        assert!(out.message.contains("curve 11+16+17"), "{}", out.message);
+        let now = s.blocking().node_class(at_c).expect("on something");
+        assert!(
+            now.dim == 1 && now.tag < 0 && now.tag != first.tag,
+            "{now:?}"
+        );
+        assert!(
+            s.script()
+                .contains(&format!("gecko.merge_curves({{{}, 17}})", named[0])),
+            "{}",
+            s.script()
+        );
+        // Undone in one step: the smaller merge, and the node on it.
+        s.apply(Command::Undo).unwrap();
+        assert_eq!(s.blocking().node_class(at_c), Some(first));
+    }
 }
 
 #[test]

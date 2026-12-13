@@ -55,6 +55,10 @@ pub struct Composites {
     /// merged, the corner where two curves merged meet. Worked out again at
     /// every merge, from the geometry and the merges alone.
     stand_in: BTreeMap<(u8, i32), (u8, i32)>,
+    /// Merges taken into a later merge, and the merge that took each:
+    /// surface 40+48 grown into 39+40+47+48. What was on the old one is on
+    /// the new one, so the old tag stands in no longer but has a stand-in.
+    absorbed: BTreeMap<i32, i32>,
     /// Curves swallowed by the one surface on both sides of them: the seam
     /// a CAD export leaves down a cylinder, which is not a join between two
     /// pieces but a cut of one, `(curve, surface)`.
@@ -139,6 +143,10 @@ impl Composites {
     /// and 4 — even with curve 5 through it as well, since curve 5 went into
     /// the surface. A corner where a merged curve meets a curve of its own
     /// is a junction still, and stays.
+    ///
+    /// A merge already made is grown rather than refused: named by its own
+    /// tag, or by any of its pieces, it is taken into the new one whole —
+    /// surfaces 39 and 47 with 40+48 make 39+40+47+48.
     pub fn merge(
         &mut self,
         geometry: &Geometry,
@@ -148,21 +156,59 @@ impl Composites {
         if dim == CORNER || dim > crate::SURFACE {
             return Err(MergeError::NotMergeable);
         }
-        let mut sorted: Vec<i32> = members.to_vec();
-        sorted.sort_unstable();
-        sorted.dedup();
-        if sorted.len() < 2 {
+        // The merges named, by their tag or by a piece of theirs, are taken
+        // in whole; everything else has to be a piece nobody has yet.
+        let mut grown: BTreeSet<i32> = BTreeSet::new();
+        let mut pieces: Vec<i32> = Vec::new();
+        for &m in members {
+            let merge = if m < 0 {
+                match self.members(m) {
+                    Some((d, _)) if d == dim && self.merged.contains(&m) => Some(m),
+                    _ => return Err(MergeError::NotThere(named(dim, m))),
+                }
+            } else {
+                if geometry.containing(dim, m).is_empty() {
+                    return Err(MergeError::NotThere(named(dim, m)));
+                }
+                match self.stand_in.get(&(dim, m)) {
+                    None => None,
+                    Some(&(d, by)) if d == dim && self.merged.contains(&by) => Some(by),
+                    // Swallowed by something it is not a piece of — a seam
+                    // gone into its surface: not this merge's to take.
+                    Some(_) => return Err(MergeError::Taken(named(dim, m))),
+                }
+            };
+            match merge {
+                Some(by) => {
+                    grown.insert(by);
+                    pieces.extend_from_slice(self.members(by).expect("a merge").1);
+                }
+                None => pieces.push(m),
+            }
+        }
+        pieces.sort_unstable();
+        pieces.dedup();
+        if pieces.len() < 2 {
             return Err(MergeError::TooFew);
         }
-        for &m in &sorted {
-            if m <= 0 || geometry.containing(dim, m).is_empty() {
-                return Err(MergeError::NotThere(named(dim, m)));
-            }
-            if self.stand_in.contains_key(&(dim, m)) {
-                return Err(MergeError::Taken(named(dim, m)));
+        // One merge named again, by itself or by its pieces, is that merge:
+        // nothing to grow.
+        if let [only] = grown.iter().copied().collect::<Vec<_>>()[..] {
+            let had = self.members(only).expect("a merge").1;
+            if pieces == had {
+                return Err(MergeError::Taken(named(dim, had[0])));
             }
         }
-        let tag = self.group(dim, &sorted);
+        let tag = self.group(dim, &pieces);
+        for old in &grown {
+            self.merged.remove(old);
+            self.absorbed.insert(*old, tag);
+        }
+        for by in self.absorbed.values_mut() {
+            if grown.contains(by) {
+                *by = tag;
+            }
+        }
         self.merged.insert(tag);
         self.settle_merges(geometry);
         Ok(tag)
@@ -179,6 +225,16 @@ impl Composites {
             })
             .collect();
         self.stand_in.extend(taken);
+        // A merge grown into another: what was on it is on the other.
+        let grown: Vec<((u8, i32), (u8, i32))> = self
+            .absorbed
+            .iter()
+            .filter_map(|(&old, &by)| {
+                let (dim, _) = self.members(old)?;
+                Some(((dim, old), (dim, by)))
+            })
+            .collect();
+        self.stand_in.extend(grown);
         // A seam goes into its surface, or into what that surface went into.
         let seams: Vec<((u8, i32), (u8, i32))> = self
             .seams
@@ -366,7 +422,9 @@ impl Composites {
         let members = self.members(tag).map(|(_, m)| m).unwrap_or(&[]);
         self.stand_in
             .iter()
-            .filter(|(e, by)| by.1 == tag && !(by.0 == e.0 && members.contains(&e.1)))
+            .filter(|(e, by)| {
+                by.1 == tag && !Self::is_composite(e.1) && !(by.0 == e.0 && members.contains(&e.1))
+            })
             .map(|(e, _)| *e)
             .collect()
     }
