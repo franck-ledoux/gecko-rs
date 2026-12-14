@@ -113,11 +113,154 @@ points instead, welded the same way; the sign of the thickness says which
 side the material is on. It has no key: four clicks say neither the side nor
 the thickness.
 
+## Blocking a surface along its cross field
+
+One quadrangle fits a surface with four corners. Most surfaces want
+several, and where they go is what a **cross field** says: four directions
+at right angles at every point of the surface, running along its boundary
+and turning as little as they can inside. It is GMDS's frame field and
+singularity graph, on a surface curved or flat.
+
+```lua
+gecko.load_geometry("disk.msh")
+gecko.frame_field_blocking(1)
+-- 'surface 1 blocked along its cross field: 5 faces, 8 nodes; 4
+--  singularities of three and 0 of five, 8 lines of the field, 4 sides
+--  along the boundary'
+```
+
+In the page, pick the surfaces (`M`, click them) and press `⇧F`: each is
+blocked, one step of undo apiece.
+
+Where the field cannot run smoothly it has **singularities**: points three
+quadrangles meet at, or five. A disk has four of three; a quarter of a
+sphere, one. From each singularity a **line of the field** leaves in each
+of its three or five directions, and from each corner of the boundary that
+is not a right angle — the inside corner of an L — one leaves in each
+direction of the cross there that is not along the boundary. Each line is
+followed until it reaches the boundary or another singularity. Where two
+lines cross, the crossing is a corner too.
+
+Those lines and the boundary cut the surface into quadrangles, and each is
+laid as a face, sharing its sides with its neighbours. Every cell is told
+what it is on: a node at a corner of the model on that corner, one where a
+line meets the boundary on that curve, the others and the faces on the
+surface; a side along the boundary on its curve — on a **side** of several
+curves when it runs past a corner the boundary barely turns at, as
+`gecko.face_on_surface` names them. Mesh it, and every face is meshed into
+quadrangles on the surface ([Faces that bound no
+block](meshing.md#faces-that-bound-no-block)).
+
+![The cross field of a disk: a cross a triangle, its four singularities of three in red, and the lines leaving them in orange.](img/cross-field-disk.png)
+
+*The cross field of a disk, shown with `⇧G`. The four singularities are
+where the field turns a quarter of a turn round; the lines leave them and
+cut the disk into five quadrangles.*
+
+![The disk blocked along its field, and meshed.](img/cross-field-disk-blocked.png)
+
+*The same disk blocked along its field, and meshed: a square in the middle
+and four round it.*
+
+![An eighth of a sphere blocked into three faces round one singularity, and meshed.](img/cross-field-octant.png)
+
+*On a curved surface the same: an eighth of a sphere has three right-angled
+corners, one singularity of three in the middle, and three faces.*
+
+**Merged surfaces.** A surface merged from several
+([merging](geometry.md#merging-pieces-of-it)) is blocked as one: the field runs over all its
+pieces, across the curves between them, and the faces are on the merged
+surface. Name it by its tag or by any of its pieces' — `⇧F` on a piece
+of it blocks the whole. A node at a corner a merged curve swallowed goes
+on that curve.
+
+**Showing the field.** `⇧G` shows the cross field of the picked surface —
+or `gecko.show_cross_field(tag)` — and `⇧G` again, or
+`gecko.hide_cross_field()`, stops. A cross a triangle, each singularity a
+diamond, red for three and blue for five, and in orange the lines the
+surface would be cut along. The status line says how many singularities
+there are and how many quadrangles the lines make, or why they make none.
+Showing it changes nothing: it is not a step of undo, and not in the
+script.
+
+**How the field is made.** Fixed along the boundary, and inside the
+smoothest one there is — GMDS's Laplace solve — then pulled towards a
+cross of the same strength everywhere, a short diffusion and a
+renormalisation over and over: a bare Laplace solve puts all four
+singularities of a disk on top of each other in the middle. On a curved
+surface, each node has its own tangent plane, and a cross is carried from
+one to the next turned by the angle between their planes.
+
+**A boundary nothing reaches.** A ring — a disk with a hole, the side of
+a cylinder — has no singularity and no corner that turns, and nothing
+would cut it: four lines are sent across it from one rim, a quarter of the
+way round from each other, and it comes out as four faces.
+
+**Next to surfaces already blocked.** A surface is blocked to fit the
+blocks already on the curves it shares with others, so that the faces of
+the two meet side to side, on the same nodes and the same edges — one
+sheet, with no seam:
+
+- the points of those blocks on its boundary are corners of its faces,
+  their nodes the same nodes;
+- between two of them a side of theirs runs along, the boundary is one
+  side of one face, the same edge: a line of the field coming to it there
+  is bent to the nearer of the two;
+- one no line comes to sends a line in along the field, as the side of a
+  rectangle next to a disk does, so that it is cut where the disk is.
+
+```lua
+gecko.load_geometry("ell_and_square.msh")
+gecko.frame_field_blocking(1)   -- the L: its line ends half way up the side they share
+gecko.frame_field_blocking(2)   -- the square: cut there too, into two faces
+-- '... 8 sides along the boundary, 2 of them shared with the blocks
+--  already next to it'
+```
+
+A corner of the model another surface's boundary comes to — where two
+surfaces meet a third — is a corner of a face even where this surface's
+boundary runs on straight through it: blocks of the other two will end
+there. A line ending close to one is taken to it.
+
+**The order counts.** Fitting can add points to a surface, never take
+them away from one already blocked. Block first the surfaces whose fields
+have most to say — singularities, holes, inside corners — and the plain
+ones after: a rectangle can be cut wherever its neighbours are, but a
+plate with a hole cannot do without the points its own field needs. When a
+surface cannot fit, it is refused, with why, and nothing changes: undo the
+one next to it and block them the other way round. Bending lines to fit
+can leave a face a little out of square: `gecko.smooth_mesh` after
+meshing straightens it.
+
+What it does not do yet:
+
+- **Sharp corners.** A corner of a few degrees is a corner of a face, but
+  the field turns there as if it were not, and the face it makes has three
+  corners: refused, and said. Thin slivers between other surfaces are
+  where this happens.
+- **Lines that wind round.** A line that never reaches the boundary or a
+  singularity — going round a cylinder — is refused, and said.
+- **One surface at a time.** Blocks next to it are fitted, not changed: a
+  side of theirs a line of this surface's field must cut through is not
+  split.
+- **All of a line, to the boundary.** As GMDS's original builder, every
+  line is followed to its end, so a singularity's line cuts the surface all
+  the way across, and a surface with many can come out as many thin faces.
+
 ## Taking one away
 
 Pick a face and press `Del` — or `gecko.remove_face(id)`. A face of a
 **patch** goes, and the faces round it keep their cells; a face of a
-**block** is how you point at the block, and the block goes.
+**block** is how you point at the block, and the block goes. Pick several
+faces of patches and `Del` takes them all, as one step of undo —
+`gecko.remove_faces({ id, … })`.
+
+**A chord of quadrangles.** Click an edge of a patch: the edges parallel
+to it across the sheet light up, as a sheet of blocks does. `Del` takes
+out the quadrangles between them, and the two sides they were between
+close onto each other — each lit edge shrinks to a node, at a corner or on
+a curve one of its ends is on, or half way. `gecko.remove_sheet(edge)`;
+`gecko.remove_sheet(edge, false)` takes the quadrangles out and leaves the gap.
 
 ## Raising it into blocks
 

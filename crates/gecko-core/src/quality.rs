@@ -14,6 +14,11 @@
 //!   one for a cube, and growing as the cell stretches. Verdict calls this
 //!   the *edge ratio*. Lower is better.
 //!
+//! A quadrangle of a face that bounds no block is measured under the same
+//! three names, in two dimensions: the scaled Jacobian of its four corners
+//! against the way the quadrangle faces, the cosine between its two
+//! principal axes, and its longest side over its shortest.
+//!
 //! The same definitions as Verdict's, so that a figure read here can be
 //! compared with one read in a solver's own mesh check.
 //!
@@ -107,6 +112,15 @@ impl Metric {
             Metric::ScaledJacobian => hex_quality(at),
             Metric::Skewness => hex_skewness(at),
             Metric::AspectRatio => hex_aspect_ratio(at),
+        }
+    }
+
+    /// The figure of one quadrangle, corners in order round it.
+    pub fn of_quad(self, at: &[[f64; 3]; 4]) -> f64 {
+        match self {
+            Metric::ScaledJacobian => quad_scaled_jacobian(at),
+            Metric::Skewness => quad_skewness(at),
+            Metric::AspectRatio => quad_aspect_ratio(at),
         }
     }
 
@@ -228,7 +242,160 @@ pub fn hex_aspect_ratio(at: &[[f64; 3]; 8]) -> f64 {
     }
 }
 
+fn sub(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
+    [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
+}
+
+fn cross(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
+    [
+        a[1] * b[2] - a[2] * b[1],
+        a[2] * b[0] - a[0] * b[2],
+        a[0] * b[1] - a[1] * b[0],
+    ]
+}
+
+fn dot(a: [f64; 3], b: [f64; 3]) -> f64 {
+    a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
+}
+
+fn norm(a: [f64; 3]) -> f64 {
+    dot(a, a).sqrt()
+}
+
+/// The scaled Jacobian of a quadrangle, corners in order round it: at each
+/// corner, the cross product of its two sides as unit vectors, read along
+/// the way the whole quadrangle faces — the cross product of its two
+/// diagonals. One at a right angle, nought where a corner has folded flat,
+/// negative where it has folded past — a quadrangle that is not convex, or
+/// a bow tie. The worst of the four.
+///
+/// Its own normal is all a quadrangle of a surface has to be measured
+/// against: unlike a hexahedron's, its corners have no inside to say which
+/// way round they ought to go, so turned over as a whole it is as good as
+/// it was.
+pub fn quad_scaled_jacobian(at: &[[f64; 3]; 4]) -> f64 {
+    let normal = cross(sub(at[2], at[0]), sub(at[3], at[1]));
+    let length = norm(normal);
+    if length <= 1e-300 {
+        return 0.0;
+    }
+    let unit = normal.map(|x| x / length);
+    let mut worst = f64::INFINITY;
+    for c in 0..4 {
+        let next = sub(at[(c + 1) % 4], at[c]);
+        let prev = sub(at[(c + 3) % 4], at[c]);
+        let (a, b) = (norm(next), norm(prev));
+        if a <= 1e-300 || b <= 1e-300 {
+            return 0.0;
+        }
+        worst = worst.min(dot(cross(next, prev), unit) / (a * b));
+    }
+    worst
+}
+
+/// The skewness of a quadrangle: the cosine between its two principal
+/// axes, each the sum of the two sides running that way. Nought for a
+/// rectangle, one for an axis of no length.
+pub fn quad_skewness(at: &[[f64; 3]; 4]) -> f64 {
+    let x1 = [0, 1, 2].map(|k| (at[1][k] - at[0][k]) + (at[2][k] - at[3][k]));
+    let x2 = [0, 1, 2].map(|k| (at[2][k] - at[1][k]) + (at[3][k] - at[0][k]));
+    let (a, b) = (norm(x1), norm(x2));
+    if a <= 1e-300 || b <= 1e-300 {
+        return 1.0;
+    }
+    (dot(x1, x2).abs() / (a * b)).min(1.0)
+}
+
+/// The aspect ratio of a quadrangle: its longest side over its shortest,
+/// as large as a float goes for a side of no length.
+pub fn quad_aspect_ratio(at: &[[f64; 3]; 4]) -> f64 {
+    let sides = [0, 1, 2, 3].map(|c| norm(sub(at[(c + 1) % 4], at[c])));
+    let shortest = sides.iter().copied().fold(f64::INFINITY, f64::min);
+    let longest = sides.iter().copied().fold(0.0, f64::max);
+    if shortest <= 1e-300 {
+        f64::MAX
+    } else {
+        longest / shortest
+    }
+}
+
+/// Which of a mesh's two kinds of cell a measure is taken of.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Cells {
+    /// The hexahedra of the blocks.
+    Hexes,
+    /// The quadrangles of the faces that bound no block.
+    Quads,
+}
+
+impl Cells {
+    /// The name a script and the page pass: `hexes`, `quads`.
+    pub fn key(self) -> &'static str {
+        match self {
+            Cells::Hexes => "hexes",
+            Cells::Quads => "quads",
+        }
+    }
+
+    /// What a reader is shown.
+    pub fn label(self) -> &'static str {
+        match self {
+            Cells::Hexes => "hexahedra",
+            Cells::Quads => "quadrangles",
+        }
+    }
+
+    pub fn parse(name: &str) -> Option<Cells> {
+        match name.trim() {
+            "hexes" | "hexahedra" => Some(Cells::Hexes),
+            "quads" | "quadrangles" => Some(Cells::Quads),
+            _ => None,
+        }
+    }
+}
+
 impl Mesh {
+    /// One measure of every cell of a kind, in the order they are listed.
+    pub fn measure(&self, cells: Cells, metric: Metric) -> Vec<f64> {
+        match cells {
+            Cells::Hexes => self.metric(metric),
+            Cells::Quads => self.quad_metric(metric),
+        }
+    }
+
+    /// One measure of every quadrangle, in the order they are listed.
+    pub fn quad_metric(&self, metric: Metric) -> Vec<f64> {
+        self.quads
+            .iter()
+            .map(|q| metric.of_quad(&q.map(|n| self.points[n as usize])))
+            .collect()
+    }
+
+    /// The middle of a cell of a kind: its corners averaged.
+    pub fn cell_center(&self, cells: Cells, at: usize) -> [f64; 3] {
+        let corners: &[u32] = match cells {
+            Cells::Hexes => &self.hexes[at],
+            Cells::Quads => &self.quads[at],
+        };
+        let mut c = [0.0; 3];
+        for n in corners {
+            for (sum, x) in c.iter_mut().zip(self.points[*n as usize]) {
+                *sum += x / corners.len() as f64;
+            }
+        }
+        c
+    }
+
+    /// A cell's diagonal, corner 0 to the corner opposite: how far back to
+    /// stand to see it.
+    pub fn cell_size(&self, cells: Cells, at: usize) -> f64 {
+        let (a, b) = match cells {
+            Cells::Hexes => (self.hexes[at][0], self.hexes[at][6]),
+            Cells::Quads => (self.quads[at][0], self.quads[at][2]),
+        };
+        norm(sub(self.points[b as usize], self.points[a as usize]))
+    }
+
     /// The scaled Jacobian of every hexahedron, in the order they are
     /// listed.
     pub fn quality(&self) -> Vec<f64> {
@@ -386,6 +553,63 @@ mod tests {
         assert_eq!(Metric::parse("jacobian"), None);
         assert!(Metric::Skewness.worse(0.6, 0.2));
         assert!(Metric::ScaledJacobian.worse(0.2, 0.6));
+    }
+
+    fn square() -> [[f64; 3]; 4] {
+        [
+            [0.0, 0.0, 0.0],
+            [1.0, 0.0, 0.0],
+            [1.0, 1.0, 0.0],
+            [0.0, 1.0, 0.0],
+        ]
+    }
+
+    #[test]
+    fn a_square_is_perfect_under_all_three_and_either_way_round() {
+        for m in Metric::ALL {
+            assert_eq!(m.score(m.of_quad(&square())), 1.0, "{m:?}");
+            let mut over = square();
+            over.reverse();
+            assert_eq!(m.score(m.of_quad(&over)), 1.0, "{m:?} turned over");
+        }
+        // Off the plane z = 0 makes no difference: a surface's quadrangle
+        // is measured in its own plane.
+        let tilted = square().map(|p| [p[0], p[1] * 0.6, p[1] * 0.8]);
+        assert!((quad_scaled_jacobian(&tilted) - 1.0).abs() < 1e-12);
+    }
+
+    #[test]
+    fn a_rhombus_scores_its_angle_and_a_bow_tie_folds_below_nought() {
+        // Sides of one, sixty degrees at corner 0.
+        let (c, s) = (0.5, 3f64.sqrt() / 2.0);
+        let rhombus = [
+            [0.0, 0.0, 0.0],
+            [1.0, 0.0, 0.0],
+            [1.0 + c, s, 0.0],
+            [c, s, 0.0],
+        ];
+        assert!((quad_scaled_jacobian(&rhombus) - s).abs() < 1e-12);
+        assert!(quad_skewness(&rhombus) > 0.4);
+        assert!((quad_aspect_ratio(&rhombus) - 1.0).abs() < 1e-12);
+        // A corner pulled past the diagonal: not convex any more.
+        let mut dart = square();
+        dart[2] = [0.25, 0.25, 0.0];
+        assert!(quad_scaled_jacobian(&dart) < 0.0);
+        // Long and thin, and a side of no length.
+        let long = square().map(|p| [p[0] * 4.0, p[1], p[2]]);
+        assert!((quad_aspect_ratio(&long) - 4.0).abs() < 1e-12);
+        let mut flat = square();
+        flat[1] = flat[0];
+        assert_eq!(quad_aspect_ratio(&flat), f64::MAX);
+        assert_eq!(quad_scaled_jacobian(&flat), 0.0);
+    }
+
+    #[test]
+    fn a_kind_of_cell_is_known_by_its_name() {
+        for c in [Cells::Hexes, Cells::Quads] {
+            assert_eq!(Cells::parse(c.key()), Some(c));
+        }
+        assert_eq!(Cells::parse("tets"), None);
     }
 
     #[test]

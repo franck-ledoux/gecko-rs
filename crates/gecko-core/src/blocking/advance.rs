@@ -24,8 +24,11 @@
 //! patterns here are where three folds of one kind meet: the corner of a
 //! box seen from outside, three corners, which gets a block of its own
 //! between the three edges' blocks; and seen from inside, three ends,
-//! whose three faces make one block. Where folds of different kinds meet
-//! nothing is laid yet.
+//! whose three faces make one block. Where two corners meet an end — the
+//! inside edge of an L, at the top and the bottom of it — one block fills
+//! the corner between them and the end's block, as GMDS's
+//! `PatternNode2Corner1End` does. Where folds of other kinds meet nothing
+//! is laid yet.
 
 use super::*;
 
@@ -58,6 +61,9 @@ pub struct Laid {
     /// Each set of paths laid between nodes where three of them meet: how
     /// the front folds there, how many edges, and how many such nodes.
     pub meets: Vec<(Fold, usize, usize)>,
+    /// Each set of corners and ends laid together: how many edges, and at
+    /// how many nodes two corners meet an end.
+    pub mixed: Vec<(usize, usize)>,
 }
 
 /// Where a node of the new layer comes from.
@@ -75,6 +81,20 @@ enum Made {
     Between(NodeId, u8),
     /// A reversal's node in the middle, straight out of the fold.
     Middle(NodeId),
+    /// Where two corners meet an end, the node out between the corners'
+    /// sides and away from the end: the diagonal both corners share.
+    Mixed(NodeId),
+}
+
+/// A node where two corners meet an end, and what its block stands on: the
+/// far nodes of its two corner edges, each with the face of that edge on
+/// the side away from the end, and the one on the end's side.
+#[derive(Clone, Debug)]
+struct Meeting {
+    node: NodeId,
+    corners: [NodeId; 2],
+    tops: [usize; 2],
+    walls: [usize; 2],
 }
 
 /// The pattern laid round one node of a loop.
@@ -344,6 +364,8 @@ impl Blocking {
             patterns,
             apexes,
             eaten,
+            mixed,
+            meetings,
         } = if toward.is_some() {
             plan_folds(&shape, &at)
         } else {
@@ -353,7 +375,26 @@ impl Blocking {
             outer: Vec::new(),
             loops,
             meets,
+            mixed,
         };
+        // Where two corners meet an end, the first nodes of the corners
+        // take the end's node for their side along it, and share one
+        // diagonal: names of the nodes made for them.
+        let mut alias: BTreeMap<Made, Made> = BTreeMap::new();
+        let met: BTreeMap<NodeId, usize> = meetings
+            .iter()
+            .enumerate()
+            .map(|(i, m)| (m.node, i))
+            .collect();
+        for m in &meetings {
+            for k in 0..2 {
+                let round = &rounds[&m.corners[k]];
+                let wall = round.side[&m.walls[k]];
+                alias.insert(Made::Side(m.corners[k], wall), Made::Ideal(m.node));
+                alias.insert(diagonal(m.corners[k], 0, 1), Made::Mixed(m.node));
+            }
+        }
+        let named = |m: Made| *alias.get(&m).unwrap_or(&m);
         // Where a node's block rises to: where it goes, or where the node
         // an end moved it onto does.
         let source = |node: NodeId| *moved.get(&node).unwrap_or(&node);
@@ -364,8 +405,11 @@ impl Blocking {
         // its nodes the same.
         let mut wanted: BTreeMap<Made, [f64; 3]> = BTreeMap::new();
         let next = |face: usize, node: NodeId| -> Made {
+            if met.contains_key(&node) {
+                return Made::Side(node, 0);
+            }
             if let Some(round) = rounds.get(&node) {
-                return Made::Side(node, round.side[&face]);
+                return named(Made::Side(node, round.side[&face]));
             }
             ideal(node)
         };
@@ -397,6 +441,9 @@ impl Blocking {
                 let p = at(*node);
                 let normals = &round.normals;
                 let mut put = |made: Made, way: [f64; 3]| -> Result<(), BlockingError> {
+                    if alias.contains_key(&made) {
+                        return Ok(());
+                    }
                     let there =
                         toward(p, way).ok_or(BlockingError::NoWayOut(self.node_name(*node)))?;
                     wanted.insert(made, there);
@@ -434,6 +481,41 @@ impl Blocking {
                     _ => {}
                 }
             }
+            // Where two corners meet an end: the end's node, out between
+            // the corners; the node out over the faces away from the end;
+            // and the corners' shared diagonal over the end's node.
+            for m in &meetings {
+                let v = m.node;
+                let p = at(v);
+                let mut up = [0.0; 3];
+                for face in &shape.node_faces[&v] {
+                    if !m.walls.contains(face) {
+                        up = sum(up, shape.normals[*face]);
+                    }
+                }
+                let up = unit(up).unwrap_or([0.0; 3]);
+                let mut along = [0.0; 3];
+                for c in m.corners {
+                    let q = at(c);
+                    along = sum(
+                        along,
+                        unit([0, 1, 2].map(|k| q[k] - p[k])).unwrap_or([0.0; 3]),
+                    );
+                }
+                let along = unit(along).unwrap_or([0.0; 3]);
+                let no_way = || BlockingError::NoWayOut(self.node_name(v));
+                // The end's node out between the two corners, not along the
+                // field: at the inside of a fold the field runs up its
+                // middle, and the end's block would lean over the corners'.
+                let end = toward(p, along).ok_or_else(no_way)?;
+                let over = toward(p, up).ok_or_else(no_way)?;
+                wanted.insert(Made::Ideal(v), end);
+                wanted.insert(Made::Side(v, 0), over);
+                // Over the end's node as the node over `v` is over `v`: the
+                // block is a prism of its bottom, which a diagonal reaching
+                // the level on its own would lean back from.
+                wanted.insert(Made::Mixed(v), [0, 1, 2].map(|k| over[k] + end[k] - p[k]));
+            }
         }
 
         let mark = self.corner_mark();
@@ -466,6 +548,15 @@ impl Blocking {
             ];
             blocks.push(self.emplace_block(corners, &mut known)?);
         }
+        let made: HashMap<Made, NodeId> = {
+            let mut all = made;
+            for (from, to) in &alias {
+                if let Some(id) = all.get(to).copied() {
+                    all.insert(*from, id);
+                }
+            }
+            all
+        };
         for (fold, [a, b], [f, g]) in &patterns {
             let (a, b, f, g) = (*a, *b, *f, *g);
             let hexes: Vec<[NodeId; 8]> = match fold {
@@ -563,6 +654,25 @@ impl Blocking {
             let hex = self.oriented(hex, &known);
             blocks.push(self.emplace_block(hex, &mut known)?);
         }
+        // Where two corners meet an end: the block on the end's block, in
+        // the corner between the two corners' first blocks.
+        for m in &meetings {
+            let v = m.node;
+            let [c0, c1] = m.corners;
+            let side = |c: NodeId, k: usize| made[&Made::Side(c, rounds[&c].side[&m.tops[k]])];
+            let hex = [
+                v,
+                c0,
+                made[&Made::Ideal(v)],
+                c1,
+                made[&Made::Side(v, 0)],
+                side(c0, 0),
+                made[&Made::Mixed(v)],
+                side(c1, 1),
+            ];
+            let hex = self.oriented(hex, &known);
+            blocks.push(self.emplace_block(hex, &mut known)?);
+        }
 
         // The next front: the faces of the new blocks made of new nodes only
         // and with nothing on their other side.
@@ -633,6 +743,8 @@ struct Plan {
     patterns: Vec<(Fold, [NodeId; 2], [usize; 2])>,
     apexes: Vec<(Fold, NodeId, [NodeId; 3])>,
     eaten: HashSet<usize>,
+    mixed: Vec<(usize, usize)>,
+    meetings: Vec<Meeting>,
 }
 
 /// The folded edges of a front, taken a connected set at a time, and what
@@ -681,17 +793,38 @@ fn plan_folds(shape: &Front, at: &impl Fn(NodeId) -> [f64; 3]) -> Plan {
             }
         }
         edges.sort_unstable();
-        if edges.iter().any(|e| folds[e] != fold) {
+        // How the front folds at a node: all its edges one way, or two
+        // corners and an end — the only mix laid.
+        let kind = |n: &NodeId| -> Option<Fold> {
+            let kinds: Vec<Fold> = through[n].iter().map(|e| folds[e]).collect();
+            if kinds.iter().all(|k| *k == kinds[0]) {
+                return Some(kinds[0]);
+            }
+            let corners = kinds.iter().filter(|k| **k == Fold::Corner).count();
+            let ends = kinds.iter().filter(|k| **k == Fold::End).count();
+            (corners == 2 && ends == 1).then_some(Fold::Side)
+        };
+        let mixed = edges.iter().any(|e| folds[e] != fold);
+        if nodes.iter().any(|n| kind(n).is_none())
+            || (mixed && edges.iter().any(|e| folds[e] == Fold::Reversal))
+        {
             continue;
         }
+        // Where three of one kind meet; and where two corners meet an end.
         let meet: Vec<NodeId> = nodes
             .iter()
             .copied()
-            .filter(|n| through[n].len() == 3)
+            .filter(|n| through[n].len() == 3 && kind(n) != Some(Fold::Side))
             .collect();
+        let crossing: Vec<NodeId> = nodes
+            .iter()
+            .copied()
+            .filter(|n| kind(n) == Some(Fold::Side))
+            .collect();
+        let three_ends = |n: &NodeId| through[n].len() == 3 && kind(n) == Some(Fold::End);
         if nodes.iter().any(|n| !matches!(through[n].len(), 2 | 3))
             || (fold == Fold::Reversal && !meet.is_empty())
-            || (meet.is_empty() && edges.len() <= 4)
+            || (meet.is_empty() && crossing.is_empty() && edges.len() <= 4)
         {
             continue;
         }
@@ -704,6 +837,10 @@ fn plan_folds(shape: &Front, at: &impl Fn(NodeId) -> [f64; 3]) -> Plan {
             None => true,
         };
         let mut apexes = Vec::new();
+        let mut meetings: Vec<Meeting> = Vec::new();
+        // The corner edges a meeting's block stands on, which get no block
+        // of their own.
+        let mut covered: HashSet<[NodeId; 2]> = HashSet::new();
         for node in &nodes {
             let cut = &through[node];
             let Some(side) = shape.sides(*node, cut) else {
@@ -711,10 +848,56 @@ fn plan_folds(shape: &Front, at: &impl Fn(NodeId) -> [f64; 3]) -> Plan {
                 break;
             };
             let ends: Vec<NodeId> = cut.iter().map(|e| far(*e, *node)).collect();
-            if cut.len() == 3 {
-                apexes.push((fold, *node, [ends[0], ends[1], ends[2]]));
+            let here = kind(node).expect("checked");
+            if here == Fold::Side {
+                // Two corners and an end: the end's two faces each alone
+                // on its side, and the corners' far nodes on paths of
+                // corners, two corners through each.
+                let end = *cut.iter().find(|e| folds[*e] == Fold::End).expect("an end");
+                let walls = &shape.edge_faces[&end];
+                let alone = |face: usize| side.values().filter(|l| **l == side[&face]).count() == 1;
+                if walls.len() != 2 || !walls.iter().all(|f| alone(*f)) {
+                    fits = false;
+                    break;
+                }
+                let mut corners = [*node; 2];
+                let mut tops = [0; 2];
+                let mut wall_of = [0; 2];
+                let mut k = 0;
+                for e in cut.iter().filter(|e| folds[*e] == Fold::Corner) {
+                    let c = far(*e, *node);
+                    let faces = &shape.edge_faces[e];
+                    let Some(&wall) = faces.iter().find(|f| walls.contains(f)) else {
+                        fits = false;
+                        break;
+                    };
+                    let top = if faces[0] == wall { faces[1] } else { faces[0] };
+                    if through[&c].len() != 2 || kind(&c) != Some(Fold::Corner) {
+                        fits = false;
+                        break;
+                    }
+                    corners[k] = c;
+                    tops[k] = top;
+                    wall_of[k] = wall;
+                    covered.insert(*e);
+                    k += 1;
+                }
+                if !fits || k != 2 || wall_of[0] == wall_of[1] {
+                    fits = false;
+                    break;
+                }
+                meetings.push(Meeting {
+                    node: *node,
+                    corners,
+                    tops,
+                    walls: wall_of,
+                });
+                continue;
             }
-            if fold == Fold::End {
+            if cut.len() == 3 {
+                apexes.push((here, *node, [ends[0], ends[1], ends[2]]));
+            }
+            if here == Fold::End {
                 // Merging needs the plainest of fronts: on a path, four
                 // faces round each node, and a node off the path on either
                 // side to move; where three meet, a face between each two.
@@ -729,10 +912,11 @@ fn plan_folds(shape: &Front, at: &impl Fn(NodeId) -> [f64; 3]) -> Plan {
                     fits = false;
                     break;
                 }
-                // A node next to where three meet goes where that one does.
+                // A node next to where three ends meet goes where that one
+                // does.
                 let mut to = *node;
                 for e in &ends {
-                    if through[e].len() == 3 {
+                    if three_ends(e) {
                         if to != *node || !move_to(*node, *e) {
                             fits = false;
                         }
@@ -763,38 +947,58 @@ fn plan_folds(shape: &Front, at: &impl Fn(NodeId) -> [f64; 3]) -> Plan {
             plan.push((
                 *node,
                 Round {
-                    fold,
+                    fold: here,
                     side,
                     normals,
                 },
             ));
         }
+        // A corner's node can start one meeting's corner, not two.
+        let starts: Vec<NodeId> = meetings.iter().flat_map(|m| m.corners).collect();
+        if starts.iter().collect::<BTreeSet<_>>().len() != starts.len() {
+            fits = false;
+        }
         // The faces the ends eat, each once: those of an edge, or, at an
-        // edge's node where three meet, those round that node.
+        // edge's node where three ends meet, those round that node.
         let mut eaten: HashSet<usize> = HashSet::new();
         let mut patterns = Vec::new();
         for edge in &edges {
             let faces = &shape.edge_faces[edge];
-            let at_meet = edge.iter().any(|n| through[n].len() == 3);
-            if fold != Fold::End || !at_meet {
-                patterns.push((fold, *edge, [faces[0], faces[1]]));
+            let at_meet = edge.iter().any(three_ends);
+            if covered.contains(edge) {
+                continue;
+            }
+            if folds[edge] != Fold::End || !at_meet {
+                patterns.push((folds[edge], *edge, [faces[0], faces[1]]));
             }
         }
-        if fold == Fold::End {
+        if edges.iter().any(|e| folds[e] == Fold::End) {
             let mut eat = |face: usize| eaten.insert(face);
-            for (_, _, [f, g]) in &patterns {
-                fits &= eat(*f) && eat(*g);
+            for (f, _, [a, b]) in &patterns {
+                if *f == Fold::End {
+                    fits &= eat(*a) && eat(*b);
+                }
             }
-            for (_, v, _) in &apexes {
-                for face in &shape.node_faces[v] {
-                    fits &= eat(*face);
+            for (f, v, _) in &apexes {
+                if *f == Fold::End {
+                    for face in &shape.node_faces[v] {
+                        fits &= eat(*face);
+                    }
                 }
             }
             // Every face round an end's node is eaten, and nothing is laid
             // on the node: else something would rise from it.
             fits &= nodes
                 .iter()
+                .filter(|n| kind(n) == Some(Fold::End))
                 .all(|n| shape.node_faces[n].iter().all(|f| eaten.contains(f)));
+            // A corner's face is never eaten but the wall of a meeting.
+            let walls: HashSet<usize> = meetings.iter().flat_map(|m| m.walls).collect();
+            fits &= plan.iter().all(|(n, _)| {
+                shape.node_faces[n]
+                    .iter()
+                    .all(|f| !eaten.contains(f) || walls.contains(f))
+            });
         }
         let mut uses: HashSet<NodeId> = nodes.iter().copied().collect();
         uses.extend(moves.keys().copied());
@@ -802,7 +1006,9 @@ fn plan_folds(shape: &Front, at: &impl Fn(NodeId) -> [f64; 3]) -> Plan {
             continue;
         }
         taken.extend(uses);
-        if apexes.is_empty() {
+        if !meetings.is_empty() {
+            out.mixed.push((edges.len(), meetings.len()));
+        } else if apexes.is_empty() {
             out.loops.push((fold, edges.len()));
         } else {
             out.meets.push((fold, edges.len(), apexes.len()));
@@ -811,6 +1017,7 @@ fn plan_folds(shape: &Front, at: &impl Fn(NodeId) -> [f64; 3]) -> Plan {
         out.apexes.extend(apexes);
         out.eaten.extend(eaten);
         out.rounds.extend(plan);
+        out.meetings.extend(meetings);
         out.moved.extend(moves);
     }
     out

@@ -521,12 +521,32 @@ pub fn render(scene: &Scene, options: &Options) -> Picture {
         if show.mesh {
             let (quads, cells) =
                 mesh.skin_cells_of(|h| kept(&mesh.hexes[h].map(|n| mesh.points[n as usize])));
-            for (q, h) in quads.iter().zip(&cells) {
-                let p = q.map(|n| mesh.points[n as usize]);
+            let mut drawn: Vec<([u32; 4], [u8; 3])> = quads
+                .iter()
+                .zip(&cells)
+                .map(|(q, h)| {
+                    let color = match options.mesh_color {
+                        Coloring::Quality => quality_color(quality[*h]),
+                        Coloring::Block => palette(mesh.blocks[*h].get().unwrap_or(0) as i32),
+                    };
+                    (*q, color)
+                })
+                .collect();
+            // The quadrangles of the faces that bound no block, colored by
+            // their own scaled Jacobian, or by their face.
+            let loose = mesh.quad_metric(gecko_core::Metric::ScaledJacobian);
+            for (q, quad) in mesh.quads.iter().enumerate() {
+                if !kept(&quad.map(|n| mesh.points[n as usize])) {
+                    continue;
+                }
                 let color = match options.mesh_color {
-                    Coloring::Quality => quality_color(quality[*h]),
-                    Coloring::Block => palette(mesh.blocks[*h].get().unwrap_or(0) as i32),
+                    Coloring::Quality => quality_color(loose[q]),
+                    Coloring::Block => palette(mesh.quad_faces[q].get().unwrap_or(0) as i32),
                 };
+                drawn.push((*quad, color));
+            }
+            for (q, color) in drawn {
+                let p = q.map(|n| mesh.points[n as usize]);
                 opaque.push(Tri {
                     p: [p[0], p[1], p[2]],
                     color,

@@ -661,3 +661,204 @@ fn a_stepwise_smoothing_ends_with_its_round_when_anything_else_comes() {
         .script()
         .contains("gecko.smooth_mesh{ rounds = 1, share = 0.5 }"));
 }
+
+/// A quadrangle bounding no block, laid down by itself: a surface blocking.
+fn add_face(s: &mut Session, corners: [[f64; 3]; 4]) {
+    let command: Command = serde_json::from_value(serde_json::json!({
+        "op": "add_face",
+        "corners": corners,
+    }))
+    .unwrap();
+    s.apply(command).unwrap();
+}
+
+#[test]
+fn a_face_that_bounds_no_block_is_meshed_into_quadrangles() {
+    use gecko_cmd::Cells;
+    // A face by itself, two by one: a surface blocking's mesh is all
+    // quadrangles, and its quality is read of them.
+    let mut s = Session::new().unwrap();
+    add_face(
+        &mut s,
+        [
+            [0.0, 0.0, 0.0],
+            [2.0, 0.0, 0.0],
+            [2.0, 1.0, 0.0],
+            [0.0, 1.0, 0.0],
+        ],
+    );
+    let out = s.apply(Command::Mesh { segments: 4 }).unwrap();
+    assert_eq!(
+        out.message,
+        "meshed — 25 nodes, 0 hexahedra, 16 quadrangles; min scaled Jacobian 1.00"
+    );
+    assert_eq!(mesh(&s)["quads"], 16);
+
+    // Read of the quadrangles without being asked: there is nothing else.
+    let q: serde_json::Value = serde_json::from_str(&s.quality_json_named("")).unwrap();
+    assert_eq!(q["of"], "quads");
+    assert_eq!(q["cells"], 16);
+    assert_eq!(q["min"], 1.0);
+    assert_eq!(q["inverted"], 0);
+    let a: serde_json::Value =
+        serde_json::from_str(&s.quality_json_named("aspect_ratio,quads")).unwrap();
+    // Each quadrangle is half a unit by a quarter.
+    assert!((a["max"].as_f64().unwrap() - 2.0).abs() < 1e-12, "{a}");
+    assert!(a["worst"]["face"].is_u64(), "{a}");
+    let wrong: serde_json::Value =
+        serde_json::from_str(&s.quality_json_named("skewness,tets")).unwrap();
+    assert!(wrong["error"].as_str().unwrap().contains("tets"), "{wrong}");
+
+    // Drawn: every quadrangle in the skin, none of them of a block.
+    let bytes = s.mesh_buffer();
+    let count = |at: usize| u32::from_le_bytes(bytes[at..at + 4].try_into().unwrap()) as usize;
+    assert_eq!((count(32), count(36)), (25, 16));
+    // And picked out by a bar of the histogram, one quadrangle each.
+    let picked = s.cells_buffer_of(Cells::Quads, Metric::ScaledJacobian, 0.9, f64::INFINITY);
+    assert_eq!(u32::from_le_bytes(picked[36..40].try_into().unwrap()), 16);
+
+    // Written out as VTK quadrangles, with the face each came out of.
+    let vtk = s.mesh_vtk().unwrap();
+    assert!(vtk.contains("CELLS 16 80"), "{vtk}");
+    assert!(vtk.contains("\n9\n"), "a VTK_QUAD");
+    assert!(vtk.contains("SCALARS face int 1"));
+}
+
+#[test]
+fn a_sheet_beside_the_blocks_is_meshed_with_them_and_measured_apart() {
+    use gecko_cmd::Cells;
+    let mut s = cube();
+    // Standing clear of the cube, a quarter turn off square so its
+    // quadrangles are worse than the cube's hexahedra.
+    add_face(
+        &mut s,
+        [
+            [2.0, 0.0, 0.0],
+            [3.0, 0.0, 0.0],
+            [3.5, 1.0, 0.0],
+            [2.5, 1.0, 0.0],
+        ],
+    );
+    s.apply(Command::Mesh { segments: 2 }).unwrap();
+    assert_eq!(mesh(&s)["hexes"], 8);
+    assert_eq!(mesh(&s)["quads"], 4);
+
+    // The hexahedra unless the quadrangles are asked for.
+    let hexes: serde_json::Value = serde_json::from_str(&s.quality_json_named("")).unwrap();
+    assert_eq!(
+        (hexes["of"].as_str(), hexes["cells"].as_u64()),
+        (Some("hexes"), Some(8))
+    );
+    let quads: serde_json::Value =
+        serde_json::from_str(&s.quality_json_of(Cells::Quads, Metric::ScaledJacobian)).unwrap();
+    assert_eq!(quads["cells"], 4);
+    // Leaning over by half its height: sin of the angle between its sides.
+    let lean = 1.0 / 1.25f64.sqrt();
+    assert!(
+        (quads["min"].as_f64().unwrap() - lean).abs() < 1e-9,
+        "{quads}"
+    );
+    assert_eq!(hexes["min"], 1.0);
+
+    // The skin: the cube's 24 outer quadrangles, then the sheet's 4,
+    // whose scores follow the cube's.
+    let bytes = s.mesh_buffer();
+    let count = |at: usize| u32::from_le_bytes(bytes[at..at + 4].try_into().unwrap()) as usize;
+    assert_eq!(count(36), 28);
+    let scores = s.skin_scores(Metric::ScaledJacobian);
+    assert_eq!(scores.len(), 28 * 4);
+    let last = f32::from_le_bytes(scores[27 * 4..].try_into().unwrap());
+    assert!((f64::from(last) - lean).abs() < 1e-6, "{last}");
+
+    // A smoothing of the mesh leaves this sheet where it is: its rim
+    // follows nothing and holds its shape, and a parallelogram cut evenly
+    // has its middle node where the squares want it already. Read off the
+    // buffer of its quadrangles, positions and all.
+    let sheet = |s: &Session| {
+        s.cells_buffer_of(
+            Cells::Quads,
+            Metric::ScaledJacobian,
+            f64::NEG_INFINITY,
+            f64::INFINITY,
+        )
+    };
+    let before = sheet(&s);
+    s.apply(Command::SmoothMesh {
+        rounds: 3,
+        share: 0.5,
+        stepwise: false,
+    })
+    .unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(sheet(&s), before);
+}
+
+#[test]
+fn smoothing_the_mesh_squares_up_the_quadrangles_of_a_sheet() {
+    // A face by itself, one side four times the height of the other: its
+    // nodes inside move, towards squarer quadrangles, and those of its rim
+    // stay — they follow nothing, and are its outline.
+    let mut s = Session::new().unwrap();
+    add_face(
+        &mut s,
+        [
+            [0.0, 0.0, 0.0],
+            [4.0, 0.0, 0.0],
+            [4.0, 4.0, 0.0],
+            [0.0, 1.0, 0.0],
+        ],
+    );
+    s.apply(Command::Mesh { segments: 4 }).unwrap();
+    let quality = |s: &Session, metric: &str| -> serde_json::Value {
+        serde_json::from_str(&s.quality_json_named(&format!("{metric},quads"))).unwrap()
+    };
+    // The nodes, one line each, off the VTK file.
+    let nodes = |s: &Session| -> Vec<String> {
+        let vtk = s.mesh_vtk().unwrap();
+        vtk.lines()
+            .skip_while(|l| !l.starts_with("POINTS"))
+            .skip(1)
+            .take_while(|l| !l.is_empty())
+            .map(str::to_string)
+            .collect()
+    };
+    let before = quality(&s, "scaled_jacobian");
+    let points_before = nodes(&s);
+    let out = s
+        .apply(Command::SmoothMesh {
+            rounds: 20,
+            share: 0.5,
+            stepwise: false,
+        })
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert!(out.message.starts_with("mesh smoothed"), "{}", out.message);
+    let after = quality(&s, "scaled_jacobian");
+    // No worse at the worst: the worst corner is at the rim, which holds.
+    assert!(
+        after["min"].as_f64().unwrap() >= before["min"].as_f64().unwrap() - 1e-12,
+        "{before} then {after}"
+    );
+    // Nothing folded, and the face kept its outline: every node still in
+    // the plane, and the rim's nodes where they were.
+    assert_eq!(after["inverted"], 0);
+    let points_after = nodes(&s);
+    assert_eq!(points_before.len(), points_after.len());
+    let xyz = |l: &str| -> Vec<f64> { l.split_whitespace().map(|v| v.parse().unwrap()).collect() };
+    let on_rim = |p: &[f64]| {
+        let (x, y) = (p[0], p[1]);
+        x.abs() < 1e-9
+            || (x - 4.0).abs() < 1e-9
+            || y.abs() < 1e-9
+            || (y - (1.0 + 0.75 * x)).abs() < 1e-9
+    };
+    let mut moved = 0;
+    for (a, b) in points_before.iter().zip(&points_after) {
+        let (a, b) = (xyz(a), xyz(b));
+        assert!(b[2].abs() < 1e-12, "out of the plane: {b:?}");
+        if on_rim(&a) {
+            assert_eq!(a, b, "a node of the rim moved");
+        } else if a != b {
+            moved += 1;
+        }
+    }
+    assert!(moved > 0, "nothing inside moved");
+}

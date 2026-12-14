@@ -14,7 +14,14 @@ import {
   decodeView,
   type MeshView,
 } from "./decode";
-import type { Fidelity, Metric, Quality, Stats, SymmetryPlane } from "./kernel";
+import type {
+  Cells,
+  Fidelity,
+  Metric,
+  Quality,
+  Stats,
+  SymmetryPlane,
+} from "./kernel";
 import { initKernel, WasmKernel } from "./kernel-wasm";
 import {
   Viewer,
@@ -119,6 +126,9 @@ async function boot() {
   let patchIds = new Set<number>();
   /** The cells in no group at all, under a name no group can have. */
   const UNGROUPED = "";
+  /** Hidden too: the entities of the geometry in no group. No group can be
+   *  called this, names being trimmed. */
+  const UNGROUPED_GEOMETRY = " geometry";
   const isPatch = (pick: { block: number }) => patchIds.has(pick.block);
   let revision = 0;
   /** The geometry this tab has drawn. Compared with the kernel's, which is
@@ -541,11 +551,13 @@ async function boot() {
     const all = kernel.groups();
     const ungrouped =
       `<label class="check"><input type="checkbox" data-test="ungrouped-visible"` +
-      `${hiddenGroups.has(UNGROUPED) ? "" : " checked"} /> blocks in no group</label>`;
+      `${hiddenGroups.has(UNGROUPED) ? "" : " checked"} /> blocks in no group</label>` +
+      `<label class="check"><input type="checkbox" data-test="ungrouped-geometry-visible"` +
+      `${hiddenGroups.has(UNGROUPED_GEOMETRY) ? "" : " checked"} /> geometry in no group</label>`;
     $("groups").innerHTML =
       (all.length === 0
         ? `<p class="aside">No groups yet. Select faces — each click names its block —` +
-          ` and make one below.</p>`
+          ` or surfaces, curves and corners of the geometry, and make one below.</p>`
         : all
             .map((g) => {
               const shown = !hiddenGroups.has(g.name);
@@ -556,8 +568,8 @@ async function boot() {
                 `${shown ? " checked" : ""} title="draw this group" /></label>` +
                 `<i class="swatch" style="background:${colorForId(g.bit, FAMILY.groups)}"></i>` +
                 `<input class="group-name" data-test="group-name" value="${escaped(g.name)}" />` +
-                `<button data-test="group-add" title="put the selected blocks in">+</button>` +
-                `<button data-test="group-take" title="take the selected blocks out">−</button>` +
+                `<button data-test="group-add" title="put the selected blocks, and entities of the geometry, in">+</button>` +
+                `<button data-test="group-take" title="take the selected blocks, and entities of the geometry, out">−</button>` +
                 `<button data-test="group-drop" title="forget this group">×</button>` +
                 `</div>` +
                 // What the row could not say in a line of boxes: how many
@@ -567,6 +579,9 @@ async function boot() {
                 `<span data-test="group-blocks">${g.blocks}</span> block${
                   g.blocks === 1 ? "" : "s"
                 }` +
+                (g.entities?.length
+                  ? `, <span data-test="group-entities">${g.entities.length}</span> of the geometry`
+                  : "") +
                 `<label class="check"><input type="checkbox" data-test="group-written"` +
                 `${g.written ? " checked" : ""} /> in the mesh</label>` +
                 `</div>` +
@@ -608,10 +623,20 @@ async function boot() {
         void send({ op: "group", name, blocks: [], written }).then(after);
       });
       find("group-add").addEventListener("click", () => {
-        void send({ op: "group", name, blocks: chosenBlocks() }).then(after);
+        void send({
+          op: "group",
+          name,
+          blocks: chosenBlocks(),
+          ...chosenEntities(),
+        }).then(after);
       });
       find("group-take").addEventListener("click", () => {
-        void send({ op: "ungroup", name, blocks: chosenBlocks() }).then(after);
+        void send({
+          op: "ungroup",
+          name,
+          blocks: chosenBlocks(),
+          ...chosenEntities(),
+        }).then(after);
       });
       find("group-drop").addEventListener("click", () => {
         void send({ op: "drop_group", name }).then(after);
@@ -627,6 +652,18 @@ async function boot() {
         savePrefs(prefs);
         lookAtGroups();
       });
+    $("groups")
+      .querySelector<HTMLInputElement>(
+        '[data-test="ungrouped-geometry-visible"]',
+      )!
+      .addEventListener("change", (e) => {
+        if ((e.target as HTMLInputElement).checked)
+          hiddenGroups.delete(UNGROUPED_GEOMETRY);
+        else hiddenGroups.add(UNGROUPED_GEOMETRY);
+        prefs.hiddenGroups = [...hiddenGroups];
+        savePrefs(prefs);
+        lookAtGroups();
+      });
     $("group-make").addEventListener("click", () => {
       const field = $<HTMLInputElement>("group-new");
       const name = field.value.trim();
@@ -635,7 +672,12 @@ async function boot() {
         return;
       }
       field.value = "";
-      void send({ op: "group", name, blocks: chosenBlocks() }).then(after);
+      void send({
+        op: "group",
+        name,
+        blocks: chosenBlocks(),
+        ...chosenEntities(),
+      }).then(after);
     });
   }
 
@@ -656,15 +698,37 @@ async function boot() {
     return [...seen].filter((b) => !patchIds.has(b));
   }
 
+  /** The entities of the geometry selected, by kind, for a group. */
+  function chosenEntities(): {
+    surfaces?: number[];
+    curves?: number[];
+    corners?: number[];
+  } {
+    const picked = viewer.geomSelection;
+    const of = (dim: number) =>
+      picked.filter((s) => s.dim === dim).map((s) => s.tag);
+    const out: { surfaces?: number[]; curves?: number[]; corners?: number[] } =
+      {};
+    if (of(2).length) out.surfaces = of(2);
+    if (of(1).length) out.curves = of(1);
+    if (of(0).length) out.corners = of(0);
+    return out;
+  }
+
   /** Tell the viewer which groups are being looked at. */
   function lookAtGroups() {
     let lo = 0;
     let hi = 0;
+    const grouped = new Set<string>();
+    const shown = new Set<string>();
     for (const g of kernel.groups()) {
+      for (const e of g.entities ?? []) grouped.add(`${e.dim}:${e.tag}`);
       if (hiddenGroups.has(g.name)) continue;
+      for (const e of g.entities ?? []) shown.add(`${e.dim}:${e.tag}`);
       if (g.bit < 32) lo |= 1 << g.bit;
       else hi |= 1 << (g.bit - 32);
     }
+    viewer.showGeometry(grouped, shown, !hiddenGroups.has(UNGROUPED_GEOMETRY));
     viewer.showGroups(lo >>> 0, hi >>> 0, !hiddenGroups.has(UNGROUPED));
     sayFiltered();
   }
@@ -685,14 +749,19 @@ async function boot() {
       .groups()
       .filter((g) => hiddenGroups.has(g.name)).length;
     const loose = hiddenGroups.has(UNGROUPED);
+    const looseGeometry = hiddenGroups.has(UNGROUPED_GEOMETRY);
     const { shown, all } = viewer.filtered;
-    if ((groups === 0 && !loose) || all === 0) {
+    if (
+      (groups === 0 && !loose && !looseGeometry) ||
+      (all === 0 && !looseGeometry)
+    ) {
       $("filtered").textContent = "";
       return;
     }
     const what = [
       groups > 0 ? `${groups} group${groups > 1 ? "s" : ""}` : "",
       loose ? "blocks in no group" : "",
+      looseGeometry ? "geometry in no group" : "",
     ]
       .filter(Boolean)
       .join(" and ");
@@ -727,6 +796,10 @@ async function boot() {
    *  place; and each metric's own threshold. Kept across redraws of the
    *  drawer, as the drawer's other settings are. */
   let qualityMetric: Metric = "scaled_jacobian";
+  /** Which cells the figures are of: the hexahedra of the blocks, or the
+   *  quadrangles of the faces that bound no block. Whichever the mesh has
+   *  when it has only one kind. */
+  let qualityCells: Cells = "hexes";
   let qualityShown: "threshold" | number | null = null;
   const qualityLimit: Record<Metric, number> = {
     scaled_jacobian: 0.3,
@@ -952,7 +1025,14 @@ async function boot() {
 
   function refreshQuality(cells = true) {
     const box = document.getElementById("mesh-quality");
-    const q = kernel.quality(qualityMetric);
+    let q = kernel.quality(qualityMetric, qualityCells);
+    // A mesh with none of the kind asked for, and some of the other: the
+    // other, rather than an empty panel — a surface blocking's mesh is all
+    // quadrangles.
+    if (q && !q.cells && (q.hexes || q.quads)) {
+      qualityCells = q.hexes ? "hexes" : "quads";
+      q = kernel.quality(qualityMetric, qualityCells);
+    }
     if (!q || !q.cells) {
       if (box) box.innerHTML = "";
       if (cells) viewer.setBadCells(null);
@@ -975,8 +1055,11 @@ async function boot() {
             : null;
       viewer.setBadCells(
         range
-          ? decodeMesh(kernel.cellsIn(qualityMetric, range[0], range[1]))
+          ? decodeMesh(
+              kernel.cellsIn(qualityCells, qualityMetric, range[0], range[1]),
+            )
           : null,
+        qualityCells === "quads" ? 1 : 6,
       );
     }
     if (!box) return;
@@ -1038,7 +1121,23 @@ async function boot() {
       )
       .join("");
     const span = QUALITY_RANGE[qualityMetric];
+    // Asked only when there is a choice: a mesh of blocks alone, or of
+    // faces alone, has one kind of cell.
+    const kinds =
+      q.hexes && q.quads
+        ? `<label class="slider"><span>cells</span>` +
+          `<select data-test="quality-cells">` +
+          (["hexes", "quads"] as Cells[])
+            .map(
+              (c) =>
+                `<option value="${c}"${c === qualityCells ? " selected" : ""}>` +
+                `${c === "hexes" ? `hexahedra (${q.hexes})` : `quadrangles (${q.quads})`}</option>`,
+            )
+            .join("") +
+          `</select></label>`
+        : "";
     box.innerHTML =
+      kinds +
       `<label class="slider"><span>metric</span>` +
       `<select data-test="quality-metric">${options}</select></label>` +
       `<div class="quality-head" data-test="quality-summary">` +
@@ -1072,6 +1171,14 @@ async function boot() {
         viewer.setMesh(meshView());
         refreshQuality();
       });
+    box
+      .querySelector<HTMLSelectElement>('[data-test="quality-cells"]')
+      ?.addEventListener("change", (e) => {
+        qualityCells = (e.target as HTMLSelectElement).value as Cells;
+        // A bar of one kind's histogram is not a bar of the other's.
+        if (typeof qualityShown === "number") qualityShown = null;
+        refreshQuality();
+      });
     box.querySelectorAll<HTMLButtonElement>(".histogram .bar").forEach((bar) =>
       bar.addEventListener("click", () => {
         const i = Number(bar.dataset.bin);
@@ -1100,7 +1207,10 @@ async function boot() {
       if (!q.worst) return;
       viewer.frameOn(q.worst.center, q.worst.size);
       say(
-        `worst ${q.label} ${figure(q.worst.value)}, in block ${q.worst.block}`,
+        `worst ${q.label} ${figure(q.worst.value)}, ` +
+          (q.worst.face !== undefined
+            ? `a quadrangle of face ${q.worst.face}`
+            : `in block ${q.worst.block}`),
       );
     });
     box
@@ -2887,6 +2997,48 @@ async function boot() {
     await refresh();
   }
 
+  /** Block each picked surface along its cross field: its singularities,
+   *  the lines of the field from them, and the quadrangles those cut it
+   *  into, each laid as a face — one step of undo a surface. */
+  async function frameFieldBlocking() {
+    const surfaces = viewer.geomSelection.filter((s) => s.dim === 2);
+    if (surfaces.length === 0) {
+      say("pick a surface first — press M and click one");
+      return;
+    }
+    const said: string[] = [];
+    let laid = false;
+    for (const s of surfaces) {
+      const reply = await send({ op: "frame_field_blocking", surface: s.tag });
+      said.push(reply.message);
+      laid ||= reply.ok;
+    }
+    message = said.join(" · ");
+    if (laid) viewer.selectGeom([]);
+    showVerbs();
+    await refresh();
+  }
+
+  /** The surface whose cross field is shown, if one is. */
+  let crossFieldOf: number | null = null;
+
+  /** Show the cross field of the picked surface, or, asked again for the
+   *  same one or with none picked, stop showing it. */
+  async function toggleCrossField() {
+    const surface = viewer.geomSelection.find((s) => s.dim === 2);
+    const wanted =
+      surface !== undefined && surface.tag !== crossFieldOf
+        ? surface.tag
+        : null;
+    const reply = await send(
+      wanted === null
+        ? { op: "show_cross_field" }
+        : { op: "show_cross_field", surface: wanted },
+    );
+    if (reply.ok) crossFieldOf = wanted;
+    after(reply);
+  }
+
   /**
    * Smooth the blocking: every block towards a cube — square corners, even
    * spacing — as far as what the nodes follow allows; or, with the other
@@ -3439,14 +3591,20 @@ async function boot() {
       );
       return;
     }
+    // Every face of a patch picked, not the first alone; one step.
+    const patches = [
+      ...new Set(viewer.selection.filter((p) => isPatch(p)).map((p) => p.face)),
+    ];
     const command =
       edge !== null
         ? { op: "remove_sheet", edge }
         : blocks.length
           ? { op: "remove_blocks", blocks }
-          : first === undefined
-            ? null
-            : { op: "remove_face", face: first.face };
+          : patches.length > 1
+            ? { op: "remove_faces", faces: patches }
+            : first === undefined
+              ? null
+              : { op: "remove_face", face: first.face };
     if (!command) return;
     const reply = await send(command);
     clearSelection();
@@ -4117,6 +4275,9 @@ async function boot() {
       (stats.mesh.hexes === undefined
         ? ""
         : `<span><b data-test="mesh-hexes">${stats.mesh.hexes}</b> hexahedra</span>`) +
+      (stats.mesh.quads
+        ? `<span><b data-test="mesh-quads">${stats.mesh.quads}</b> quadrangles</span>`
+        : "") +
       "";
     $("status").textContent = message;
     revision++;
@@ -4353,6 +4514,8 @@ async function boot() {
     smooth,
     "smooth-mesh": smoothMesh,
     "face-on-surface": faceOnSurface,
+    "frame-field": frameFieldBlocking,
+    "cross-field": toggleCrossField,
     "remove-chord": removeChord,
     "collapse-chord": collapseChord,
     "pillow-chord": pillowChord,
@@ -4772,7 +4935,7 @@ async function boot() {
     nodeScreen: (name: number) => viewer.nodeScreen(name),
     /** The kernel's quality figures under a metric, and how many of the
      *  cells picked are drawn. */
-    quality: (metric?: Metric) => kernel.quality(metric),
+    quality: (metric?: Metric, cells?: Cells) => kernel.quality(metric, cells),
     badCellsDrawn: () => viewer.badCount,
     skinScores: () => Array.from(viewer.skinScores ?? []),
     missedDrawn: () => viewer.missedCount,

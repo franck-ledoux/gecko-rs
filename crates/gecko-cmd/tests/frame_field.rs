@@ -1,0 +1,295 @@
+//! A surface blocked along its cross field, and the field shown.
+
+use gecko_cmd::{Command, Session};
+
+fn loaded(name: &str) -> Session {
+    let path = format!(
+        "{}/../gecko-geom/tests/data/{name}",
+        env!("CARGO_MANIFEST_DIR")
+    );
+    let mut s = Session::new().unwrap();
+    s.apply(Command::LoadGeometry {
+        msh: std::fs::read_to_string(path).unwrap(),
+        name: name.to_string(),
+    })
+    .expect("a geometry");
+    s
+}
+
+fn json(text: String) -> serde_json::Value {
+    serde_json::from_str(&text).unwrap()
+}
+
+#[test]
+fn a_disk_is_blocked_into_five_faces_on_what_they_lie_on() {
+    let mut s = loaded("frame_disk.msh");
+    let out = s
+        .apply(Command::FrameFieldBlocking { surface: 1 })
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert!(out.message.contains("5 faces, 8 nodes"), "{}", out.message);
+    assert!(
+        out.message
+            .contains("4 singularities of three and 0 of five"),
+        "{}",
+        out.message
+    );
+    assert!(s.script().contains("gecko.frame_field_blocking(1)"));
+
+    // Every face on the surface; the nodes on the rim on its curves, the
+    // four inside on the surface; the sides along the rim on curves.
+    let faces = json(s.faces_json());
+    let faces = faces.as_array().unwrap();
+    assert_eq!(faces.len(), 5);
+    let nodes = json(s.nodes_json());
+    let on_surface = nodes
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|n| n["on"]["dim"] == 2)
+        .count();
+    let on_curves = nodes
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|n| n["on"]["dim"] == 1)
+        .count();
+    assert_eq!((on_surface, on_curves), (4, 4), "{nodes}");
+    let edges = json(s.edges_json());
+    let along = edges
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|e| e["on"]["dim"] == 1)
+        .count();
+    assert_eq!(along, 4, "{edges}");
+
+    // Meshed as a sheet: five faces of sixteen quadrangles, on the disk.
+    let meshed = s.apply(Command::Mesh { segments: 4 }).unwrap();
+    assert!(
+        meshed.message.contains("80 quadrangles"),
+        "{}",
+        meshed.message
+    );
+    let q = json(s.quality_json_named("scaled_jacobian,quads"));
+    assert_eq!(q["inverted"], 0, "{q}");
+
+    // One step of undo takes it all away.
+    s.apply(Command::Undo).unwrap();
+    assert_eq!(json(s.faces_json()).as_array().unwrap().len(), 0);
+}
+
+#[test]
+fn the_field_is_shown_and_hidden_and_not_scripted() {
+    let mut s = loaded("frame_octant.msh");
+    let out = s
+        .apply(Command::ShowCrossField { surface: Some(1) })
+        .unwrap();
+    assert!(
+        out.message.contains("1 singularity of three and 0 of five"),
+        "{}",
+        out.message
+    );
+    assert!(out.message.contains("3 quadrangles"), "{}", out.message);
+    let shown = json(s.overlays_json());
+    let field = shown["overlays"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|o| o["id"] == "cross-field-1")
+        .expect("the field drawn")
+        .clone();
+    assert!(field["lines"].as_array().unwrap().len() > 100);
+    // Its singularity, four triangles; its three lines, over the top.
+    assert_eq!(field["triangles"].as_array().unwrap().len(), 4 * 9);
+    assert!(!field["threads"].as_array().unwrap().is_empty());
+    assert!(!s.script().contains("cross_field"));
+
+    s.apply(Command::ShowCrossField { surface: None }).unwrap();
+    let shown = json(s.overlays_json());
+    assert!(shown["overlays"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .all(|o| o["id"] != "cross-field-1"));
+}
+
+#[test]
+fn what_cannot_be_done_is_said_and_nothing_changes() {
+    let mut s = loaded("frame_square.msh");
+    let e = s
+        .apply(Command::FrameFieldBlocking { surface: 9 })
+        .unwrap_err();
+    assert!(e.to_string().contains("no surface is tagged 9"), "{e}");
+    assert_eq!(json(s.faces_json()).as_array().unwrap().len(), 0);
+    let mut empty = Session::new().unwrap();
+    assert!(empty
+        .apply(Command::FrameFieldBlocking { surface: 1 })
+        .is_err());
+}
+
+#[test]
+fn a_surface_next_to_one_blocked_already_shares_its_sides() {
+    // An ell, and a square glued to its left side. The ell's line from
+    // its inside corner ends half way up the side they share; the square,
+    // blocked after it, has to cut itself there too, though its own field
+    // has nothing to say there, and use the ell's nodes and edges.
+    let mut s = loaded("frame_ell_square.msh");
+    let ell = s
+        .apply(Command::FrameFieldBlocking { surface: 1 })
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert!(ell.message.contains("3 faces, 8 nodes"), "{}", ell.message);
+    let square = s
+        .apply(Command::FrameFieldBlocking { surface: 2 })
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert!(square.message.contains("2 faces"), "{}", square.message);
+    assert!(
+        square
+            .message
+            .contains("2 of them shared with the blocks already next to it"),
+        "{}",
+        square.message
+    );
+    // Eight nodes of the ell's and three new ones, and one sheet of five
+    // faces: 11 - 15 + 5 = 1. Laid apart, the two would have a seam of
+    // two more edges, or of more nodes.
+    assert_eq!(json(s.nodes_json()).as_array().unwrap().len(), 11);
+    assert_eq!(json(s.edges_json()).as_array().unwrap().len(), 15);
+    assert_eq!(json(s.faces_json()).as_array().unwrap().len(), 5);
+
+    // Meshed, the two are one sheet, with no seam.
+    let meshed = s.apply(Command::Mesh { segments: 4 }).unwrap();
+    assert!(
+        meshed.message.contains("80 quadrangles"),
+        "{}",
+        meshed.message
+    );
+    let q = json(s.quality_json_named("scaled_jacobian,quads"));
+    assert_eq!(q["inverted"], 0, "{q}");
+}
+
+#[test]
+fn a_surface_that_cannot_match_the_blocks_next_to_it_says_so() {
+    // The square first: one face, its side along the ell one edge. The
+    // ell's line from its inside corner comes to the middle of that edge,
+    // and the ell cannot be cut into quadrangles whose sides are it whole.
+    let mut s = loaded("frame_ell_square.msh");
+    s.apply(Command::FrameFieldBlocking { surface: 2 })
+        .unwrap_or_else(|e| panic!("{e}"));
+    let e = s
+        .apply(Command::FrameFieldBlocking { surface: 1 })
+        .unwrap_err();
+    assert!(e.to_string().contains("surface 1"), "{e}");
+    assert_eq!(json(s.faces_json()).as_array().unwrap().len(), 1);
+}
+
+#[test]
+fn a_composite_surface_is_blocked_whole() {
+    // The ell and the square merged into one surface, a bigger ell: blocked
+    // as one, asked for by either piece. The curve between them is inside
+    // it now, and the line from the inside corner runs across it, to the
+    // far side; no node is on it.
+    let mut s = loaded("frame_ell_square.msh");
+    s.apply(Command::Merge {
+        dim: 2,
+        tags: vec![1, 2],
+    })
+    .unwrap();
+    let out = s
+        .apply(Command::FrameFieldBlocking { surface: 2 })
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert!(out.message.contains("3 faces, 8 nodes"), "{}", out.message);
+    let faces = json(s.faces_json());
+    let faces = faces.as_array().unwrap();
+    assert_eq!(faces.len(), 3);
+    let merged = &faces[0]["on"]["tag"];
+    assert!(merged.as_i64().unwrap() < 0, "{merged}");
+    assert!(faces.iter().all(|f| &f["on"]["tag"] == merged));
+    let nodes = json(s.nodes_json());
+    for n in nodes.as_array().unwrap() {
+        assert!(
+            n["pos"][0].as_f64().unwrap().abs() > 1e-6,
+            "{n} on the seam"
+        );
+    }
+    let meshed = s.apply(Command::Mesh { segments: 4 }).unwrap();
+    assert!(
+        meshed.message.contains("48 quadrangles"),
+        "{}",
+        meshed.message
+    );
+    let q = json(s.quality_json_named("scaled_jacobian,quads"));
+    assert_eq!(q["inverted"], 0, "{q}");
+}
+
+fn count(s: &Session) -> (usize, usize, usize) {
+    (
+        json(s.nodes_json()).as_array().unwrap().len(),
+        json(s.edges_json()).as_array().unwrap().len(),
+        json(s.faces_json()).as_array().unwrap().len(),
+    )
+}
+
+#[test]
+fn the_chord_of_quadrangles_through_a_lit_edge_is_taken_out() {
+    // A square of one face, cut into two by two: no block anywhere. The
+    // sheet through an edge is a chord of two quadrangles; taking it out
+    // closes the two sides it was between onto each other.
+    let mut s = loaded("frame_square.msh");
+    s.apply(Command::FrameFieldBlocking { surface: 1 }).unwrap();
+    // An edge whose two ends are both low along an axis: on that side.
+    let on_side = |s: &Session, axis: usize| -> u32 {
+        let nodes = json(s.nodes_json());
+        let low: f64 = nodes
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|n| n["pos"][axis].as_f64().unwrap())
+            .fold(f64::INFINITY, f64::min);
+        let at = |id: &serde_json::Value| {
+            nodes
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|n| &n["id"] == id)
+                .unwrap()["pos"][axis]
+                .as_f64()
+                .unwrap()
+        };
+        let edges = json(s.edges_json());
+        edges
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|e| {
+                (at(&e["nodes"][0]) - low).abs() < 1e-9 && (at(&e["nodes"][1]) - low).abs() < 1e-9
+            })
+            .unwrap()["id"]
+            .as_u64()
+            .unwrap() as u32
+    };
+    for axis in [1, 0] {
+        let edge = on_side(&s, axis);
+        s.apply(Command::SplitSheet { edge, at: 0.5 }).unwrap();
+    }
+    assert_eq!(count(&s), (9, 12, 4));
+    let edge = json(s.edges_json()).as_array().unwrap()[0]["id"]
+        .as_u64()
+        .unwrap() as u32;
+    s.apply(Command::RemoveSheet { edge, close: true })
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(count(&s), (6, 7, 2));
+    let meshed = s.apply(Command::Mesh { segments: 2 }).unwrap();
+    assert!(
+        meshed.message.contains("8 quadrangles"),
+        "{}",
+        meshed.message
+    );
+    let q = json(s.quality_json_named("scaled_jacobian,quads"));
+    assert_eq!(q["inverted"], 0, "{q}");
+
+    // Left open, the two quadrangles go and nothing closes.
+    s.apply(Command::Undo).unwrap();
+    s.apply(Command::RemoveSheet { edge, close: false })
+        .unwrap();
+    assert_eq!(count(&s).2, 2);
+}

@@ -118,7 +118,8 @@ impl WasmSession {
     /// The mesh's skin, in the same bytes the station sends down its
     /// socket. Empty until something has been meshed.
     /// One metric of the mesh, by name — the scaled Jacobian when the name
-    /// is empty — or `{"error": …}` for a name that is no metric.
+    /// is empty — or `{"error": …}` for a name that is no metric. The name
+    /// may be followed by a comma and the kind of cell, `skewness,quads`.
     #[wasm_bindgen(js_name = qualityJson)]
     pub fn quality_json(&self, metric: &str) -> String {
         self.inner.quality_json_named(metric)
@@ -129,13 +130,17 @@ impl WasmSession {
         self.inner.fidelity_json(share)
     }
 
-    /// The cells whose figure under `metric` is in `[from, to)`, in the
-    /// mesh buffer's encoding; empty for a name that is no metric.
+    /// The cells of a kind — `hexes` or `quads` — whose figure under
+    /// `metric` is in `[from, to)`, in the mesh buffer's encoding; empty for
+    /// a name that is no metric or no kind.
     #[wasm_bindgen(js_name = cellsBuffer)]
-    pub fn cells_buffer(&self, metric: &str, from: f64, to: f64) -> Vec<u8> {
-        match gecko_cmd::Metric::parse(metric) {
-            Some(m) => self.inner.cells_buffer(m, from, to),
-            None => Vec::new(),
+    pub fn cells_buffer(&self, cells: &str, metric: &str, from: f64, to: f64) -> Vec<u8> {
+        match (
+            gecko_cmd::Cells::parse(cells),
+            gecko_cmd::Metric::parse(metric),
+        ) {
+            (Some(c), Some(m)) => self.inner.cells_buffer_of(c, m, from, to),
+            _ => Vec::new(),
         }
     }
 

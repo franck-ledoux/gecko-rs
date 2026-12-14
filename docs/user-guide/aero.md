@@ -86,10 +86,31 @@ Where three folds of one kind meet at a node it lays one more:
 - three ends — a box's corner seen from inside: the three faces there
   made one block.
 
+And where **two corners meet an end** — at the top and the bottom of the
+inside edge of an L, a step or a fin — one block fills the corner between
+the end's block and the two corners'. The corners' blocks start one edge
+on from there, and that block takes their place on the first edge of
+each. It is GMDS's two-corners-and-an-end pattern; the corners and the
+end are then laid together, round the whole outline.
+
 The message says which, how many edges, and how many such nodes. Folds
-of **different kinds** meeting at a node — the inside edge of an L,
-between two corners — are not laid yet: those are laid one block per
-face, and so is every fold connected to them.
+of other kinds meeting at a node — a corner and two ends, a reversal and
+anything — are not laid yet: those are laid one block per face, and so is
+every fold connected to them.
+
+**A layer too thick for its folds.** The patterns' nodes go out along
+straight lines of their own, a layer thick. When the second layer is
+thick for the vehicle's folds — three layers out to a far field ten
+times the vehicle, round an L two across — those lines cross, and a
+block comes out twisted or the layers on it cannot be laid. The layers
+are then laid again from the second without the patterns, and the message
+says so: more `layers` make the second one thinner.
+
+```lua
+gecko.aero_block{ vehicle = {2, 3, 4, 5, 6, 7, 8, 9}, far = {1}, layers = 8, first = 0.1 }
+-- '... blocks inserted or merged where the front folds: corners and ends
+--  along 38 edges, two corners meeting an end at 2 nodes'
+```
 
 **The cells near the wall.** A boundary layer wants cells far thinner at
 the wall than anywhere else: `wall` is how thick the first one is, and
@@ -146,6 +167,9 @@ the layers: `aero_block` makes the top of each one, on nothing, as curved
 as the one under it — the first's at `first` from the vehicle all over,
 the next ones along the field. Where a fold's patterns put nodes beside
 the field's way, the layer is the one under it moved, keeping its bend.
+The edges going up from the second layer follow the field's way too,
+bending as it does round the vehicle, rather than being chords; the
+first layer's go straight out from it.
 On a front too coarse for the first layer at degree 1, the cells then
 need not fold; see the
 [tutorial](../tutorials/aero/index.md#the-degree). At
@@ -159,10 +183,12 @@ gecko.export_fields("fields.vtk")   -- inner, outer, phi, the direction, and wha
 
 ## What it does not do yet
 
-- **No insertions where folds of different kinds meet.** Round a box or
-  a cylinder the patterns are laid; round an L, a step or a fin, the folds
-  meet corners with ends, nothing is laid there, and the blocks are
-  stretched as the front grows.
+- **Only one mix of folds.** Where two corners meet an end — the inside
+  edge of an L — the patterns are laid. Where a corner meets two ends, or
+  two of each, or a reversal meets anything, nothing is laid there, and
+  the blocks are stretched as the front grows. The corners next to a
+  two-corners-and-an-end node must run on at least one edge before they
+  turn again.
 - **Straight at degree 1.** Where the vehicle bulges between two nodes
   by more than the first layer is thick, the cells of the first layer
   fold at degree 1: a block is its corners. The message says when, and by
@@ -170,5 +196,8 @@ gecko.export_fields("fields.vtk")   -- inner, outer, phi, the direction, and wha
   2, not always — on a coarse front round an ellipsoid of half-axes 2, 1
   and 1, some cells at its ends still turn inside out.
 - **One plane of symmetry**, not two: a quarter model is not laid.
-- **The edges going up are straight**, at any degree, and the cells
-  across the rows a fold's patterns insert are not curved.
+- **The cells a fold's patterns insert are not curved**, nor the ones
+  over them in the layers beyond, nor their edges going up: the
+  patterns' nodes are put along straight lines of their own, not where
+  the field leads. Put onto the layer's level of the field, those cells
+  turn others inside out.

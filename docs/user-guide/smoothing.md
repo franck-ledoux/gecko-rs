@@ -168,7 +168,11 @@ as good as the blocks make it.
 
 `⇧R` goes on from there, on the **mesh**: every node of it towards where
 each hexahedron is as near a cube as it can be, with the same aim and the
-same two sliders.
+same two sliders. The quadrangles of [faces that bound no
+block](meshing.md#faces-that-bound-no-block) go with them, each towards a
+square, measured as `R` measures the quadrangles of a surface blocking:
+against the way it faced when the smoothing began, so that one cannot be
+folded over on the way.
 
 ```lua
 gecko.mesh{ segments = 14 }
@@ -182,7 +186,8 @@ gecko.smooth_mesh{ rounds = 21, share = 0.2 }
   stays on the surface, one of an edge along a curve on the curve.
 - Two kinds stay: a **frozen** corner, and a node on the **outside** of the
   mesh that follows nothing — with nothing to slide along, it could only
-  move by changing the shape of the model.
+  move by changing the shape of the model. The rim of a sheet of
+  quadrangles is its outside: a side only one quadrangle has.
 - **The blocking is not touched.** Meshing again starts over from the
   blocks, and anything that changes the blocking drops the smoothed mesh
   as it drops any mesh.

@@ -10,7 +10,7 @@
 //! jitter and z-fighting. Rebasing costs nothing and cannot be retrofitted
 //! cheaply once a client assumes absolute coordinates.
 
-use gecko_core::{Blocking, CellId, Mesh, Metric, On};
+use gecko_core::{Blocking, CellId, Cells, Mesh, Metric, On};
 use gecko_geom::Geometry;
 use std::collections::HashMap;
 
@@ -692,6 +692,10 @@ impl GeometryBuffer {
     }
 }
 
+/// What a quadrangle of a face that bounds no block carries for its block:
+/// a name no cell is given, written out as `u32::MAX`.
+const NO_BLOCK: CellId = CellId::NONE;
+
 pub const MESH_MAGIC: [u8; 4] = *b"GKM1";
 pub const MESH_VERSION: u32 = 2;
 /// magic + version + f64 center + two counts.
@@ -768,22 +772,35 @@ fn outward(mesh: &Mesh, h: usize, quad: [u32; 4]) -> [u32; 4] {
 
 impl MeshBuffer {
     pub fn of(mesh: &Mesh, center: [f64; 3]) -> MeshBuffer {
-        MeshBuffer::of_kept(mesh, center, |_| true)
+        MeshBuffer::of_kept(mesh, center, |_| true, |_| true)
     }
 
     /// The skin of the hexahedra `keep` says, by their place: what a
-    /// section through the mesh shows, the inside where it opened it.
-    pub fn of_kept(mesh: &Mesh, center: [f64; 3], keep: impl Fn(usize) -> bool) -> MeshBuffer {
-        let (quads, cells) = mesh.skin_cells_of(keep);
-        let quads: Vec<[u32; 4]> = quads
-            .iter()
-            .zip(&cells)
-            .map(|(quad, h)| outward(mesh, *h, *quad))
-            .collect();
+    /// section through the mesh shows, the inside where it opened it —
+    /// followed by the quadrangles of the faces that bound no block that
+    /// `keep_quad` says, which are skin on both sides and carry no block.
+    pub fn of_kept(
+        mesh: &Mesh,
+        center: [f64; 3],
+        keep: impl Fn(usize) -> bool,
+        keep_quad: impl Fn(usize) -> bool,
+    ) -> MeshBuffer {
+        let (mut quads, cells) = mesh.skin_cells_of(keep);
+        for (quad, h) in quads.iter_mut().zip(&cells) {
+            *quad = outward(mesh, *h, *quad);
+        }
         let quality = mesh.quality();
-        let blocks: Vec<CellId> = cells.iter().map(|h| mesh.blocks[*h]).collect();
+        let mut blocks: Vec<CellId> = cells.iter().map(|h| mesh.blocks[*h]).collect();
+        let mut scores: Vec<f32> = cells.iter().map(|h| quality[*h] as f32).collect();
+        let loose: Vec<usize> = (0..mesh.quads.len()).filter(|q| keep_quad(*q)).collect();
+        let jacobian = mesh.quad_metric(Metric::ScaledJacobian);
+        for q in loose {
+            quads.push(mesh.quads[q]);
+            blocks.push(NO_BLOCK);
+            scores.push(jacobian[q] as f32);
+        }
         let mut out = MeshBuffer::from_quads(mesh, center, &quads, &blocks);
-        out.quality = cells.iter().map(|h| quality[*h] as f32).collect();
+        out.quality = scores;
         out
     }
 
@@ -791,18 +808,30 @@ impl MeshBuffer {
     /// lists, in the same order: what the skin is colored by when it is
     /// colored by a metric other than the one it carries.
     pub fn skin_scores(mesh: &Mesh, metric: Metric) -> Vec<f32> {
-        MeshBuffer::skin_scores_kept(mesh, metric, |_| true)
+        MeshBuffer::skin_scores_kept(mesh, metric, |_| true, |_| true)
     }
 
     /// [`MeshBuffer::skin_scores`] for the skin [`MeshBuffer::of_kept`]
     /// lists, in its order.
-    pub fn skin_scores_kept(mesh: &Mesh, metric: Metric, keep: impl Fn(usize) -> bool) -> Vec<f32> {
+    pub fn skin_scores_kept(
+        mesh: &Mesh,
+        metric: Metric,
+        keep: impl Fn(usize) -> bool,
+        keep_quad: impl Fn(usize) -> bool,
+    ) -> Vec<f32> {
         let (_, cells) = mesh.skin_cells_of(keep);
         let values = mesh.metric(metric);
-        cells
+        let mut out: Vec<f32> = cells
             .iter()
             .map(|h| metric.score(values[*h]) as f32)
-            .collect()
+            .collect();
+        let quads = mesh.quad_metric(metric);
+        out.extend(
+            (0..mesh.quads.len())
+                .filter(|q| keep_quad(*q))
+                .map(|q| metric.score(quads[q]) as f32),
+        );
+        out
     }
 
     /// Every face of every hexahedron whose figure under `metric` is at
@@ -819,6 +848,19 @@ impl MeshBuffer {
         (from, to): (f64, f64),
         most: usize,
     ) -> MeshBuffer {
+        MeshBuffer::cells_of(mesh, center, Cells::Hexes, metric, (from, to), most)
+    }
+
+    /// [`MeshBuffer::cells_in`] for either kind of cell: a hexahedron as
+    /// its six faces, a quadrangle as itself.
+    pub fn cells_of(
+        mesh: &Mesh,
+        center: [f64; 3],
+        kind: Cells,
+        metric: Metric,
+        (from, to): (f64, f64),
+        most: usize,
+    ) -> MeshBuffer {
         const FACES: [[usize; 4]; 6] = [
             [0, 3, 2, 1],
             [4, 5, 6, 7],
@@ -827,7 +869,7 @@ impl MeshBuffer {
             [2, 3, 7, 6],
             [3, 0, 4, 7],
         ];
-        let values = mesh.metric(metric);
+        let values = mesh.measure(kind, metric);
         let mut picked: Vec<usize> = (0..values.len())
             .filter(|h| values[*h] >= from && values[*h] < to)
             .collect();
@@ -846,6 +888,12 @@ impl MeshBuffer {
         let mut q = Vec::with_capacity(picked.len() * 6);
         for h in picked {
             let score = metric.score(values[h]) as f32;
+            if kind == Cells::Quads {
+                quads.push(mesh.quads[h]);
+                blocks.push(NO_BLOCK);
+                q.push(score);
+                continue;
+            }
             for f in FACES {
                 quads.push(outward(mesh, h, f.map(|c| mesh.hexes[h][c])));
                 blocks.push(mesh.blocks[h]);

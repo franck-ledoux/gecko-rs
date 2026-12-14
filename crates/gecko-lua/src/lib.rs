@@ -113,6 +113,24 @@ pub fn open(lua: &Lua, kernel: Rc<dyn Kernel>) -> mlua::Result<()> {
     command(lua, &gecko, &kernel, "face_on_surface", |lua, a| {
         Ok(json!({ "op": "face_on_surface", "surface": at(lua, &a, 0)? }))
     })?;
+    command(lua, &gecko, &kernel, "frame_field_blocking", |lua, a| {
+        // `gecko.frame_field_blocking(12)` or `{ surface = 12 }`.
+        let surface = match a.first() {
+            Some(Value::Table(t)) => json!(t.get::<i64>("surface")?),
+            _ => at(lua, &a, 0)?,
+        };
+        Ok(json!({ "op": "frame_field_blocking", "surface": surface }))
+    })?;
+    command(lua, &gecko, &kernel, "show_cross_field", |lua, a| {
+        let surface = match a.first() {
+            Some(Value::Table(t)) => json!(t.get::<i64>("surface")?),
+            _ => at(lua, &a, 0)?,
+        };
+        Ok(json!({ "op": "show_cross_field", "surface": surface }))
+    })?;
+    command(lua, &gecko, &kernel, "hide_cross_field", |_, _| {
+        Ok(json!({ "op": "show_cross_field" }))
+    })?;
     command(lua, &gecko, &kernel, "add_slab", |lua, a| {
         // The four points, then what each is lying on and how thick — both
         // optional, and `false` for a point that follows nothing.
@@ -139,6 +157,9 @@ pub fn open(lua: &Lua, kernel: Rc<dyn Kernel>) -> mlua::Result<()> {
     })?;
     command(lua, &gecko, &kernel, "remove_block", |lua, a| {
         Ok(json!({ "op": "remove_block", "block": at(lua, &a, 0)? }))
+    })?;
+    command(lua, &gecko, &kernel, "remove_faces", |lua, a| {
+        Ok(json!({ "op": "remove_faces", "faces": list(lua, &a, 0)? }))
     })?;
     command(lua, &gecko, &kernel, "remove_blocks", |lua, a| {
         Ok(json!({ "op": "remove_blocks", "blocks": at(lua, &a, 0)? }))
@@ -416,15 +437,20 @@ pub fn open(lua: &Lua, kernel: Rc<dyn Kernel>) -> mlua::Result<()> {
         Ok(with(
             json!({ "op": "group", "name": at(lua, &a, 0)?, "blocks": list(lua, &a, 1)? }),
             &o,
-            &["written"],
+            &["written", "surfaces", "curves", "corners"],
         ))
     })?;
     command(lua, &gecko, &kernel, "ungroup", |lua, a| {
-        Ok(json!({
-            "op": "ungroup",
-            "name": at(lua, &a, 0)?,
-            "blocks": list(lua, &a, 1)?,
-        }))
+        let o = options(lua, &a, 2)?;
+        Ok(with(
+            json!({
+                "op": "ungroup",
+                "name": at(lua, &a, 0)?,
+                "blocks": list(lua, &a, 1)?,
+            }),
+            &o,
+            &["surfaces", "curves", "corners"],
+        ))
     })?;
     command(lua, &gecko, &kernel, "rename_group", |lua, a| {
         Ok(json!({ "op": "rename_group", "name": at(lua, &a, 0)?, "to": at(lua, &a, 1)? }))
@@ -705,19 +731,27 @@ pub fn open(lua: &Lua, kernel: Rc<dyn Kernel>) -> mlua::Result<()> {
     {
         // `gecko.quality()`, `gecko.quality("skewness")`: one metric of the
         // mesh, the scaled Jacobian when none is named. A name that is no
-        // metric is an error, which names the ones there are.
+        // metric is an error, which names the ones there are. A second
+        // argument says of which cells, `"hexes"` or `"quads"` — the
+        // hexahedra unless the mesh has only quadrangles.
         let host = Rc::clone(&kernel);
         gecko.set(
             "quality",
-            lua.create_function(move |lua, metric: Option<String>| {
-                let json = host.query("quality", metric.as_deref().unwrap_or(""));
-                if let Ok(Json::Object(map)) = serde_json::from_str::<Json>(&json) {
-                    if let Some(Json::String(error)) = map.get("error") {
-                        return Err(mlua::Error::RuntimeError(error.clone()));
+            lua.create_function(
+                move |lua, (metric, cells): (Option<String>, Option<String>)| {
+                    let asked = match cells {
+                        Some(c) => format!("{},{c}", metric.as_deref().unwrap_or("")),
+                        None => metric.unwrap_or_default(),
+                    };
+                    let json = host.query("quality", &asked);
+                    if let Ok(Json::Object(map)) = serde_json::from_str::<Json>(&json) {
+                        if let Some(Json::String(error)) = map.get("error") {
+                            return Err(mlua::Error::RuntimeError(error.clone()));
+                        }
                     }
-                }
-                answer(lua, &json)
-            })?,
+                    answer(lua, &json)
+                },
+            )?,
         )?;
     }
 

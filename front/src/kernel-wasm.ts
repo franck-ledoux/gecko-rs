@@ -12,6 +12,7 @@ import type {
   Chord,
   Direct,
   Entity,
+  Cells,
   Fidelity,
   Group,
   Kernel,
@@ -151,8 +152,8 @@ export class WasmKernel implements Kernel {
     return this.session.geometryBuffer();
   }
 
-  cellsIn(metric: Metric, from: number, to: number): Uint8Array {
-    return this.session.cellsBuffer(metric, from, to);
+  cellsIn(cells: Cells, metric: Metric, from: number, to: number): Uint8Array {
+    return this.session.cellsBuffer(cells, metric, from, to);
   }
 
   skinScores(metric: Metric): Float32Array {
@@ -169,8 +170,10 @@ export class WasmKernel implements Kernel {
     return JSON.parse(this.session.fidelityJson(share)) as Fidelity | null;
   }
 
-  quality(metric: Metric = "scaled_jacobian"): Quality | null {
-    return JSON.parse(this.session.qualityJson(metric)) as Quality | null;
+  quality(metric: Metric = "scaled_jacobian", cells?: Cells): Quality | null {
+    return JSON.parse(
+      this.session.qualityJson(cells ? `${metric},${cells}` : metric),
+    ) as Quality | null;
   }
 
   mesh(): Uint8Array {

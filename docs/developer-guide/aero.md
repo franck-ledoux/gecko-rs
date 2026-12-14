@@ -105,7 +105,8 @@ geometry**, named by its tags, as the vehicle is.
    the last. Every node a pattern adds is put on the layer's level along a
    straight line of its own (`Fields::reach`), not along the field.
 
-1. **The node patterns** — *done where three folds of one kind meet.*
+1. **The node patterns** — *done where three folds of one kind meet, and
+   where two corners meet an end.*
    The folded edges are taken a connected set at a time, and a set is
    laid when every node of it is on two of its edges — a path — or on
    three, all its edges are of one kind, and the front is plain round
@@ -117,15 +118,36 @@ geometry**, named by its tags, as the vehicle is.
      one between each two, and one between all three, the apex; a block
      stands on each edge as on a loop, and one more fills the corner
      between the three edges' blocks. The front gains three faces there;
+
    - where three **ends** meet — a box's corner seen from inside — its
      three faces and the node where that node goes make one block, and the
      nodes next to it on the paths, with the nodes beside them, go there
      too: the paths' blocks then meet it face to face. A path of ends
      needs three edges at least between two such nodes.
 
-   A set with nodes where folds of different kinds meet — the inside edge
-   of an L, between two corners — or with reversals meeting is left alone,
-   and laid a block a face; GMDS has patterns for those.
+   - where **two corners meet an end** — the top and the bottom of the
+     inside edge of an L — as GMDS's `PatternNode2Corner1End`: the end's
+     two faces each alone on its side, and the far node of each corner
+     edge on a path of corners. The end is laid as on a path, its node
+     going out between the two corners rather than along the field,
+     which at the inside of a fold runs up its middle. The two corner
+     edges get no block of their own: one block stands on the end's,
+     from the node, the two corners' far nodes and the end's node, up to
+     a node over the node, one over each far node and their shared
+     diagonal over the end's node — a prism of its bottom. Each corner
+     path then starts at its far node, which takes the end's node for its
+     side along the end and the shared diagonal for its own. A set of
+     corners and ends is laid when its only nodes of mixed kind are such.
+
+   A set with any other mix — a corner and two ends, two of each — or with
+   reversals meeting is left alone, and laid a block a face; GMDS has
+   patterns for those.
+
+   The patterns' nodes go out along straight lines a layer thick, which
+   cross on a layer thick for the vehicle's folds. If the second layer
+   then has a block twisted — its corners turning both ways — or a layer
+   on it cannot be laid, `aero_block` goes back to before the second
+   layer and lays the layers again without patterns, and says so.
 
 1. **The mesh** — *grading done.* An edge can carry a grading: from which
    end, and how long the first cell there is, along the chord; the cells
@@ -181,8 +203,19 @@ geometry**, named by its tags, as the vehicle is.
    straight lines of their own, not along it: a corner carried up lands
    far from its node. Where one lands further than a tenth of the cell's
    size, the cell under it is moved by its corners' moves instead — its
-   bend kept, where its corners went. The edges going up stay straight,
-   and so do the cells over nothing, which a pattern inserted.
+   bend kept, where its corners went.
+
+   The edges going up, from the second layer, follow the field: from the
+   node under, `Fields::follow` in 24 steps of `phi` to the level of the
+   node over, resampled at even steps of length — what their cells are
+   graded along — and moved, the more the further along, by as far as
+   that misses the node over (the last layer's, put onto the far field).
+   The first layer's go square off the vehicle and stay straight, and so
+   does an edge that misses its node by more than a tenth of its length:
+   a pattern's. The cells over nothing, which a pattern inserted, stay
+   as they are: their default put onto the layer's level of `phi` along
+   the field was tried, and turned cells next to them inside out on the
+   L-shaped slab.
 
 1. **A plane of symmetry** — *done, one plane.* The plane's surfaces,
    checked to be in one plane, are a mirror: the field is computed on the

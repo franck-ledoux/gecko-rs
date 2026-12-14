@@ -64,7 +64,11 @@ pub fn line(command: &Command) -> String {
             format!("gecko.move_node({node}, {}{tail})", point(to))
         }
         Command::FaceOnSurface { surface } => format!("gecko.face_on_surface({surface})"),
+        Command::FrameFieldBlocking { surface } => {
+            format!("gecko.frame_field_blocking({surface})")
+        }
         Command::RemoveFace { face } => format!("gecko.remove_face({face})"),
+        Command::RemoveFaces { faces } => format!("gecko.remove_faces({})", numbers(faces)),
         Command::Smooth {
             rounds,
             share,
@@ -253,18 +257,35 @@ pub fn line(command: &Command) -> String {
             name,
             blocks,
             written,
+            entities,
         } => {
             // Said only when it was said: a line that writes `written =
             // true` on every group would turn a replay of a temporary
             // group into a written one.
-            let tail = match written {
-                Some(written) => format!(", {{ written = {written} }}"),
-                None => String::new(),
+            let mut said = Vec::new();
+            if let Some(written) = written {
+                said.push(format!("written = {written}"));
+            }
+            said.extend(entities_said(entities));
+            let tail = if said.is_empty() {
+                String::new()
+            } else {
+                format!(", {{ {} }}", said.join(", "))
             };
             format!("gecko.group({}, {}{tail})", quoted(name), numbers(blocks))
         }
-        Command::Ungroup { name, blocks } => {
-            format!("gecko.ungroup({}, {})", quoted(name), numbers(blocks))
+        Command::Ungroup {
+            name,
+            blocks,
+            entities,
+        } => {
+            let said = entities_said(entities);
+            let tail = if said.is_empty() {
+                String::new()
+            } else {
+                format!(", {{ {} }}", said.join(", "))
+            };
+            format!("gecko.ungroup({}, {}{tail})", quoted(name), numbers(blocks))
         }
         Command::RenameGroup { name, to } => {
             format!("gecko.rename_group({}, {})", quoted(name), quoted(to))
@@ -390,7 +411,8 @@ pub fn line(command: &Command) -> String {
         | Command::ShowAllSheets { .. }
         | Command::ShowAllChords { .. }
         | Command::Hide { .. }
-        | Command::ShowPlanes { .. } => String::new(),
+        | Command::ShowPlanes { .. }
+        | Command::ShowCrossField { .. } => String::new(),
         Command::Mirror { plane, tolerance } => format!(
             "gecko.mirror{{ plane = {}{} }}",
             given(plane),
@@ -450,6 +472,19 @@ fn given(plane: &crate::GivenPlane) -> String {
 
 fn quoted(name: &str) -> String {
     format!("{name:?}")
+}
+
+/// A group's entities of the geometry, as the options of its line.
+fn entities_said(entities: &crate::Entities) -> Vec<String> {
+    [
+        ("surfaces", &entities.surfaces),
+        ("curves", &entities.curves),
+        ("corners", &entities.corners),
+    ]
+    .into_iter()
+    .filter(|(_, tags)| !tags.is_empty())
+    .map(|(key, tags)| format!("{key} = {}", numbers(tags)))
+    .collect()
 }
 
 fn numbers<T: std::fmt::Display>(all: &[T]) -> String {

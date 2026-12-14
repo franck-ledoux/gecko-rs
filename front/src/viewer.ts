@@ -18,7 +18,12 @@ import { PointerEventTypes } from "@babylonjs/core/Events/pointerEvents";
 import { Viewport } from "@babylonjs/core/Maths/math.viewport";
 import { HemisphericLight } from "@babylonjs/core/Lights/hemisphericLight";
 import { DirectionalLight } from "@babylonjs/core/Lights/directionalLight";
-import { Matrix, Quaternion, Vector2, Vector3 } from "@babylonjs/core/Maths/math.vector";
+import {
+  Matrix,
+  Quaternion,
+  Vector2,
+  Vector3,
+} from "@babylonjs/core/Maths/math.vector";
 import { Animation } from "@babylonjs/core/Animations/animation";
 import { CubicEase, EasingFunction } from "@babylonjs/core/Animations/easing";
 import "@babylonjs/core/Animations/animatable";
@@ -966,6 +971,12 @@ export class Viewer {
    *  surfaces, but what you put a corner of it *on* is as likely to be a
    *  curve — the circle at the end of a cylinder, say. */
   private pickedGeom: Spot[] = [];
+  /** Entities of the geometry in a group, those of them in a group shown,
+   *  and whether those in none are drawn. */
+  private geomGrouped = new Set<string>();
+  private geomShown = new Set<string>();
+  private geomUngrouped = true;
+  private geomShownSaid = "||true";
   /** The nodes picked, by the kernel's names for them, in the order they
    *  were picked.
    *
@@ -1537,6 +1548,37 @@ export class Viewer {
    * A cell is drawn when it is in **any** shown group — one cell can be
    * in several, and hiding one of them should not take the cell with it.
    */
+  /**
+   * Which entities of the geometry to draw, each named `dim:tag`: one in a
+   * group while any of its groups is shown — `shown` — and one in none
+   * while `ungrouped` says so. What is not drawn is not picked either.
+   */
+  showGeometry(
+    grouped: ReadonlySet<string>,
+    shown: ReadonlySet<string>,
+    ungrouped: boolean,
+  ) {
+    const key = (s: ReadonlySet<string>) => [...s].sort().join(" ");
+    const said = `${key(grouped)}|${key(shown)}|${ungrouped}`;
+    if (said === this.geomShownSaid) return;
+    this.geomShownSaid = said;
+    this.geomGrouped = new Set(grouped);
+    this.geomShown = new Set(shown);
+    this.geomUngrouped = ungrouped;
+    this.pickedGeom = this.pickedGeom.filter((s) =>
+      this.geomDrawn(s.dim, s.tag),
+    );
+    this.rebuildGeometry();
+  }
+
+  /** Whether an entity of the geometry is drawn, as the groups say. */
+  geomDrawn(dim: number, tag: number): boolean {
+    const name = `${dim}:${tag}`;
+    return this.geomGrouped.has(name)
+      ? this.geomShown.has(name)
+      : this.geomUngrouped;
+  }
+
   showGroups(lo: number, hi: number, ungrouped: boolean) {
     this.shown = { lo: lo >>> 0, hi: hi >>> 0, ungrouped };
     this.rebuildEdges();
@@ -1635,10 +1677,13 @@ export class Viewer {
 
   /** The section looked through, for the page and a test. */
   get sectionPlane(): { normal: [number, number, number]; d: number } | null {
-    return this.section && { normal: [...this.section.normal], d: this.section.d } as {
-      normal: [number, number, number];
-      d: number;
-    };
+    return (
+      this.section &&
+      ({ normal: [...this.section.normal], d: this.section.d } as {
+        normal: [number, number, number];
+        d: number;
+      })
+    );
   }
 
   /**
@@ -1843,7 +1888,10 @@ export class Viewer {
     const [dx, dy] = [tx - ox, ty - oy];
     const along = dx * dx + dy * dy;
     if (along > 0) {
-      const s = Math.max(0, Math.min(1, ((x - ox) * dx + (y - oy) * dy) / along));
+      const s = Math.max(
+        0,
+        Math.min(1, ((x - ox) * dx + (y - oy) * dy) / along),
+      );
       if (Math.hypot(ox + s * dx - x, oy + s * dy - y) < SLACK) return "normal";
     }
     if (this.scene.pickWithRay(ray, (m) => m === p.sheet)?.hit) return "plane";
@@ -1864,7 +1912,7 @@ export class Viewer {
     const n = new Vector3(...w.normal);
     const through =
       part === "normal" ? o.add(n.scale(this.arrowLength(w.size))) : o;
-    const grab = part === "plane" ? this.alongNormal(o, n, x, y) ?? 0 : 0;
+    const grab = part === "plane" ? (this.alongNormal(o, n, x, y) ?? 0) : 0;
     this.widgetDrag = { part, through, facing, origin: o, normal: n, grab };
   }
 
@@ -1894,7 +1942,10 @@ export class Viewer {
   dragSectionTo(
     x: number,
     y: number,
-  ): { origin: [number, number, number]; normal: [number, number, number] } | null {
+  ): {
+    origin: [number, number, number];
+    normal: [number, number, number];
+  } | null {
     const drag = this.widgetDrag;
     const w = this.widget;
     if (!drag || !w) return null;
@@ -1923,7 +1974,11 @@ export class Viewer {
         n = to.normalize();
       }
     }
-    w.origin = [o.x + this.center[0], o.y + this.center[1], o.z + this.center[2]];
+    w.origin = [
+      o.x + this.center[0],
+      o.y + this.center[1],
+      o.z + this.center[2],
+    ];
     w.normal = [n.x, n.y, n.z];
     this.placeSectionWidget();
     return {
@@ -3469,10 +3524,15 @@ export class Viewer {
    * While they are shown the skin is made nearly clear, whatever its own
    * opacity says: the cells worth looking at are mostly inside it.
    */
-  setBadCells(view: MeshView | null) {
+  setBadCells(view: MeshView | null, facesPerCell = 6) {
     this.badView = view?.blocks.length ? view : undefined;
+    this.badFacesPerCell = facesPerCell;
     this.rebuildMesh();
   }
+
+  /** How many quadrangles each of the cells shown is drawn as: six for a
+   *  hexahedron, one for a quadrangle. */
+  private badFacesPerCell = 6;
 
   /**
    * Draw what the mesh misses of the geometry — triangles it leaves bare,
@@ -3617,7 +3677,10 @@ export class Viewer {
         const data = new VertexData();
         data.positions = positions;
         data.colors = colors;
-        data.indices = Array.from({ length: positions.length / 3 }, (_, i) => i);
+        data.indices = Array.from(
+          { length: positions.length / 3 },
+          (_, i) => i,
+        );
         const normals: number[] = [];
         VertexData.ComputeNormals(data.positions, data.indices, normals);
         data.normals = normals;
@@ -3637,7 +3700,12 @@ export class Viewer {
         mesh.renderingGroupId = PASS.blocking;
         this.overlays.push(mesh);
       }
-      const wires = (flat: number[], colors: number[], name: string, pass: number) => {
+      const wires = (
+        flat: number[],
+        colors: number[],
+        name: string,
+        pass: number,
+      ) => {
         if (!flat.length) return;
         const lines: Vector3[][] = [];
         const tints: Color4[][] = [];
@@ -3646,7 +3714,11 @@ export class Viewer {
           const j = (i / 6) * 3;
           tints.push([rgb(colors, j), rgb(colors, j)]);
         }
-        const wire = CreateLineSystem(name, { lines, colors: tints }, this.scene);
+        const wire = CreateLineSystem(
+          name,
+          { lines, colors: tints },
+          this.scene,
+        );
         wire.renderingGroupId = pass;
         this.overlays.push(wire);
       };
@@ -3655,7 +3727,12 @@ export class Viewer {
         // A plane: its outline and its section as ribbons, a line of a
         // pixel being too faint for the one thing it is there to show. The
         // section is on the model, so drawn a little towards the eye.
-        const ribbon = (flat: number[], color: number[], px: number, name: string) => {
+        const ribbon = (
+          flat: number[],
+          color: number[],
+          px: number,
+          name: string,
+        ) => {
           if (!flat.length) return;
           const points: number[][] = [];
           for (let i = 0; i < flat.length; i += 6) {
@@ -3676,7 +3753,12 @@ export class Viewer {
           line.renderingGroupId = PASS.blocking;
           this.overlays.push(line as unknown as LinesMesh);
         };
-        ribbon(o.lines, o.color ?? o.line_colors.slice(0, 3), 2, `overlay-lines-${o.id}`);
+        ribbon(
+          o.lines,
+          o.color ?? o.line_colors.slice(0, 3),
+          2,
+          `overlay-lines-${o.id}`,
+        );
         ribbon(
           o.sections ?? [],
           o.section_color ?? o.line_colors.slice(0, 3),
@@ -3710,7 +3792,10 @@ export class Viewer {
         const thread = CreateGreasedLine(
           `overlay-threads-${o.id}`,
           { points },
-          { color: new Color3(t[0] / 255, t[1] / 255, t[2] / 255), ...this.ribbon(1.5) },
+          {
+            color: new Color3(t[0] / 255, t[1] / 255, t[2] / 255),
+            ...this.ribbon(1.5),
+          },
           this.scene,
         );
         thread.renderingGroupId = PASS.aiming;
@@ -3775,7 +3860,9 @@ export class Viewer {
   }
 
   get badCount(): number {
-    return this.badCells ? (this.badView?.blocks.length ?? 0) / 6 : 0;
+    return this.badCells
+      ? (this.badView?.blocks.length ?? 0) / this.badFacesPerCell
+      : 0;
   }
 
   /**
@@ -3850,6 +3937,11 @@ export class Viewer {
     const material = new StandardMaterial("meshMat", this.scene);
     material.specularColor = Color3.Black();
     material.backFaceCulling = false;
+    // Lit from whichever side it is seen: a face that bounds no block is a
+    // sheet with two sides, and from behind it was shaded as if it faced
+    // away from the light. A hexahedron's faces are wound outward, and
+    // their back is never what is seen of them.
+    material.twoSidedLighting = true;
     material.alpha = layer.alpha;
     material.separateCullingPass = true;
     material.zOffset = SURFACE_DEPTH_BIAS.factor;
@@ -3962,7 +4054,13 @@ export class Viewer {
   private buildGeomSurfaces() {
     const center = this.geometry!.center;
     for (const whole of geomSurfaces(this.geometry!)) {
-      const surface = this.section ? { ...whole, indices: this.cutTriangles(whole.positions, whole.indices, center) } : whole;
+      if (!this.geomDrawn(2, whole.tag)) continue;
+      const surface = this.section
+        ? {
+            ...whole,
+            indices: this.cutTriangles(whole.positions, whole.indices, center),
+          }
+        : whole;
       if (!surface.indices.length) continue;
       const mesh = new Mesh(`geom-surfaces-${surface.tag}`, this.scene);
       const vertices = new VertexData();
@@ -4011,7 +4109,9 @@ export class Viewer {
     for (let t = 0; t < indices.length; t += 3) {
       const [a, b, c] = [indices[t], indices[t + 1], indices[t + 2]];
       const m = [0, 1, 2].map(
-        (k) => (positions[a * 3 + k] + positions[b * 3 + k] + positions[c * 3 + k]) / 3,
+        (k) =>
+          (positions[a * 3 + k] + positions[b * 3 + k] + positions[c * 3 + k]) /
+          3,
       );
       if (this.sectionKeeps(m[0], m[1], m[2], center)) kept.push(a, b, c);
     }
@@ -4021,6 +4121,7 @@ export class Viewer {
   private buildGeomCurves() {
     const center = this.geometry!.center;
     for (const curve of geomCurves(this.geometry!)) {
+      if (!this.geomDrawn(1, curve.tag)) continue;
       const lines: Vector3[][] = [];
       for (let at = 0; at < curve.segments.length; at += 6) {
         const g = curve.segments;
@@ -4060,6 +4161,7 @@ export class Viewer {
   private buildGeomCorners() {
     const center = this.geometry!.center;
     for (const corner of geomCorners(this.geometry!)) {
+      if (!this.geomDrawn(0, corner.tag)) continue;
       if (!this.sectionKeeps(...corner.at, center)) continue;
       // Unit diameter; `rescaleHandles` sizes it in pixels every frame, the
       // same way the node handles are sized.
@@ -5877,7 +5979,10 @@ export class Viewer {
               height,
             )
           : worldSizeForPixelsOrtho(1, ortho, height);
-      camera.panningSensibility = panSensibility(perPixel, camera.panningInertia);
+      camera.panningSensibility = panSensibility(
+        perPixel,
+        camera.panningInertia,
+      );
     }
   }
 

@@ -10,6 +10,8 @@ use std::fmt::Write;
 
 /// What VTK calls a hexahedron.
 pub const VTK_HEXAHEDRON: u8 = 12;
+/// What VTK calls a quadrangle.
+pub const VTK_QUAD: u8 = 9;
 
 /// The mesh, as a `.vtk` file.
 ///
@@ -34,8 +36,10 @@ pub fn write(mesh: &Mesh, title: &str, groups: &[(&str, u64)], masks: &[u64]) ->
         let _ = writeln!(out, "{} {} {}", p[0], p[1], p[2]);
     }
 
-    // Nine numbers a cell: how many corners, and which.
-    let _ = writeln!(out, "\nCELLS {} {}", mesh.hexes.len(), mesh.hexes.len() * 9);
+    // Nine numbers a hexahedron, how many corners and which; five a
+    // quadrangle of a face that bounds no block, after them.
+    let (hexes, quads) = (mesh.hexes.len(), mesh.quads.len());
+    let _ = writeln!(out, "\nCELLS {} {}", hexes + quads, hexes * 9 + quads * 5);
     for hex in &mesh.hexes {
         let _ = writeln!(
             out,
@@ -43,18 +47,40 @@ pub fn write(mesh: &Mesh, title: &str, groups: &[(&str, u64)], masks: &[u64]) ->
             hex[0], hex[1], hex[2], hex[3], hex[4], hex[5], hex[6], hex[7]
         );
     }
+    for quad in &mesh.quads {
+        let _ = writeln!(out, "4 {} {} {} {}", quad[0], quad[1], quad[2], quad[3]);
+    }
 
-    let _ = writeln!(out, "\nCELL_TYPES {}", mesh.hexes.len());
+    let _ = writeln!(out, "\nCELL_TYPES {}", hexes + quads);
     for _ in &mesh.hexes {
         let _ = writeln!(out, "{VTK_HEXAHEDRON}");
     }
+    for _ in &mesh.quads {
+        let _ = writeln!(out, "{VTK_QUAD}");
+    }
 
-    let _ = writeln!(out, "\nCELL_DATA {}", mesh.hexes.len());
+    let name = |c: gecko_core::ids::CellId| c.get().map_or(-1, |n| n as i64);
+    let _ = writeln!(out, "\nCELL_DATA {}", hexes + quads);
+    // A cell of a blocking always has a name by the time anyone can mesh
+    // it; -1 is for a quadrangle, which no block has, and for the case
+    // that cannot happen.
     out.push_str("SCALARS block int 1\nLOOKUP_TABLE default\n");
     for block in &mesh.blocks {
-        // A cell of a blocking always has a name by the time anyone can
-        // mesh it; -1 is for the case that cannot happen.
-        let _ = writeln!(out, "{}", block.get().map_or(-1, |n| n as i64));
+        let _ = writeln!(out, "{}", name(*block));
+    }
+    for _ in &mesh.quads {
+        out.push_str("-1\n");
+    }
+    // And the face a quadrangle came out of, -1 for a hexahedron: only
+    // when there are quadrangles, so a mesh of blocks reads as it did.
+    if quads > 0 {
+        out.push_str("\nSCALARS face int 1\nLOOKUP_TABLE default\n");
+        for _ in &mesh.hexes {
+            out.push_str("-1\n");
+        }
+        for face in &mesh.quad_faces {
+            let _ = writeln!(out, "{}", name(*face));
+        }
     }
 
     for (name, bit) in groups {
@@ -65,6 +91,10 @@ pub fn write(mesh: &Mesh, title: &str, groups: &[(&str, u64)], masks: &[u64]) ->
         for at in 0..mesh.hexes.len() {
             let inside = masks.get(at).is_some_and(|m| m & bit != 0);
             let _ = writeln!(out, "{}", u8::from(inside));
+        }
+        // A group is of blocks, and a quadrangle is in none.
+        for _ in &mesh.quads {
+            out.push_str("0\n");
         }
     }
     out
@@ -86,11 +116,19 @@ fn tame(name: &str) -> String {
 
 /// What a name reads as in a message.
 pub fn count(mesh: &Mesh) -> String {
-    format!(
+    let mut said = format!(
         "{} node{}, {} hexahedr{}",
         mesh.points.len(),
         if mesh.points.len() == 1 { "" } else { "s" },
         mesh.hexes.len(),
         if mesh.hexes.len() == 1 { "on" } else { "a" },
-    )
+    );
+    if !mesh.quads.is_empty() {
+        said.push_str(&format!(
+            ", {} quadrangle{}",
+            mesh.quads.len(),
+            if mesh.quads.len() == 1 { "" } else { "s" }
+        ));
+    }
+    said
 }

@@ -60,6 +60,8 @@ export interface Stats {
     generation: number;
     nodes?: number;
     hexes?: number;
+    /** Quadrangles of the faces that bound no block. */
+    quads?: number;
     /** A smoothing of the mesh under way: rounds finished, how many, and
      *  how far through the one under way, 0 to 1. */
     smoothing?: { round: number; rounds: number; through: number };
@@ -186,10 +188,19 @@ export interface Direct {
 /** The measures of a cell the kernel knows, by the names it takes. */
 export type Metric = "scaled_jacobian" | "skewness" | "aspect_ratio";
 
+/** The two kinds of cell a mesh's quality is read of: the hexahedra of the
+ *  blocks, and the quadrangles of the faces that bound no block. */
+export type Cells = "hexes" | "quads";
+
 /** How good a mesh is under one metric, as the kernel measures it. */
 export interface Quality {
   /** Which mesh this is about, as `stats().mesh.generation` counts them. */
   generation: number;
+  /** Which kind of cell this is of. */
+  of: Cells;
+  /** How many of each kind the mesh has. */
+  hexes: number;
+  quads: number;
   metric: Metric;
   /** The metric's name, as a reader is shown it. */
   label: string;
@@ -205,7 +216,9 @@ export interface Quality {
    *  its block. */
   worst: {
     cell: number;
-    block: number;
+    /** The block a hexahedron is in, or the face a quadrangle is on. */
+    block?: number;
+    face?: number;
     value: number;
     center: [number, number, number];
     /** Corner to opposite corner. */
@@ -219,8 +232,14 @@ export interface Quality {
    *  metric's range. */
   bins: number[];
   histogram: number[];
-  /** The worst blocks, worst first. */
-  blocks: { block: number; worst: number; inverted: number; cells: number }[];
+  /** The worst blocks — or faces, for quadrangles — worst first. */
+  blocks: {
+    block?: number;
+    face?: number;
+    worst: number;
+    inverted: number;
+    cells: number;
+  }[];
 }
 
 /** A gap between the mesh and the geometry: where, how far, and how big
@@ -277,6 +296,8 @@ export interface Group {
   written: boolean;
   /** How many blocks are in it. */
   blocks: number;
+  /** The entities of the geometry in it, hidden with it. */
+  entities?: { dim: number; tag: number }[];
 }
 
 /** A plane of symmetry of the geometry, as the kernel finds it. */
@@ -333,13 +354,13 @@ export interface Kernel {
    *  `from` and below `to`, the worst first, in the mesh buffer's encoding:
    *  the cells to look at, inside the mesh as well as on its skin. Either
    *  end may be infinite. */
-  cellsIn(metric: Metric, from: number, to: number): Uint8Array;
+  cellsIn(cells: Cells, metric: Metric, from: number, to: number): Uint8Array;
   /** The skin's score under `metric`, one per quadrangle of `mesh()`: one
    *  perfect, nought as bad as the metric goes, below nought inside out. */
   skinScores(metric: Metric): Float32Array;
   /** How good the mesh is under `metric`, the scaled Jacobian when none is
    *  named, or null if there is no mesh. */
-  quality(metric?: Metric): Quality | null;
+  quality(metric?: Metric, cells?: Cells): Quality | null;
   /** How faithfully the mesh follows the geometry, with the tolerance a
    *  share of the local element size; null without both. */
   fidelity(share: number): Fidelity | null;

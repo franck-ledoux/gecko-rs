@@ -87,6 +87,8 @@ cannot disagree with the release it was built from.
 | `A`                      | put the selected nodes on the selected entity                                 |
 | `Q`                      | lay a quadrangle on the selected surface                                      |
 | `⇧Q`                     | lay a quadrangle on four corners you click                                    |
+| `⇧F`                     | block the selected surfaces along their cross field                           |
+| `⇧G`                     | show the selected surface's cross field, or stop                              |
 | `W`-drag                 | catch every node handle inside the band                                       |
 | `⌥`-drag a selected face | slide it, rather than grow a block from it                                    |
 | `L`                      | lock the picked node, or let it go                                            |

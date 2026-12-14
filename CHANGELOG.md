@@ -3,6 +3,60 @@
 Versions are what a reader can download, and this is what they get. Dates are
 the day a tag was cut.
 
+## Unreleased
+
+- **A chord of quadrangles is taken out**: an edge of a patch lit, `Del`
+  — or `gecko.remove_sheet(edge)` — takes out the quadrangles across it
+  and closes the two sides onto each other. It used to do nothing.
+- **`Del` takes every face of a patch picked**, not the first alone, as
+  one step — `gecko.remove_faces`.
+- **Groups hold entities of the geometry**: surfaces, curves and corners,
+  picked and put in a group with **+**, are hidden with it — not drawn, not
+  picked — and **geometry in no group** hides the rest.
+  `gecko.group(name, blocks, { surfaces = …, curves = …, corners = … })`.
+- **Faces that bound no block are meshed**, into quadrangles: a surface
+  blocking, or a sheet beside the blocks, gets its mesh with the
+  hexahedra, sharing their nodes along common edges. Drawn with the skin
+  and lit from either side, counted in the status bar, written to VTK as
+  `VTK_QUAD` cells with the face each came out of, and drawn by
+  `gecko.render`. They used to be left out of the mesh altogether.
+- **Quality of quadrangles**: the scaled Jacobian, skewness and aspect
+  ratio of a quadrangle, as Verdict defines them. Meshing says the worst of
+  each kind; the Mesh section asks for **cells** — hexahedra or
+  quadrangles — when the mesh has both, and its histogram, threshold and
+  worst cell follow; `gecko.quality(metric, "quads")` from a script.
+- **A surface blocked along its cross field**: `⇧F`, or
+  `gecko.frame_field_blocking(tag)` — GMDS's frame field and singularity
+  graph, on a surface curved or flat. The smoothest cross field along the
+  boundary, its singularities, the lines of the field from them and from
+  the corners that are not right angles, and the quadrangles they cut the
+  surface into, laid as faces sharing their sides and classified on the
+  model. `⇧G`, or `gecko.show_cross_field(tag)`, shows the field, its
+  singularities and its lines. Sharp corners and lines that wind round are
+  refused, and said. A merged surface is blocked as one, across the
+  curves between its pieces.
+- **Aero layers' edges going up are curved** along the field at a degree
+  above 1, from the second layer: they bend round the vehicle as its way
+  out does, instead of being chords.
+- **Aero blocking round an L, a step or a fin**: where two corners of the
+  front meet an end — the inside edge of an L — `aero_block` lays GMDS's
+  two-corners-and-an-end pattern, a block filling the corner, and lays the
+  corners and the end round the whole outline with it, where before the
+  whole outline was laid a block a face. Round an L-shaped slab, the worst
+  cell goes from 0.0004 to 0.25 in scaled Jacobian. When the second layer
+  is too thick for the patterns, the layers are laid again without them,
+  and the message says so, rather than stopping on a face glued twice.
+- **Cross-field blocking fits the blocks next to it**: a surface sharing
+  curves with surfaces already blocked uses their nodes and edges along
+  them, bends the lines of its field to their points, and sends lines in
+  from those no line reaches, so the faces meet with no seam. A corner of
+  the model where another surface's boundary meets this one's is always a
+  corner of a face. A rim reached at one or two points only is cut at a
+  third, instead of coming out as two faces on the same four corners.
+- **Smoothing the mesh smooths its quadrangles** too, `⇧R` or
+  `gecko.smooth_mesh`: each towards a square, sliding over what its face is
+  on, the rim of a sheet that follows nothing held in place.
+
 ## 0.3.11
 
 - **Curves and surfaces merged by hand with `K`**: aiming at the geometry

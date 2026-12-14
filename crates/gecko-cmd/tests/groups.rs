@@ -44,6 +44,7 @@ fn a_group_is_made_by_naming_it_and_found_by_the_same_name() {
             name: "fluid".to_string(),
             blocks: vec![all[0]],
             written: Some(true),
+            entities: Default::default(),
         })
         .expect("a group");
     assert!(out.message.contains("fluid"), "{}", out.message);
@@ -54,6 +55,7 @@ fn a_group_is_made_by_naming_it_and_found_by_the_same_name() {
         name: "fluid".to_string(),
         blocks: vec![all[1]],
         written: Some(true),
+        entities: Default::default(),
     })
     .unwrap();
     assert_eq!(groups(&s).len(), 1, "the same name is the same group");
@@ -64,6 +66,7 @@ fn a_group_is_made_by_naming_it_and_found_by_the_same_name() {
         name: "inlet".to_string(),
         blocks: vec![all[0]],
         written: Some(false),
+        entities: Default::default(),
     })
     .unwrap();
     assert_eq!(groups(&s).len(), 2);
@@ -78,6 +81,7 @@ fn a_name_nobody_gave_is_refused_rather_than_guessed() {
         Command::Ungroup {
             name: "fluid".to_string(),
             blocks: vec![all[0]],
+            entities: Default::default(),
         },
         Command::RenameGroup {
             name: "fluid".to_string(),
@@ -97,6 +101,7 @@ fn a_name_nobody_gave_is_refused_rather_than_guessed() {
             name: "   ".to_string(),
             blocks: vec![],
             written: Some(true),
+            entities: Default::default(),
         })
         .expect_err("unnamed")
         .to_string();
@@ -113,6 +118,7 @@ fn cutting_a_block_puts_both_halves_in_what_it_was_in() {
         name: "fluid".to_string(),
         blocks: vec![all[0]],
         written: Some(true),
+        entities: Default::default(),
     })
     .unwrap();
 
@@ -134,6 +140,7 @@ fn taking_a_block_out_leaves_the_group_and_dropping_the_group_leaves_the_blocks(
         name: "fluid".to_string(),
         blocks: all.clone(),
         written: Some(true),
+        entities: Default::default(),
     })
     .unwrap();
     assert_eq!(groups(&s)[0]["blocks"], 2);
@@ -141,6 +148,7 @@ fn taking_a_block_out_leaves_the_group_and_dropping_the_group_leaves_the_blocks(
     s.apply(Command::Ungroup {
         name: "fluid".to_string(),
         blocks: vec![all[0]],
+        entities: Default::default(),
     })
     .expect("out of it");
     assert_eq!(groups(&s)[0]["blocks"], 1, "the group is still there");
@@ -163,6 +171,7 @@ fn renaming_touches_no_block_and_refuses_a_name_in_use() {
             name: name.to_string(),
             blocks: vec![block],
             written: Some(true),
+            entities: Default::default(),
         })
         .unwrap();
     }
@@ -194,6 +203,7 @@ fn a_group_comes_back_with_an_undo() {
         name: "fluid".to_string(),
         blocks: all,
         written: Some(true),
+        entities: Default::default(),
     })
     .unwrap();
     s.apply(Command::DropGroup {
@@ -217,6 +227,7 @@ fn the_mesh_carries_a_column_per_written_group() {
         name: "fluid".to_string(),
         blocks: vec![all[0]],
         written: Some(true),
+        entities: Default::default(),
     })
     .unwrap();
     // A group somebody made to look at part of the model is not part of
@@ -225,6 +236,7 @@ fn the_mesh_carries_a_column_per_written_group() {
         name: "today".to_string(),
         blocks: vec![all[1]],
         written: Some(false),
+        entities: Default::default(),
     })
     .unwrap();
     s.apply(Command::Mesh { segments: 2 }).expect("a mesh");
@@ -253,12 +265,14 @@ fn a_session_writes_its_groups_down_as_lua() {
         name: "fluid".to_string(),
         blocks: vec![all[0]],
         written: Some(true),
+        entities: Default::default(),
     })
     .unwrap();
     s.apply(Command::Group {
         name: "today".to_string(),
         blocks: vec![all[1]],
         written: Some(false),
+        entities: Default::default(),
     })
     .unwrap();
     s.apply(Command::RenameGroup {
@@ -288,6 +302,7 @@ fn saying_written_again_changes_it_and_saying_nothing_leaves_it() {
         name: "fluid".to_string(),
         blocks: vec![all[0]],
         written: None,
+        entities: Default::default(),
     })
     .unwrap();
     assert_eq!(groups(&s)[0]["written"], true, "written unless it says so");
@@ -296,6 +311,7 @@ fn saying_written_again_changes_it_and_saying_nothing_leaves_it() {
         name: "fluid".to_string(),
         blocks: vec![],
         written: Some(false),
+        entities: Default::default(),
     })
     .expect("said, so set");
     assert_eq!(groups(&s)[0]["written"], false);
@@ -308,6 +324,7 @@ fn saying_written_again_changes_it_and_saying_nothing_leaves_it() {
         name: "fluid".to_string(),
         blocks: vec![all[1]],
         written: None,
+        entities: Default::default(),
     })
     .unwrap();
     assert_eq!(groups(&s)[0]["written"], false, "still not written");
@@ -332,6 +349,7 @@ fn a_block_name_is_checked_as_a_block() {
             name: "fluid".to_string(),
             blocks: vec![highest + 50],
             written: None,
+            entities: Default::default(),
         })
         .expect_err("no such block")
         .to_string();
@@ -350,6 +368,7 @@ fn the_nodes_buffer_carries_the_masks_the_view_carries() {
         name: "fluid".to_string(),
         blocks: vec![all[0]],
         written: Some(true),
+        entities: Default::default(),
     })
     .unwrap();
 
@@ -364,4 +383,96 @@ fn the_nodes_buffer_carries_the_masks_the_view_carries() {
     // Eight corners in the group, eight on the cube that is in none.
     assert_eq!(n.groups_lo.iter().filter(|m| **m == 1).count(), 8);
     assert_eq!(n.loose.iter().sum::<u32>(), 8);
+}
+
+/// The ell and the square side by side: entities of a geometry to group.
+fn model() -> Session {
+    let path = format!(
+        "{}/../gecko-geom/tests/data/frame_ell_square.msh",
+        env!("CARGO_MANIFEST_DIR")
+    );
+    let mut s = Session::new().unwrap();
+    s.apply(Command::LoadGeometry {
+        msh: std::fs::read_to_string(path).unwrap(),
+        name: "ell_square".to_string(),
+    })
+    .unwrap();
+    s
+}
+
+fn entities(g: &serde_json::Value) -> Vec<(i64, i64)> {
+    g["entities"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|e| (e["dim"].as_i64().unwrap(), e["tag"].as_i64().unwrap()))
+        .collect()
+}
+
+#[test]
+fn a_group_holds_entities_of_the_geometry_too() {
+    // To hide part of the model while working on the rest: surfaces,
+    // curves and corners by tag, in a group with no block at all.
+    let mut s = model();
+    let out = s
+        .apply(Command::Group {
+            name: "aside".to_string(),
+            blocks: vec![],
+            written: Some(false),
+            entities: gecko_cmd::Entities {
+                surfaces: vec![2],
+                curves: vec![1],
+                corners: vec![2, 2],
+            },
+        })
+        .unwrap();
+    assert!(
+        out.message.contains("3 entities of the geometry"),
+        "{}",
+        out.message
+    );
+    assert_eq!(entities(&groups(&s)[0]), vec![(0, 2), (1, 1), (2, 2)]);
+    let script = s.script();
+    assert!(
+        script.contains(
+            r#"gecko.group("aside", {}, { written = false, surfaces = {2}, curves = {1}, corners = {2, 2} })"#
+        ),
+        "{script}"
+    );
+
+    // Taken out, one at a time; the group stays.
+    s.apply(Command::Ungroup {
+        name: "aside".to_string(),
+        blocks: vec![],
+        entities: gecko_cmd::Entities {
+            curves: vec![1],
+            ..Default::default()
+        },
+    })
+    .unwrap();
+    assert_eq!(entities(&groups(&s)[0]), vec![(0, 2), (2, 2)]);
+
+    // Nothing of the model is refused, and nothing changes.
+    let e = s
+        .apply(Command::Group {
+            name: "aside".to_string(),
+            blocks: vec![],
+            written: None,
+            entities: gecko_cmd::Entities {
+                surfaces: vec![99],
+                ..Default::default()
+            },
+        })
+        .unwrap_err();
+    assert!(e.to_string().contains("99"), "{e}");
+    assert_eq!(entities(&groups(&s)[0]), vec![(0, 2), (2, 2)]);
+
+    // Merged, a surface is the merge, as the picture draws it.
+    s.apply(Command::Merge {
+        dim: 2,
+        tags: vec![1, 2],
+    })
+    .unwrap();
+    let held = entities(&groups(&s)[0]);
+    assert!(held.contains(&(2, -1)), "{held:?}");
 }

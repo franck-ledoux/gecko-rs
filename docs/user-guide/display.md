@@ -235,6 +235,20 @@ them everything they are made of — a face, an edge or a node is in a group
 when a block it bounds is. A block can be in several groups at once, and
 sixty-four groups is the most a session holds.
 
+A group holds **entities of the geometry** too — surfaces, curves and
+corners — to hide part of the model while you work on the rest. Pick them
+(`M`, click them) and press **+**, or **from selection** for a new group;
+hide the group and they are neither drawn nor picked. They never reach the
+mesh. **geometry in no group**, under the rows, hides everything of the
+geometry not named yet: put what you are working on in a group and untick
+it. A piece of a merged surface or curve is held as the merge, as it is
+drawn.
+
+```lua
+gecko.group("aside", {}, { written = false, surfaces = { 3, 4 }, curves = { 12 } })
+gecko.ungroup("aside", {}, { curves = { 12 } })
+```
+
 The **Groups** band has a row each: a show box, the group's color, its
 name, how many blocks are in it, whether it is written into the mesh, and
 three buttons — put the selected blocks in, take them out, forget the
@@ -246,7 +260,7 @@ selected instead, the blocks they were picked on are taken.
 | **show**      | draw the cells of this group. A cell in several groups is drawn while any of them is shown                                   |
 | **name**      | type over it to rename; the name is what a script says and what the mesh variable is called                                  |
 | **written**   | write this group into the mesh as a variable of its own. Off makes it a way of looking at part of the model and nothing more |
-| **+** / **−** | put the selected blocks in, or take them out. The group stays either way                                                     |
+| **+** / **−** | put the selected blocks — and entities of the geometry — in, or take them out. The group stays either way                    |
 | **×**         | forget the group. The blocks stay                                                                                            |
 
 The last row, **blocks in no group**, is how you hide everything that has

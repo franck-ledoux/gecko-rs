@@ -61,6 +61,30 @@ from faces that already lie on their surfaces. That is what makes the mesh
     naming. There is no
     tolerance anywhere in the mesher.
 
+## Faces that bound no block
+
+A face of the blocking that no block has — a
+[surface blocking](faces.md), or a sheet laid beside the blocks — is
+meshed too, into **quadrangles**: its four sides cut into their segments,
+its inside filled by the same Coons patch as a block's face, and projected
+onto what it is classified on. They share their nodes with the blocks
+along any edge they have in common, as two blocks do.
+
+```lua
+gecko.create_cube()
+gecko.add_face({ {2, 0, 0}, {3, 0, 0}, {3.5, 1, 0}, {2.5, 1, 0} })
+gecko.mesh{ segments = 4 }
+-- 'meshed — 150 nodes, 64 hexahedra, 16 quadrangles; min scaled Jacobian
+--  1.00 of the hexahedra, min scaled Jacobian 0.89 of the quadrangles'
+```
+
+They are drawn with the skin, lit from whichever side they are seen,
+counted in the status bar beside the hexahedra, measured
+[on their own](#of-the-quadrangles), and written into the file with the
+hexahedra. [Smoothing the mesh](smoothing.md#smoothing-the-mesh) squares
+them up as it makes cubes of the hexahedra, their rim held where it follows
+nothing.
+
 ## Looking at it
 
 What is drawn is the mesh's **skin**: the quadrangles belonging to one
@@ -111,6 +135,39 @@ Meshing says the worst scaled Jacobian straight away:
 meshed — 37347 nodes, 33198 hexahedra; min scaled Jacobian 0.42
 meshed — 35034 nodes, 31034 hexahedra; min scaled Jacobian -1.00, 95 inverted
 ```
+
+### Of the quadrangles
+
+The quadrangles of the faces that bound no block are measured under the
+same three names, in two dimensions, as Verdict measures a quadrangle:
+
+| metric              | what it measures                                                                                                                                       | perfect | worst           |
+| ------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------ | ------- | --------------- |
+| **scaled Jacobian** | at each corner, the cross product of its two sides as unit vectors, along the way the quadrangle faces — the cross product of its diagonals; the worst | 1       | below 0         |
+| **skewness**        | the cosine between its two principal axes, each the sum of the two sides running that way                                                              | 0       | 1               |
+| **aspect ratio**    | its longest side over its shortest                                                                                                                     | 1       | grows unbounded |
+
+A quadrangle has no inside to say which way round its corners ought to go,
+so it is measured against the way it faces as a whole, and turned over it is
+as good as it was. Below nought means a corner folded past its diagonal: a
+quadrangle that is not convex, or a bow tie.
+
+The two kinds are read apart, since a good figure for one says nothing
+about the other. Meshing says the worst of each; in the page, a **cells**
+choice — hexahedra or quadrangles — heads the Mesh section when the mesh has
+both, and everything under it is of the kind picked; a mesh of faces alone
+is read of its quadrangles without asking. From a script, the kind is a
+second argument:
+
+```lua
+local q = gecko.quality("scaled_jacobian", "quads")
+print(q.of, q.cells, q.min, q.worst.face)   -- quads  16  0.894  1536
+```
+
+Of the quadrangles, `worst.face` and each row of `blocks` name the face of
+the blocking they came out of, under `face`, where the hexahedra's name a
+`block`. With no second argument the figures are of the hexahedra, or of
+the quadrangles when the mesh has nothing else.
 
 ### An example: a box round a cylinder
 
@@ -305,8 +362,11 @@ gecko.export_vtk("mesh.vtk")
 ```
 
 An unstructured grid of cells of type 12, `VTK_HEXAHEDRON`, in the usual VTK
-corner order. Each cell carries the name of the block it came out of as cell
-data, so a reader can color the mesh by block:
+corner order, followed by the quadrangles of the faces that bound no block,
+of type 9, `VTK_QUAD`. Each hexahedron carries the name of the block it came
+out of as cell data, so a reader can color the mesh by block; a quadrangle
+carries -1 there, and, when there are any, a second variable `face` names
+the face each came out of — -1 for a hexahedron:
 
 ```text
 CELL_DATA 1000
@@ -337,6 +397,11 @@ the mesh points along it that are projected onto its curve: for a coarse
 discretisation of a strongly curved edge that is visible — the chords are
 short, but they are chords. At a higher degree the edge itself follows the
 curve: see [Curved blocks](curved.md).
+
+The quadrangles of the faces that bound no block are left as they are by
+[making the mesh symmetric](symmetry.md#the-mesh), which pairs nodes
+through the blocks they are in, and are in no [group](display.md#groups-of-blocks):
+a group is of blocks.
 
 Grading is set by [blocking around a vehicle](aero.md) alone, for its
 layers' first thickness. There is no command to grade a sheet by hand: the

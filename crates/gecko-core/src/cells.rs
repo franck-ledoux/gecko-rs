@@ -90,6 +90,16 @@ pub struct Sheet {
     pub welded: usize,
 }
 
+/// What [`crate::Blocking::lay_sheet`] made: a face for each quadrangle, a
+/// node for each point, in the order given, and the edge between each pair
+/// of points a quadrangle has as a side.
+#[derive(Clone, Debug, Default)]
+pub struct LaidSheet {
+    pub faces: Vec<CellId>,
+    pub nodes: Vec<CellId>,
+    pub edges: Vec<((usize, usize), CellId)>,
+}
+
 /// One block, as the mesher needs it: its eight corners in VTK order, and
 /// the cells of the blocking they bound. All by name.
 pub struct Hex {
@@ -652,6 +662,8 @@ pub enum BlockingError {
     /// symmetric about one: why, in full.
     #[error("{0}")]
     Mirror(String),
+    #[error("{0}")]
+    BadSheet(String),
 }
 
 /// A corner of a glue whose two nodes were classified on entities with

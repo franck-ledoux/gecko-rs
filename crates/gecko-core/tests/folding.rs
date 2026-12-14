@@ -328,9 +328,10 @@ fn a_hollow_too_small_for_its_ends_is_laid_a_block_a_face() {
 }
 
 #[test]
-fn folds_of_different_kinds_that_meet_are_left_alone() {
+fn folds_of_different_kinds_that_meet_too_close_are_left_alone() {
     // An L of three blocks: the edge inside the L is an end, and it meets
-    // corners at both its nodes.
+    // corners at both its nodes — but the corners turn again one edge on,
+    // where three corners meet, and the pattern needs them to run on.
     let mut b = grid(&[0.0, 1.0, 2.0]);
     let gone = b
         .hexes()
@@ -380,4 +381,66 @@ fn without_patterns_a_fold_is_laid_like_any_other_edge() {
     assert!(laid.loops.is_empty());
     assert_eq!(b.nb_blocks(), front.len());
     sound(&b, &laid.outer);
+}
+
+#[test]
+fn where_two_corners_meet_an_end_a_block_fills_the_corner_between_them() {
+    // An L-shaped slab, four blocks across and one thick: the edge inside
+    // the L is an end, and at its top and its bottom it meets the two
+    // corners round the L's outline — GMDS's two corners and an end.
+    let mut b = grid(&[0.0, 1.0, 2.0, 3.0, 4.0]);
+    for h in b.hexes() {
+        let p: Vec<[f64; 3]> = h.corners.iter().map(|n| b.position(*n).unwrap()).collect();
+        let notch = p.iter().all(|q| q[0] >= 2.0 && q[1] >= 2.0);
+        let high = p.iter().all(|q| q[2] >= 1.0);
+        if notch || high {
+            b.remove_block(h.block).unwrap();
+        }
+    }
+    assert_eq!(b.nb_blocks(), 12);
+    let front = outside(&b);
+    assert_eq!(front.len(), 12 + 12 + 16);
+    let toward = |p: [f64; 3], way: [f64; 3]| {
+        let u = unit(way);
+        Some([0, 1, 2].map(|k| p[k] + 0.3 * u[k]))
+    };
+    let laid = b
+        .lay_folding_layer(
+            &front,
+            |_, p| {
+                // Out from the middle of the L, a little.
+                Some([
+                    p[0] + 0.3
+                        * (p[0] - 1.5).signum()
+                        * f64::from(u8::from((p[0] - 1.5).abs() > 0.4)),
+                    p[1] + 0.3
+                        * (p[1] - 1.5).signum()
+                        * f64::from(u8::from((p[1] - 1.5).abs() > 0.4)),
+                    p[2] + 0.3 * (p[2] - 0.5).signum(),
+                ])
+            },
+            Some(&toward),
+        )
+        .expect("a layer");
+    assert_eq!(laid.mixed, vec![(16 + 16 + 5 + 1, 2)], "{laid:?}");
+    // A block on each face but the end's two; one on each corner edge but
+    // the four the two meetings stand on; one on the end; one at each of
+    // the ten corners where three corners meet; one at each meeting.
+    assert_eq!(b.nb_blocks(), 12 + (40 - 2) + (37 - 4) + 1 + 10 + 2);
+    sound(&b, &laid.outer);
+    // And a layer on that, as the next one round a vehicle is.
+    let next = b
+        .lay_folding_layer(
+            &laid.outer,
+            |_, p| {
+                Some([
+                    p[0] + 0.3 * (p[0] - 1.5).signum(),
+                    p[1] + 0.3 * (p[1] - 1.5).signum(),
+                    p[2] + 0.3 * (p[2] - 0.5).signum(),
+                ])
+            },
+            None,
+        )
+        .expect("a layer on it");
+    sound(&b, &next.outer);
 }

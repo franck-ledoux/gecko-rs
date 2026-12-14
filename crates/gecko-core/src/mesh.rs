@@ -72,6 +72,16 @@ pub struct Mesh {
     /// block's own three axes — corner 0 to 1, 0 to 3 and 0 to 4. What a
     /// layer of a sheet, or a column of a chord, is picked out by.
     pub cells: Vec<[u32; 3]>,
+    /// Four node indices per quadrangle of a face that bounds no block — a
+    /// surface blocking, or a sheet beside the blocks — wound as the face
+    /// is: its own cycle, `a` along its first side and `b` along its last.
+    /// A face of a block is meshed by the block's hexahedra, and none of
+    /// its quadrangles is here.
+    pub quads: Vec<[u32; 4]>,
+    /// The face of the blocking each quadrangle came out of.
+    pub quad_faces: Vec<CellId>,
+    /// Where each quadrangle sits in its face's lattice, `[a, b]`.
+    pub quad_cells: Vec<[u32; 2]>,
 }
 
 /// Which cell of the blocking a mesh node lies in. See the module's own
@@ -778,6 +788,27 @@ impl Blocking {
             }
         }
 
+        // --- and on each face that bounds no block -----------------------
+        //
+        // Nothing has its quadrangles but the face itself: its points were
+        // all placed above, with every other face's, and are read here off
+        // its own lattice.
+        let mut loose = Vec::new();
+        let mut quad_faces = Vec::new();
+        let mut quad_cells = Vec::new();
+        for f in self.loose_faces() {
+            let quad = &quads[&f];
+            let (na, nb) = quad.extents;
+            let at = |a: u32, b: u32| table.get(quad.site(a, b));
+            for a in 0..na {
+                for b in 0..nb {
+                    loose.push([at(a, b), at(a + 1, b), at(a + 1, b + 1), at(a, b + 1)]);
+                    quad_faces.push(f);
+                    quad_cells.push([a, b]);
+                }
+            }
+        }
+
         // What each node follows, by the same arithmetic that numbered
         // them: a corner's, an edge's or a face's classification for every
         // point of its run, and nothing through a block.
@@ -810,6 +841,9 @@ impl Blocking {
             hexes,
             blocks,
             cells,
+            quads: loose,
+            quad_faces,
+            quad_cells,
         }
     }
 
@@ -862,11 +896,39 @@ impl Blocking {
                 outside[*n as usize] = true;
             }
         }
+        // The quadrangles of faces that bound no block are smoothed with
+        // the hexahedra, towards squares. A sheet's rim is its outside, as
+        // the skin is a solid's: a side that one quadrangle has and no
+        // other — nor any hexahedron, whose skin it would then be on.
+        let quads: Vec<[usize; 4]> = mesh.quads.iter().map(|q| q.map(|n| n as usize)).collect();
+        let mut sides: HashMap<(usize, usize), u32> = HashMap::new();
+        for q in &quads {
+            for k in 0..4 {
+                let (a, b) = (q[k], q[(k + 1) % 4]);
+                *sides.entry((a.min(b), a.max(b))).or_default() += 1;
+            }
+        }
+        for ((a, b), times) in sides {
+            if times == 1 {
+                outside[a] = true;
+                outside[b] = true;
+            }
+        }
+        // A node in no cell at all has nothing to be smoothed towards.
+        let mut in_cell = vec![false; mesh.points.len()];
+        for n in mesh
+            .hexes
+            .iter()
+            .flatten()
+            .chain(mesh.quads.iter().flatten())
+        {
+            in_cell[*n as usize] = true;
+        }
         let movable: Vec<(usize, Option<On>)> = (0..mesh.points.len())
-            .filter(|&n| !mesh.frozen[n] && (mesh.on[n].is_some() || !outside[n]))
+            .filter(|&n| in_cell[n] && !mesh.frozen[n] && (mesh.on[n].is_some() || !outside[n]))
             .map(|n| (n, mesh.on[n]))
             .collect();
-        crate::smoothing::MeshSmoothing::new(&mesh.points, hexes, &movable, rounds, share)
+        crate::smoothing::MeshSmoothing::new(&mesh.points, hexes, quads, &movable, rounds, share)
     }
 
     /// One face of the blocking, as a lattice.

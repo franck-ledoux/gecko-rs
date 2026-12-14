@@ -34,8 +34,9 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 use crate::arena::{index, Arena};
 use crate::cells::{
     across, apart, best_pairing, mitre, quad_normal, BlockFace, BlockingError, Census, ChordBlock,
-    GroupMasks, Hex, On, Pulled, Settling, Sheet, SheetCells, SheetEdge, Slab, Smoothing, Unmet,
-    EDGE_AXIS, FACE_AXIS, HEX_EDGES, HEX_FACES, OPPOSITE, PILLOW_SHARE, SPLIT_FRAME,
+    GroupMasks, Hex, LaidSheet, On, Pulled, Settling, Sheet, SheetCells, SheetEdge, Slab,
+    Smoothing, Unmet, EDGE_AXIS, FACE_AXIS, HEX_EDGES, HEX_FACES, OPPOSITE, PILLOW_SHARE,
+    SPLIT_FRAME,
 };
 use crate::ids::CellId;
 
@@ -1105,6 +1106,11 @@ impl Blocking {
         }
         doomed.sort_unstable();
         doomed.dedup();
+        // No block on it: a sheet of quadrangles, and what goes through it
+        // is a chord of them.
+        if doomed.is_empty() {
+            return self.take_face_chord(edge, &crossed, close);
+        }
 
         // What each doomed block's two caps are, and which of their corners
         // answer to which — read before anything is taken away.
@@ -1253,6 +1259,125 @@ impl Blocking {
             for (from, to) in self.join_faces(keep, gone, turn, decided, holders)? {
                 moved.insert(from, to);
             }
+        }
+        self.forget();
+        Ok(())
+    }
+
+    /// Take out the chord of quadrangles across `crossed`, the edges of a
+    /// sheet no block is on: its faces go, and closing, each edge across it
+    /// shrinks to a node — at a corner or a curve one of its ends is on,
+    /// or half way — and the two sides the chord was between are one, the
+    /// edge either side of each face one edge.
+    fn take_face_chord(
+        &mut self,
+        edge: CellId,
+        crossed: &HashSet<EdgeId>,
+        close: bool,
+    ) -> Result<(), BlockingError> {
+        let mut doomed: Vec<FaceId> = crossed.iter().flat_map(|e| self.faces_on(*e)).collect();
+        doomed.sort_unstable();
+        doomed.dedup();
+        if doomed.is_empty() {
+            return Err(BlockingError::BrokenSheet(edge));
+        }
+        if !close {
+            let mut edges = Vec::new();
+            let mut nodes = Vec::new();
+            for f in &doomed {
+                let face = self.faces.get(*f).expect("live");
+                edges.extend(face.edges);
+                nodes.extend(face.nodes);
+            }
+            self.collect(&doomed, &edges, &nodes);
+            self.forget();
+            return Ok(());
+        }
+        // Each edge across, to the node it shrinks to.
+        let mut to: HashMap<NodeId, NodeId> = HashMap::new();
+        let find = |to: &HashMap<NodeId, NodeId>, mut n: NodeId| {
+            while let Some(m) = to.get(&n) {
+                n = *m;
+            }
+            n
+        };
+        let mut across: Vec<EdgeId> = crossed.iter().copied().collect();
+        across.sort_unstable();
+        for e in &across {
+            let [a, b] = self.edges.get(*e).expect("live").ends;
+            let (a, b) = (find(&to, a), find(&to, b));
+            if a == b {
+                continue;
+            }
+            let (na, nb) = (
+                self.nodes.get(a).expect("live").clone(),
+                self.nodes.get(b).expect("live").clone(),
+            );
+            let dim = |n: &Node| n.on.map_or(u8::MAX, |o| o.dim);
+            // The end on the lower entity stays where it is; even, half way.
+            let (keep, gone, at) = match dim(&na).cmp(&dim(&nb)) {
+                std::cmp::Ordering::Less => (a, b, na.at),
+                std::cmp::Ordering::Greater => (b, a, nb.at),
+                std::cmp::Ordering::Equal => (a, b, [0, 1, 2].map(|k| 0.5 * (na.at[k] + nb.at[k]))),
+            };
+            let node = self.nodes.get_mut(keep).expect("live");
+            node.at = at;
+            node.frozen = na.frozen || nb.frozen;
+            if node.on.is_none() {
+                node.on = if keep == a { nb.on } else { na.on };
+            }
+            to.insert(gone, keep);
+        }
+        for f in &doomed {
+            self.faces.remove(*f);
+        }
+        // The edges as their ends now are: across, gone; two with the same
+        // ends, one.
+        let mut same: HashMap<EdgeId, EdgeId> = HashMap::new();
+        let mut by_ends: HashMap<[NodeId; 2], EdgeId> = HashMap::new();
+        let mut gone_edges = Vec::new();
+        let ids: Vec<EdgeId> = self.edges.iter().map(|(id, _)| id).collect();
+        for id in ids {
+            let e = self.edges.get(id).expect("live").clone();
+            let ends = e.ends.map(|n| find(&to, n));
+            if ends[0] == ends[1] {
+                gone_edges.push(id);
+                continue;
+            }
+            let mut key = ends;
+            key.sort_unstable();
+            if let Some(kept) = by_ends.get(&key) {
+                let kept = self.edges.get_mut(*kept).expect("live");
+                kept.on = kept.on.or(e.on);
+                same.insert(id, *by_ends.get(&key).expect("kept"));
+                gone_edges.push(id);
+                continue;
+            }
+            by_ends.insert(key, id);
+            let edge = self.edges.get_mut(id).expect("live");
+            edge.ends = ends;
+            if let Some((from, grading)) = edge.grading {
+                edge.grading = Some((find(&to, from), grading));
+            }
+        }
+        let edge_of = |id: EdgeId| same.get(&id).copied().unwrap_or(id);
+        let face_ids: Vec<FaceId> = self.faces.iter().map(|(id, _)| id).collect();
+        for id in face_ids {
+            let face = self.faces.get_mut(id).expect("live");
+            face.nodes = face.nodes.map(|n| find(&to, n));
+            face.edges = face.edges.map(edge_of);
+        }
+        let block_ids: Vec<BlockId> = self.blocks.iter().map(|(id, _)| id).collect();
+        for id in block_ids {
+            let block = self.blocks.get_mut(id).expect("live");
+            block.nodes = block.nodes.map(|n| find(&to, n));
+            block.edges = block.edges.map(edge_of);
+        }
+        for e in gone_edges {
+            self.edges.remove(e);
+        }
+        for n in to.keys() {
+            self.nodes.remove(*n);
         }
         self.forget();
         Ok(())
@@ -2153,6 +2278,119 @@ impl Blocking {
         })
     }
 
+    /// Lay a whole sheet of quadrangles at once: `points`, and `quads` of
+    /// four indices into them each, wound the same way.
+    ///
+    /// Where [`lay_face`](Self::lay_face) finds its neighbours by where
+    /// they are, one face at a time, this is told: two quadrangles naming
+    /// the same point share its node, and two naming the same pair of
+    /// points share the edge between them. Which is what a layout read off
+    /// a surface wants — around a point of valence five, a quadrangle laid
+    /// alone may touch the ones already there only at a corner, and found
+    /// by position it would be given a corner of its own.
+    ///
+    /// Every point is made a node, used or not, so that the caller's
+    /// indices name the nodes it gets back — bar those `existing` names a
+    /// node of the blocking for, which are that node, where it is. Two of
+    /// those an edge already joins are joined by it: so a sheet is laid
+    /// against blocks already there, sharing their sides.
+    pub fn lay_sheet(
+        &mut self,
+        points: &[[f64; 3]],
+        quads: &[[usize; 4]],
+        existing: &[Option<CellId>],
+    ) -> Result<LaidSheet, BlockingError> {
+        if let Some(q) = quads.iter().find(|q| q.iter().any(|&k| k >= points.len())) {
+            return Err(BlockingError::BadSheet(format!(
+                "a quadrangle names a point that is not there: {q:?} of {}",
+                points.len()
+            )));
+        }
+        if let Some(q) = quads
+            .iter()
+            .find(|q| (0..4).any(|a| (a + 1..4).any(|b| q[a] == q[b])))
+        {
+            return Err(BlockingError::BadSheet(format!(
+                "a quadrangle names one point twice: {q:?}"
+            )));
+        }
+        let old: Vec<Option<NodeId>> = (0..points.len())
+            .map(|k| match existing.get(k).copied().flatten() {
+                Some(name) => self
+                    .node_at(name)
+                    .map(Some)
+                    .ok_or(BlockingError::NoSuchNode(name)),
+                None => Ok(None),
+            })
+            .collect::<Result<_, _>>()?;
+        let nodes: Vec<NodeId> = points
+            .iter()
+            .zip(&old)
+            .map(|(&at, old)| {
+                old.unwrap_or_else(|| {
+                    let born = self.nodes.handed_out();
+                    self.nodes.insert(Node {
+                        at,
+                        on: None,
+                        frozen: false,
+                        born,
+                    })
+                })
+            })
+            .collect();
+        // The edges already between two of the nodes reused.
+        let index: HashMap<NodeId, usize> = old
+            .iter()
+            .enumerate()
+            .filter_map(|(k, n)| n.map(|n| (n, k)))
+            .collect();
+        let mut edges: BTreeMap<(usize, usize), EdgeId> = BTreeMap::new();
+        for (id, edge) in self.edges.iter() {
+            if let (Some(&a), Some(&b)) = (index.get(&edge.ends[0]), index.get(&edge.ends[1])) {
+                edges.insert((a.min(b), a.max(b)), id);
+            }
+        }
+        let mut faces = Vec::with_capacity(quads.len());
+        for q in quads {
+            let ids: [EdgeId; 4] = [0, 1, 2, 3].map(|k| {
+                let (a, b) = (q[k], q[(k + 1) % 4]);
+                *edges.entry((a.min(b), a.max(b))).or_insert_with(|| {
+                    self.edges.insert(Edge {
+                        ends: [nodes[a], nodes[b]],
+                        segments: 0,
+                        on: None,
+                        free: false,
+                        grading: None,
+                    })
+                })
+            });
+            faces.push(self.faces.insert(Face {
+                nodes: q.map(|k| nodes[k]),
+                edges: ids,
+                sides: [None, None],
+                on: None,
+                free: false,
+            }));
+        }
+        self.forget();
+        Ok(LaidSheet {
+            faces: faces.into_iter().map(|f| self.face_name(f)).collect(),
+            nodes: nodes.into_iter().map(|n| self.node_name(n)).collect(),
+            edges: edges
+                .into_iter()
+                .filter(|(k, _)| {
+                    quads.iter().any(|q| {
+                        (0..4).any(|i| {
+                            let (a, b) = (q[i], q[(i + 1) % 4]);
+                            (a.min(b), a.max(b)) == *k
+                        })
+                    })
+                })
+                .map(|(k, e)| (k, self.edge_name(e)))
+                .collect(),
+        })
+    }
+
     pub fn face_cells(&self, face: CellId) -> Option<([CellId; 4], [CellId; 4])> {
         let id = self.face_at(face)?;
         let f = self.faces.get(id)?;
@@ -2450,6 +2688,17 @@ impl Blocking {
             self.nodes.get_mut(ids[*i]).expect("live").at = points[*i];
         }
         furthest
+    }
+
+    /// The faces that bound no block: a surface blocking, or the sheet a
+    /// block structure carries beside its blocks. What the mesher lays
+    /// quadrangles on, since no hexahedron has them for a face.
+    pub fn loose_faces(&self) -> Vec<CellId> {
+        self.faces
+            .iter()
+            .filter(|(_, face)| face.sides.iter().all(|side| side.is_none()))
+            .map(|(id, _)| self.face_name(id))
+            .collect()
     }
 
     pub fn patches(&self) -> Vec<CellId> {

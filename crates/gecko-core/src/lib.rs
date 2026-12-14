@@ -29,10 +29,13 @@ pub use blocking::{
 /// The vocabulary: the plain data the structure is spoken in. See [`cells`].
 pub use cells::{
     across, best_pairing, cube_corners, flatness, mitre, quad_normal, scaled_jacobian, BlockFace,
-    BlockingError, Census, ChordBlock, GroupMasks, On, Pulled, Settling, Sheet, SheetCells,
-    SheetEdge, Slab, Smoothing, Unmet, EDGE_AXIS, FACE_AXIS, HEX_CORNER_EDGES, HEX_EDGES,
-    HEX_FACES, OPPOSITE, PILLOW_SHARE, SLAB_SHARE,
+    BlockingError, Census, ChordBlock, GroupMasks, LaidSheet, On, Pulled, Settling, Sheet,
+    SheetCells, SheetEdge, Slab, Smoothing, Unmet, EDGE_AXIS, FACE_AXIS, HEX_CORNER_EDGES,
+    HEX_EDGES, HEX_FACES, OPPOSITE, PILLOW_SHARE, SLAB_SHARE,
 };
 pub use ids::CellId;
 pub use mesh::{Mesh, SEGMENTS};
-pub use quality::{hex_aspect_ratio, hex_quality, hex_skewness, summarize, Metric, Summary};
+pub use quality::{
+    hex_aspect_ratio, hex_quality, hex_skewness, quad_aspect_ratio, quad_scaled_jacobian,
+    quad_skewness, summarize, Cells, Metric, Summary,
+};

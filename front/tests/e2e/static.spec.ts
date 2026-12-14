@@ -5582,6 +5582,48 @@ test("blocks are put in a group, which colors and filters what is drawn", async 
   expect(errors).toEqual([]);
 });
 
+test("a group of entities of the geometry hides them, and they cannot be picked", async ({
+  page,
+}) => {
+  const errors = await boot(page);
+  await openSquare(page);
+  await expect(page.locator("[data-test=geom-curves]")).toHaveText("4");
+  await openDrawer(page);
+  await openSection(page, "groups");
+  const count = (group: string) =>
+    page.evaluate((g) => (window as any).__gecko.geomCount(g), group);
+
+  // Two curves and the surface picked, and a group made of them.
+  await page.evaluate(() =>
+    (window as any).__gecko.selectGeom([
+      { dim: 1, tag: 11 },
+      { dim: 1, tag: 12 },
+      { dim: 2, tag: 1 },
+    ]),
+  );
+  await page.locator("[data-test=group-new]").fill("aside");
+  await page.locator("[data-test=group-make]").click();
+  await expect(page.locator("[data-test=group-entities]")).toHaveText("3");
+  await expect(page.locator("#status")).toContainText("3 entities of the geometry");
+
+  // Hidden with the group: not drawn, and so not picked.
+  await page.locator("[data-test=group-shown]").uncheck();
+  await expect.poll(() => count("curves")).toBe(2);
+  expect(await count("surfaces")).toBe(0);
+  expect(await count("corners")).toBe(4);
+
+  // The rest hidden instead: the group's alone are drawn.
+  await page.locator("[data-test=group-shown]").check();
+  await page.locator("[data-test=ungrouped-geometry-visible]").uncheck();
+  await expect.poll(() => count("curves")).toBe(2);
+  expect(await count("surfaces")).toBe(1);
+  expect(await count("corners")).toBe(0);
+  await expect(page.locator("#filtered")).toContainText("geometry in no group");
+  await page.locator("[data-test=ungrouped-geometry-visible]").check();
+  await expect.poll(() => count("corners")).toBe(4);
+  expect(errors).toEqual([]);
+});
+
 test("hiding a group leaves the blocks beside it whole", async ({ page }) => {
   // The bug this answers: an edge between a grouped block and an
   // ungrouped one carries the group's bit, so hiding the group took the
@@ -5825,6 +5867,66 @@ test("the mesh's quality is shown, its worst cells drawn, and the worst flown to
   for (let k = 0; k < 3; k++) {
     expect(target[k]).toBeCloseTo(q.worst.center[k], 3);
   }
+  expect(errors).toEqual([]);
+});
+
+test("a face that bounds no block is meshed, and its quadrangles' quality is picked in the panel", async ({
+  page,
+}) => {
+  const errors = await boot(page);
+  // A cube, and beside it a sheet leaning over by half its height: its
+  // quadrangles are worse than the cube's hexahedra.
+  await openConsole(page);
+  await lua(
+    page,
+    `gecko.create_cube()
+     gecko.add_face({ {2, 0, 0}, {3, 0, 0}, {3.5, 1, 0}, {2.5, 1, 0} })
+     gecko.mesh{ segments = 4 }`,
+  );
+  await page.waitForFunction(
+    () => (window as any).__gecko.quality()?.cells === 64,
+  );
+  const quads = await page.evaluate(() =>
+    (window as any).__gecko.quality("scaled_jacobian", "quads"),
+  );
+  expect(quads.of).toBe("quads");
+  expect(quads.cells).toBe(16);
+  expect(quads.min).toBeCloseTo(1 / Math.sqrt(1.25), 6);
+  expect(quads.worst.face).toBeDefined();
+  await page.locator("#console-open").click();
+  await expect(page.locator("#console")).toBeHidden();
+
+  await expect(page.locator("[data-test=mesh-quads]")).toHaveText("16");
+  // The skin carries them, after the cube's 96 outer quadrangles.
+  expect(
+    await page.evaluate(() => (window as any).__gecko.skinScores().length),
+  ).toBe(96 + 16);
+
+  // The panel asks which cells, now there are both, and reads them.
+  await openSection(page, "mesh");
+  const kind = page.locator("[data-test=quality-cells]");
+  await expect(kind).toHaveValue("hexes");
+  await expect(page.locator("[data-test=quality-summary]")).toContainText(
+    "scaled Jacobian: worst 1.00",
+  );
+  await kind.selectOption("quads");
+  await expect(page.locator("[data-test=quality-summary]")).toContainText(
+    `scaled Jacobian: worst ${quads.min.toFixed(2)}`,
+  );
+  // Every quadrangle below the threshold: one drawn for each, not six.
+  await page.locator("[data-test=quality-below]").fill("0.95");
+  await page.locator("[data-test=quality-below]").dispatchEvent("change");
+  await page.locator("[data-test=quality-show]").check();
+  await expect(page.locator("[data-test=quality-count]")).toContainText(
+    "16 cells",
+  );
+  expect(
+    await page.evaluate(() => (window as any).__gecko.badCellsDrawn()),
+  ).toBe(16);
+  await page.locator("[data-test=quality-worst]").click();
+  await expect(page.locator("#status")).toContainText(
+    `a quadrangle of face ${quads.worst.face}`,
+  );
   expect(errors).toEqual([]);
 });
 
@@ -7096,6 +7198,56 @@ test("Del takes away a face of a patch, not a block", async ({ page }) => {
   const stats = await page.evaluate(() => (window as any).__gecko.stats());
   expect(stats.nodes).toBe(0);
   expect(stats.patches).toBe(0);
+  expect(errors).toEqual([]);
+});
+
+test("Del takes away every face of a patch picked, in one step", async ({
+  page,
+}) => {
+  const errors = await boot(page);
+  await openSquare(page);
+  await page.evaluate(() => {
+    const g = (window as any).__gecko;
+    g.selectGeom([{ dim: 2, tag: 1 }]);
+    g.showVerbs();
+  });
+  await page.keyboard.press("q");
+  await page.waitForFunction(() => (window as any).__gecko.stats().faces === 1);
+  // Cut twice: faces of one patch.
+  for (let k = 0; k < 2; k++) {
+    await page.evaluate(async () => {
+      const g = (window as any).__gecko;
+      const [edge] = g.edgeNames();
+      await g.apply({ op: "split_sheet", edge, at: 0.5 });
+      await g.refresh();
+    });
+  }
+  await page.evaluate(() => (window as any).__gecko.refresh());
+  const faces = await page.evaluate(() => (window as any).__gecko.stats().faces);
+  expect(faces).toBeGreaterThan(2);
+
+  // Two of them picked, as two clicks pick them.
+  await page.evaluate(() => {
+    const g = (window as any).__gecko;
+    const s = g.surface("faces");
+    const seen = new Set<number>();
+    for (let k = 0; k < s.faces.length && seen.size < 2; k++) {
+      if (seen.has(s.faces[k])) continue;
+      seen.add(s.faces[k]);
+      g.choose({ face: s.faces[k], block: s.blocks[k] });
+    }
+  });
+  await page.keyboard.press("Delete");
+  await page.waitForFunction(
+    (n) => (window as any).__gecko.stats().faces === n - 2,
+    faces,
+  );
+  // And one undo brings both back.
+  await page.keyboard.press("ControlOrMeta+z");
+  await page.waitForFunction(
+    (n) => (window as any).__gecko.stats().faces === n,
+    faces,
+  );
   expect(errors).toEqual([]);
 });
 
@@ -9151,5 +9303,46 @@ test("a mesh smoothing runs in the background, and Esc stops it", async ({
       () => (window as any).__gecko.query("stats").mesh.smoothing,
     ),
   ).toBeUndefined();
+  expect(errors).toEqual([]);
+});
+
+test("⇧G shows a surface's cross field and ⇧F blocks it along it", async ({
+  page,
+}) => {
+  // A disk: four singularities of three, and five faces along its field.
+  const errors = await boot(page);
+  const disk = await readFile(
+    "../crates/gecko-geom/tests/data/frame_disk.msh",
+    "utf8",
+  );
+  await page.evaluate(
+    (m) => (window as any).__gecko.loadGeometry("disk.msh", m),
+    disk,
+  );
+  await page.evaluate(() => (window as any).__gecko.refresh());
+  await page.evaluate(() => {
+    const g = (window as any).__gecko;
+    g.selectGeom([{ dim: 2, tag: 1 }]);
+    g.showVerbs();
+  });
+
+  await page.keyboard.press("Shift+G");
+  await expect(page.locator("#status")).toContainText(
+    "4 singularities of three and 0 of five",
+  );
+  await expect(page.locator("#status")).toContainText("5 quadrangles");
+  await page.waitForFunction(() => (window as any).__gecko.overlaysDrawn() > 0);
+  // Again, and it goes.
+  await page.keyboard.press("Shift+G");
+  await expect(page.locator("#status")).toContainText("no cross field shown");
+  await page.waitForFunction(() => (window as any).__gecko.overlaysDrawn() === 0);
+
+  await page.keyboard.press("Shift+F");
+  await page.waitForFunction(() => (window as any).__gecko.stats().faces === 5);
+  await expect(page.locator("#status")).toContainText("blocked along its cross field");
+  // One step of undo.
+  await page.evaluate(() => (window as any).__gecko.apply({ op: "undo" }));
+  await page.evaluate(() => (window as any).__gecko.refresh());
+  await page.waitForFunction(() => (window as any).__gecko.stats().faces === 0);
   expect(errors).toEqual([]);
 });

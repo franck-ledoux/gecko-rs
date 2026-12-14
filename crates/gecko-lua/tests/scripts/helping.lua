@@ -24,6 +24,7 @@ assert(gecko.help("gecko.split_sheet") == one)
 
 -- A name that is none says what it could have been.
 local ok, err = pcall(gecko.help, "show")
-assert(not ok and tostring(err):find("there is no gecko.show; did you mean show_sheet", 1, true), tostring(err))
+assert(not ok and tostring(err):find("there is no gecko.show; did you mean ", 1, true)
+  and tostring(err):find("show_sheet", 1, true), tostring(err))
 ok, err = pcall(gecko.help, print)
 assert(not ok and tostring(err):find("that function is not one of gecko's", 1, true), tostring(err))

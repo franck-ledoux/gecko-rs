@@ -23,6 +23,11 @@ pub struct Group {
     /// it is still saved with the session and replayed by its script,
     /// because it is something somebody said.
     pub written: bool,
+    /// The entities of the geometry in it, by dimension and tag: a way of
+    /// looking at part of the model too, hidden with the group. Never in
+    /// the mesh.
+    #[serde(default)]
+    pub entities: Vec<(u8, i32)>,
 }
 
 /// The groups a session holds, in the order their bits were handed out.
@@ -66,10 +71,34 @@ impl Groups {
             bit,
             name: name.to_string(),
             written,
+            entities: Vec::new(),
         });
         // Kept in bit order, so that two hosts list them the same way.
         self.kept.sort_by_key(|g| g.bit);
         self.by_bit(bit)
+    }
+
+    /// Put entities of the geometry in a group, or take them out: how many
+    /// it holds after.
+    pub fn hold(
+        &mut self,
+        name: &str,
+        entities: &[(u8, i32)],
+        held: bool,
+    ) -> Result<usize, GroupError> {
+        let group = self
+            .kept
+            .iter_mut()
+            .find(|g| g.name == name)
+            .ok_or_else(|| GroupError::NoSuch(name.to_string()))?;
+        if held {
+            group.entities.extend_from_slice(entities);
+            group.entities.sort();
+            group.entities.dedup();
+        } else {
+            group.entities.retain(|e| !entities.contains(e));
+        }
+        Ok(group.entities.len())
     }
 
     /// Say whether a group reaches the mesh.

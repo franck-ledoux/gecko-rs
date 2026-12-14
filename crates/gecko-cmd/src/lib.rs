@@ -13,6 +13,7 @@ pub mod blockfile;
 pub mod curved;
 pub mod describe;
 pub mod fidelity;
+pub mod framed;
 pub mod fun;
 pub mod groups;
 pub mod inherit;
@@ -32,6 +33,8 @@ use std::sync::Arc;
 
 use crate::groups::{GroupError, Groups};
 use gecko_core::ids::CellId;
+/// The two kinds of cell a mesh's quality is read of.
+pub use gecko_core::Cells;
 /// The measures a mesh's quality is read in, by the names a script uses.
 pub use gecko_core::Metric;
 use gecko_core::{
@@ -334,8 +337,49 @@ fn default_resolution() -> u32 {
     64
 }
 
+impl Session {
+    /// How many blocks with a node made since `mark` are inside out, or
+    /// twisted: turning one way at some of their corners and the other way
+    /// at others.
+    fn inside_out_since(&self, mark: u32) -> usize {
+        let risen: HashSet<CellId> = self.blocking.nodes_since(mark).into_iter().collect();
+        self.blocking
+            .hexes()
+            .into_iter()
+            .filter(|h| h.corners.iter().any(|n| risen.contains(n)))
+            .filter(|h| {
+                let p = h
+                    .corners
+                    .map(|n| self.blocking.position(n).unwrap_or([0.0; 3]));
+                let turns = gecko_core::HEX_CORNER_EDGES
+                    .iter()
+                    .enumerate()
+                    .map(|(c, sides)| {
+                        let e = sides.map(|s| [0, 1, 2].map(|k| p[s][k] - p[c][k]));
+                        e[0][0] * (e[1][1] * e[2][2] - e[1][2] * e[2][1])
+                            - e[0][1] * (e[1][0] * e[2][2] - e[1][2] * e[2][0])
+                            + e[0][2] * (e[1][0] * e[2][1] - e[1][1] * e[2][0])
+                    });
+                let (mut plus, mut minus) = (0, 0);
+                for t in turns {
+                    if t > 0.0 {
+                        plus += 1;
+                    } else {
+                        minus += 1;
+                    }
+                }
+                plus == 0 || (minus > 0 && plus > 0) || gecko_core::smoothing::handedness(&p) <= 0.0
+            })
+            .count()
+    }
+}
+
 /// What the patterns of a blocking round a vehicle did, for its message.
-fn looped(loops: &[(Fold, usize)], meets: &[(Fold, usize, usize)]) -> String {
+fn looped(
+    loops: &[(Fold, usize)],
+    meets: &[(Fold, usize, usize)],
+    mixed: &[(usize, usize)],
+) -> String {
     let name = |fold: &Fold| match fold {
         Fold::Corner => ("a corner", "corners"),
         Fold::End => ("an end", "ends"),
@@ -349,6 +393,12 @@ fn looped(loops: &[(Fold, usize)], meets: &[(Fold, usize, usize)]) -> String {
             format!(
                 "{} along {edges} edges, meeting three at a time at {nodes} nodes",
                 name(fold).1
+            )
+        }))
+        .chain(mixed.iter().map(|(edges, nodes)| {
+            format!(
+                "corners and ends along {edges} edges, two corners meeting an end at {nodes} node{}",
+                if *nodes == 1 { "" } else { "s" }
             )
         }))
         .collect();
@@ -393,6 +443,36 @@ fn symmetry_plane(triangles: &[[[f64; 3]; 3]], span: f64) -> Option<([f64; 3], [
     });
     flat.then_some((o, n))
 }
+
+/// Entities of the geometry a group is told of, by tag and dimension.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Entities {
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub surfaces: Vec<i32>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub curves: Vec<i32>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub corners: Vec<i32>,
+}
+
+impl Entities {
+    pub fn is_empty(&self) -> bool {
+        self.surfaces.is_empty() && self.curves.is_empty() && self.corners.is_empty()
+    }
+
+    /// Each by dimension and tag.
+    pub fn all(&self) -> Vec<(u8, i32)> {
+        let mut out = Vec::new();
+        for (dim, tags) in [(2, &self.surfaces), (1, &self.curves), (0, &self.corners)] {
+            out.extend(tags.iter().map(|t| (dim, *t)));
+        }
+        out
+    }
+}
+
+/// The way the field goes from a point to the level of another, on a
+/// layer: points along it, densely, or nothing.
+type Stream<'a> = dyn Fn([f64; 3], [f64; 3], u32) -> Option<Vec<[f64; 3]>> + 'a;
 
 /// The degree an aero blocking's layers are curved at: cubic, kept as
 /// differences, raised or lowered to whatever the blocks are built at.
@@ -618,6 +698,22 @@ pub enum Command {
     FaceOnSurface {
         surface: i32,
     },
+    /// Block a geometric surface along its cross field: the smoothest
+    /// field of crosses that runs along its boundary, its singularities,
+    /// the lines of the field from them and from the corners of the
+    /// boundary that are not right angles, and the quadrangles those cut
+    /// it into, each laid as a face. See [`gecko_geom::frame`].
+    FrameFieldBlocking {
+        surface: i32,
+    },
+    /// Show the cross field of a geometric surface — its crosses, its
+    /// singularities, and the lines it would be blocked along — or, with
+    /// none, show none. Not a change to the model: no step of undo,
+    /// nothing in the script.
+    ShowCrossField {
+        #[serde(default)]
+        surface: Option<i32>,
+    },
     /// An axis-aligned cube, `origin` being its lowest corner.
     CreateCube {
         origin: [f64; 3],
@@ -675,6 +771,10 @@ pub enum Command {
     /// face of a block is refused: what that means is to take the block.
     RemoveFace {
         face: u32,
+    },
+    /// Take several faces of patches away, as one step.
+    RemoveFaces {
+        faces: Vec<u32>,
     },
     /// Take out the whole sheet of blocks through an edge.
     ///
@@ -951,11 +1051,18 @@ pub enum Command {
         /// is both ticked and unticked.
         #[serde(default)]
         written: Option<bool>,
+        /// Entities of the geometry to put in it too, by tag: hidden with
+        /// it, and not picked while hidden.
+        #[serde(default, flatten)]
+        entities: Entities,
     },
-    /// Take blocks out of a group, leaving the group itself alone.
+    /// Take blocks out of a group, and entities of the geometry, leaving
+    /// the group itself alone.
     Ungroup {
         name: String,
         blocks: Vec<u32>,
+        #[serde(default, flatten)]
+        entities: Entities,
     },
     /// Give a group another name.
     RenameGroup {
@@ -1307,6 +1414,8 @@ pub struct Session {
     /// The planes shown, drawn with the sheets and chords and counted by
     /// their generation. Not state, like them.
     planes_shown: Vec<GivenPlane>,
+    /// The cross field shown, drawn: not state either.
+    cross_field: Option<framed::FieldShown>,
     /// The section the page looks through, `{nx, ny, nz, d}` in model
     /// coordinates: the cells whose middle is beyond `n · x = d` on the
     /// side `n` points to are left out of the mesh buffer, as
@@ -1412,6 +1521,7 @@ impl Session {
             smoothing_mesh: None,
             fields: None,
             planes_shown: Vec::new(),
+            cross_field: None,
             section: None,
             planes_found: std::cell::RefCell::new(None),
             tolerance: SNAP_SHARE,
@@ -1490,6 +1600,7 @@ impl Session {
             | Command::ShowAllChords { .. }
             | Command::Hide { .. } => return self.show(command),
             Command::ShowPlanes { planes } => return self.show_planes(planes),
+            Command::ShowCrossField { surface } => return self.show_cross_field(surface),
             _ => {}
         }
         let seen = self.topology();
@@ -2365,35 +2476,78 @@ impl Session {
         // The level of `φ` each layer's top is on, from the second.
         let mut levels = vec![0.0; layers as usize + 1];
         let mut meets: Vec<(Fold, usize, usize)> = Vec::new();
-        for layer in 2..=layers {
-            let level = reached + step * f64::from(layer - 1);
-            levels[layer as usize] = level;
-            let below: BTreeSet<CellId> = front_nodes(&self.blocking, &front).into_iter().collect();
-            let mark = self.blocking.corner_mark();
-            let reach = |p: [f64; 3], way: [f64; 3]| fields.reach(p, way, level);
-            let folding = insertions && layer == 2 && layer < layers;
-            // The last layer is put onto the far field after: where the
-            // field gives out within a cell of it, as far as it goes will do.
-            let laid = self.blocking.lay_folding_layer(
-                &front,
-                |_, p| {
+        let mut mixed: Vec<(usize, usize)> = Vec::new();
+        // Whether the patterns were laid and then had to be taken back.
+        let mut unfitted = false;
+        // The patterns are laid with straight lines out from the front, a
+        // layer thick: on a layer thick for the vehicle's folds they cross,
+        // and a block comes out inside out, or the layers on it cannot be
+        // laid. Then the layers from the second are laid again without
+        // them, and that is said.
+        let start = (self.blocking.clone(), front.clone(), ups.len(), made.len());
+        let mut patterning = insertions;
+        'attempt: loop {
+            loops.clear();
+            meets.clear();
+            mixed.clear();
+            for layer in 2..=layers {
+                let level = reached + step * f64::from(layer - 1);
+                levels[layer as usize] = level;
+                let below: BTreeSet<CellId> =
+                    front_nodes(&self.blocking, &front).into_iter().collect();
+                let mark = self.blocking.corner_mark();
+                let reach = |p: [f64; 3], way: [f64; 3]| fields.reach(p, way, level);
+                let folding = patterning && layer == 2 && layer < layers;
+                // The last layer is put onto the far field after: where the
+                // field gives out within a cell of it, as far as it goes
+                // will do.
+                let going = |_: CellId, p: [f64; 3]| {
                     let there = fields.follow(p, level);
                     if layer == layers {
                         there.or_else(|| fields.follow_far(p))
                     } else {
                         there
                     }
-                },
-                folding.then_some(&reach as Toward<'_>),
-            )?;
-            front = laid.outer;
-            {
-                let risen: BTreeSet<CellId> = self.blocking.nodes_since(mark).into_iter().collect();
-                ups.push(up_from(&self.blocking, &|n| below.contains(&n), &risen));
+                };
+                let tried = self.blocking.lay_folding_layer(
+                    &front,
+                    going,
+                    folding.then_some(&reach as Toward<'_>),
+                );
+                let patterned = !loops.is_empty() || !meets.is_empty() || !mixed.is_empty();
+                // Back to before the second layer, to lay them all again
+                // without the patterns.
+                macro_rules! again {
+                    () => {{
+                        unfitted = true;
+                        patterning = false;
+                        self.blocking = start.0.clone();
+                        front = start.1.clone();
+                        ups.truncate(start.2);
+                        made.truncate(start.3);
+                        continue 'attempt;
+                    }};
+                }
+                let laid = match tried {
+                    Ok(laid) => laid,
+                    Err(_) if patterning && (patterned || folding) => again!(),
+                    Err(e) => return Err(e.into()),
+                };
+                if folding && self.inside_out_since(mark) > 0 {
+                    again!();
+                }
+                front = laid.outer;
+                {
+                    let risen: BTreeSet<CellId> =
+                        self.blocking.nodes_since(mark).into_iter().collect();
+                    ups.push(up_from(&self.blocking, &|n| below.contains(&n), &risen));
+                }
+                loops.extend(laid.loops);
+                meets.extend(laid.meets);
+                mixed.extend(laid.mixed);
+                made.extend(self.blocking.nodes_since(mark));
             }
-            loops.extend(laid.loops);
-            meets.extend(laid.meets);
-            made.extend(self.blocking.nodes_since(mark));
+            break;
         }
 
         // --- how the cells go across each layer -----------------------------
@@ -2522,7 +2676,26 @@ impl Session {
             self.put_on_symmetry(&on_vehicle, &on_symmetry, &under, &layer_of, layers);
             self.settle_classification();
         }
-        self.curve_layers(vehicle, &under, &layer_of, layers, &carry);
+        // The way the field goes from a node to the level another is on:
+        // densely, for an edge up between them to follow it.
+        let stream = |a: [f64; 3], b: [f64; 3], layer: u32| -> Option<Vec<[f64; 3]>> {
+            const DENSE: usize = 24;
+            let from = fields.phi_at(a)?;
+            let to = fields
+                .phi_at(b)
+                .unwrap_or(levels[layer as usize])
+                .min(levels[layer as usize].max(from));
+            if to <= from {
+                return None;
+            }
+            let mut line = vec![a];
+            for i in 1..=DENSE {
+                let level = from + (to - from) * i as f64 / DENSE as f64;
+                line.push(fields.follow(*line.last()?, level)?);
+            }
+            Some(line)
+        };
+        self.curve_layers(vehicle, &under, &layer_of, layers, &carry, &stream);
 
         let size = fields.size;
         self.fields = Some(fields);
@@ -2541,7 +2714,14 @@ impl Session {
                 size[0],
                 size[1],
                 size[2],
-            ) + &looped(&loops, &meets)
+            ) + &looped(&loops, &meets, &mixed)
+                + if unfitted {
+                    "; the patterns where the front folds did not fit the second layer, \
+                     thick for the vehicle's folds, and the layers were laid without them: \
+                     more layers make it thinner"
+                } else {
+                    ""
+                }
                 + &if bulge > first {
                     format!(
                     ". The vehicle bulges up to {bulge:.3} from the faces on it, more than the \
@@ -2701,9 +2881,10 @@ impl Session {
     /// went, blended. Where a corner carried so lands far from its node —
     /// a node a fold's pattern put beside the field's way — the cell under
     /// it is moved by `shift` instead: its bend, where its corners went.
-    /// Its boundary is what its edges are; its inside is fitted. Cells over
-    /// nothing — those a fold's patterns made — keep their default; so do
-    /// the edges up, and the blocks.
+    /// Its boundary is what its edges are; its inside is fitted. The edges
+    /// up from the second layer follow the field, by `stream(from, to,
+    /// layer)`. Cells over nothing — those a fold's patterns made — keep
+    /// their default; so do the blocks, made of their faces.
     fn curve_layers(
         &mut self,
         vehicle: (
@@ -2714,6 +2895,7 @@ impl Session {
         layer_of: &HashMap<CellId, u32>,
         layers: u32,
         carry: &dyn Fn(u32, [f64; 3], [f64; 3]) -> [f64; 3],
+        stream: &Stream<'_>,
     ) {
         use gecko_geom::nurbs::Spline;
         const DEGREE: u32 = LAYER_DEGREE;
@@ -2782,6 +2964,84 @@ impl Session {
             })
             .collect();
 
+        // The edges up, from the second layer on: along the field's way
+        // from the node under to the level of the node over, at even steps
+        // of their length — what their cells are graded along — and moved,
+        // more the further along, by as far as that misses the node over:
+        // the last layer's put onto the far field, a node put onto the
+        // plane of symmetry. Missed by much — a node a fold's pattern put
+        // beside the field's way — the edge is left straight, as it is on
+        // the first layer, laid square off the vehicle, and on anything of
+        // the geometry, whose shape that decides.
+        let defaults = curved::edge_curves(&self.blocking, None, DEGREE as usize, &self.shapes);
+        let mut rising = Vec::new();
+        for (&to, &from) in under {
+            let Some(&layer) = layer_of.get(&to) else {
+                continue;
+            };
+            if layer < 2 {
+                continue;
+            }
+            let Some(&e) = edge_by.get(&pair(from, to)) else {
+                continue;
+            };
+            if self.blocking.edge_class(e).is_some() {
+                continue;
+            }
+            let Some(default) = defaults.get(&e).map(|c| c.homogeneous().normalized()) else {
+                continue;
+            };
+            let (a, b) = (at(&self.blocking, from), at(&self.blocking, to));
+            let Some(line) = stream(a, b, layer) else {
+                continue;
+            };
+            let mut length = vec![0.0];
+            for w in line.windows(2) {
+                length.push(length[length.len() - 1] + near(w[0], w[1]).sqrt());
+            }
+            let total = length[length.len() - 1];
+            let end = line[line.len() - 1];
+            let miss = [0, 1, 2].map(|k| b[k] - end[k]);
+            if total <= 0.0 || near(miss, [0.0; 3]).sqrt() > FANNED * near(a, b).sqrt() {
+                continue;
+            }
+            let backwards = corners_of(&self.blocking, &default, &[from, to])[0][0] > 0.5;
+            let params = grid(1);
+            let values: Vec<[f64; 4]> = params[0]
+                .iter()
+                .map(|t| {
+                    let f = if backwards { 1.0 - t } else { *t };
+                    let want = f * total;
+                    let j = length
+                        .windows(2)
+                        .position(|w| want <= w[1])
+                        .unwrap_or(length.len() - 2);
+                    let piece = length[j + 1] - length[j];
+                    let u = if piece > 0.0 {
+                        ((want - length[j]) / piece).clamp(0.0, 1.0)
+                    } else {
+                        0.0
+                    };
+                    let x = [0, 1, 2]
+                        .map(|k| line[j][k] + u * (line[j + 1][k] - line[j][k]) + f * miss[k]);
+                    [x[0], x[1], x[2], 1.0]
+                })
+                .collect();
+            if let Ok(made) = default.fit_interior(&params, &values) {
+                rising.push((e, made));
+            }
+        }
+        for (e, made) in rising {
+            if let Some(d) = defaults.get(&e) {
+                self.keep_difference(
+                    CellKind::Edge,
+                    e,
+                    &inherit::Made::Exact(made),
+                    &d.homogeneous(),
+                );
+            }
+        }
+
         // What each cell is now — the vehicle's, at the degree — and, as
         // the layers are curved, what they are made.
         let (mut edge_shape, mut face_shape) = vehicle;
@@ -2794,16 +3054,20 @@ impl Session {
                 if !(on_top(&p) && on_top(&q)) {
                     continue;
                 }
-                let (Some(&p0), Some(&q0)) = (under.get(&p), under.get(&q)) else {
-                    continue;
-                };
-                let Some(below) = edge_by.get(&pair(p0, q0)).and_then(|b| edge_shape.get(b)) else {
-                    continue;
-                };
                 let Some(default) = defaults.get(&e).map(|c| c.homogeneous().normalized()) else {
                     continue;
                 };
                 let default = &default;
+                let below = match (under.get(&p), under.get(&q)) {
+                    (Some(p0), Some(q0)) => edge_by
+                        .get(&pair(*p0, *q0))
+                        .and_then(|b| edge_shape.get(b))
+                        .map(|b| (*p0, *q0, b)),
+                    _ => None,
+                };
+                let Some((p0, q0, below)) = below else {
+                    continue;
+                };
                 let (top, low) = (
                     corners_of(&self.blocking, default, &[p, q]),
                     corners_of(&self.blocking, below, &[p0, q0]),
@@ -2869,19 +3133,22 @@ impl Session {
                 if !nodes.iter().all(on_top) {
                     continue;
                 }
-                let Some(low_nodes) = nodes
+                let default = patch.surface.homogeneous().normalized();
+                let below = nodes
                     .iter()
                     .map(|n| under.get(n).copied())
                     .collect::<Option<Vec<_>>>()
-                else {
+                    .and_then(|low_nodes| {
+                        let mut key = low_nodes.clone();
+                        key.sort();
+                        face_by
+                            .get(&key)
+                            .and_then(|b| face_shape.get(b))
+                            .map(|b| (low_nodes, b))
+                    });
+                let Some((low_nodes, below)) = below else {
                     continue;
                 };
-                let mut key = low_nodes.clone();
-                key.sort();
-                let Some(below) = face_by.get(&key).and_then(|b| face_shape.get(b)) else {
-                    continue;
-                };
-                let default = patch.surface.homogeneous().normalized();
                 let (top, low) = (
                     corners_of(&self.blocking, &default, &nodes),
                     corners_of(&self.blocking, below, &low_nodes),
@@ -3522,6 +3789,27 @@ impl Session {
                     view_changed: true,
                 })
             }
+            Command::RemoveFaces { faces } => {
+                if faces.is_empty() {
+                    return Err(BlockingError::EmptyPatch.into());
+                }
+                for face in &faces {
+                    self.blocking.remove_face(CellId::from_raw(*face))?;
+                }
+                Ok(Outcome {
+                    script: None,
+                    message: format!(
+                        "{} face{} removed — {} nodes, {} edges, {} faces, {} patches",
+                        faces.len(),
+                        if faces.len() == 1 { "" } else { "s" },
+                        self.blocking.nb_nodes(),
+                        self.blocking.nb_edges(),
+                        self.blocking.nb_faces(),
+                        self.blocking.nb_patches(),
+                    ),
+                    view_changed: true,
+                })
+            }
             Command::RemoveBlocks { blocks } => {
                 if blocks.is_empty() {
                     return Err(BlockingError::EmptyPatch.into());
@@ -4070,6 +4358,7 @@ impl Session {
                 name,
                 blocks,
                 written,
+                entities,
             } => {
                 let name = name.trim().to_string();
                 if name.is_empty() {
@@ -4079,6 +4368,7 @@ impl Session {
                 // half filled is worse than one not made, since the undo
                 // would put back a state nobody asked for.
                 let named = self.named_blocks(&blocks)?;
+                let held = self.named_entities(&entities)?;
                 let bit = self
                     .groups
                     .make(&name, written.unwrap_or(true))
@@ -4088,13 +4378,23 @@ impl Session {
                     self.groups.write_out(&name, written)?;
                 }
                 self.blocking.set_in_group(&named, bit, true)?;
+                let all = self.groups.hold(&name, &held, true)?;
                 Ok(Outcome {
                     script: None,
                     message: format!(
-                        "{} block{} in {name:?} — {} in all{}",
+                        "{} block{} in {name:?} — {} in all{}{}",
                         named.len(),
                         plural(named.len()),
                         self.in_group(bit),
+                        if held.is_empty() {
+                            String::new()
+                        } else {
+                            format!(
+                                "; {} entit{} of the geometry — {all} in all",
+                                held.len(),
+                                if held.len() == 1 { "y" } else { "ies" }
+                            )
+                        },
                         if self.groups.by_name(&name).is_some_and(|g| g.written) {
                             ""
                         } else {
@@ -4104,21 +4404,36 @@ impl Session {
                     view_changed: true,
                 })
             }
-            Command::Ungroup { name, blocks } => {
+            Command::Ungroup {
+                name,
+                blocks,
+                entities,
+            } => {
                 let bit = self
                     .groups
                     .by_name(&name)
                     .ok_or_else(|| GroupError::NoSuch(name.clone()))?
                     .bit;
                 let named = self.named_blocks(&blocks)?;
+                let held = self.named_entities(&entities)?;
                 self.blocking.set_in_group(&named, bit, false)?;
+                let left = self.groups.hold(&name, &held, false)?;
                 Ok(Outcome {
                     script: None,
                     message: format!(
-                        "{} block{} out of {name:?} — {} left",
+                        "{} block{} out of {name:?} — {} left{}",
                         named.len(),
                         plural(named.len()),
                         self.in_group(bit),
+                        if held.is_empty() {
+                            String::new()
+                        } else {
+                            format!(
+                                "; {} entit{} of the geometry out — {left} left",
+                                held.len(),
+                                if held.len() == 1 { "y" } else { "ies" }
+                            )
+                        },
                     ),
                     view_changed: true,
                 })
@@ -4409,9 +4724,11 @@ impl Session {
             | Command::ShowAllSheets { .. }
             | Command::ShowAllChords { .. }
             | Command::Hide { .. }
-            | Command::ShowPlanes { .. } => Err(SessionError::BadCommand(
+            | Command::ShowPlanes { .. }
+            | Command::ShowCrossField { .. } => Err(SessionError::BadCommand(
                 "showing and hiding are handled before this".to_string(),
             )),
+            Command::FrameFieldBlocking { surface } => self.frame_field_blocking(surface),
             Command::Mirror { plane, tolerance } => self.mirror(plane, tolerance),
             Command::Symmetrize { plane } => self.symmetrize(plane),
             Command::SymmetrizeMesh { plane } => self.symmetrize_mesh(plane),
@@ -4490,6 +4807,27 @@ impl Session {
             }
         }
         Ok(names)
+    }
+
+    /// Entities of the geometry a group is told of, checked against the
+    /// model, each as the model has it now: a piece of a merge, the merge.
+    fn named_entities(&self, entities: &Entities) -> Result<Vec<(u8, i32)>, SessionError> {
+        if entities.is_empty() {
+            return Ok(Vec::new());
+        }
+        let geometry = self.geometry.as_deref().ok_or(SessionError::NoGeometry)?;
+        let mut out = Vec::new();
+        for (dim, tag) in entities.all() {
+            let merged = self.composites.is_merged(tag)
+                && self.composites.members(tag).is_some_and(|(d, _)| d == dim);
+            if !merged && (tag <= 0 || geometry.containing(dim, tag).is_empty()) {
+                return Err(SessionError::NoSuchEntity(name_of(On { dim, tag })));
+            }
+            out.push(self.composites.image(dim, tag));
+        }
+        out.sort();
+        out.dedup();
+        Ok(out)
     }
 
     /// What a [`Place`] names, checked against the model: every tag an
@@ -6252,11 +6590,24 @@ impl Session {
             .all()
             .iter()
             .map(|g| {
+                // Each entity as the model has it now: a merge since may
+                // have taken it into another.
+                let mut entities: Vec<(u8, i32)> = g
+                    .entities
+                    .iter()
+                    .map(|(d, t)| self.composites.image(*d, *t))
+                    .collect();
+                entities.sort();
+                entities.dedup();
                 serde_json::json!({
                     "name": g.name,
                     "bit": g.bit,
                     "written": g.written,
                     "blocks": self.in_group(g.bit),
+                    "entities": entities
+                        .iter()
+                        .map(|(dim, tag)| serde_json::json!({ "dim": dim, "tag": tag }))
+                        .collect::<Vec<_>>(),
                 })
             })
             .collect();
@@ -6511,6 +6862,7 @@ impl Session {
                     "generation": self.mesh_generation,
                     "nodes": mesh.points.len(),
                     "hexes": mesh.hexes.len(),
+                    "quads": mesh.quads.len(),
                 });
                 // How far a stepwise smoothing of it has got.
                 if let Some(running) = &self.smoothing_mesh {
@@ -6534,7 +6886,13 @@ impl Session {
     pub fn mesh_buffer(&self) -> Vec<u8> {
         let center = self.origin.unwrap_or([0.0; 3]);
         match &self.mesh {
-            Some(mesh) => MeshBuffer::of_kept(mesh, center, self.section_keeps(mesh)).to_bytes(),
+            Some(mesh) => MeshBuffer::of_kept(
+                mesh,
+                center,
+                self.section_keeps(mesh),
+                self.section_keeps_quads(mesh),
+            )
+            .to_bytes(),
             None => MeshBuffer::empty(center),
         }
     }
@@ -6577,6 +6935,42 @@ impl Session {
         }
     }
 
+    /// Which quadrangles of the faces that bound no block the section
+    /// keeps, by their place: by their middle, as a hexahedron is.
+    fn section_keeps_quads<'a>(&self, mesh: &'a Mesh) -> impl Fn(usize) -> bool + 'a {
+        let section = self.section;
+        move |q| match section {
+            None => true,
+            Some([a, b, c, d]) => {
+                let m = mesh.cell_center(Cells::Quads, q);
+                a * m[0] + b * m[1] + c * m[2] <= d
+            }
+        }
+    }
+
+    /// The kind of cell a mesh's quality is read of when nobody says: its
+    /// hexahedra, or its quadrangles when it has nothing else — a surface
+    /// blocking's mesh.
+    fn default_cells(&self) -> Cells {
+        match &self.mesh {
+            Some(mesh) if mesh.hexes.is_empty() && !mesh.quads.is_empty() => Cells::Quads,
+            _ => Cells::Hexes,
+        }
+    }
+
+    /// [`Session::cells_buffer`] of either kind of cell: a quadrangle is
+    /// sent as itself, a hexahedron as its six faces.
+    pub fn cells_buffer_of(&self, cells: Cells, metric: Metric, from: f64, to: f64) -> Vec<u8> {
+        let center = self.origin.unwrap_or([0.0; 3]);
+        match &self.mesh {
+            Some(mesh) => {
+                MeshBuffer::cells_of(mesh, center, cells, metric, (from, to), MOST_CELLS_SHOWN)
+                    .to_bytes()
+            }
+            None => MeshBuffer::empty(center),
+        }
+    }
+
     /// Every face of every hexahedron whose figure under `metric` is in
     /// `[from, to)`, the worst first and no more than [`MOST_CELLS_SHOWN`]
     /// of them, in the mesh buffer's encoding — the cells to look at,
@@ -6597,10 +6991,15 @@ impl Session {
     /// what the skin is colored by. Empty with no mesh.
     pub fn skin_scores(&self, metric: Metric) -> Vec<u8> {
         match &self.mesh {
-            Some(mesh) => MeshBuffer::skin_scores_kept(mesh, metric, self.section_keeps(mesh))
-                .iter()
-                .flat_map(|x| x.to_le_bytes())
-                .collect(),
+            Some(mesh) => MeshBuffer::skin_scores_kept(
+                mesh,
+                metric,
+                self.section_keeps(mesh),
+                self.section_keeps_quads(mesh),
+            )
+            .iter()
+            .flat_map(|x| x.to_le_bytes())
+            .collect(),
             None => Vec::new(),
         }
     }
@@ -6609,13 +7008,33 @@ impl Session {
     /// Jacobian when the name is empty: what a script and the page ask
     /// with. A name that is no metric is answered with `{"error": …}`
     /// listing the ones there are, for the asker to raise.
+    ///
+    /// The name may be followed by a comma and the kind of cell —
+    /// `skewness,quads` — the hexahedra unless the mesh has only
+    /// quadrangles.
     pub fn quality_json_named(&self, name: &str) -> String {
-        if name.trim().is_empty() {
-            return self.quality_json(Metric::ScaledJacobian);
+        let (metric, cells) = match name.split_once(',') {
+            Some((m, c)) => (m.trim(), Some(c.trim())),
+            None => (name.trim(), None),
+        };
+        let cells = match cells.filter(|c| !c.is_empty()) {
+            None => self.default_cells(),
+            Some(c) => match Cells::parse(c) {
+                Some(c) => c,
+                None => {
+                    return serde_json::json!({
+                        "error": format!("no cells called {c:?}: there are hexes, quads")
+                    })
+                    .to_string()
+                }
+            },
+        };
+        if metric.is_empty() {
+            return self.quality_json_of(cells, Metric::ScaledJacobian);
         }
-        match Metric::parse(name) {
-            Some(metric) => self.quality_json(metric),
-            None => serde_json::json!({ "error": unknown_metric(name) }).to_string(),
+        match Metric::parse(metric) {
+            Some(m) => self.quality_json_of(cells, m),
+            None => serde_json::json!({ "error": unknown_metric(metric) }).to_string(),
         }
     }
 
@@ -6626,21 +7045,33 @@ impl Session {
     /// a cell can have a fine aspect ratio and be inside out, and that is
     /// the one thing nobody should have to go looking for.
     pub fn quality_json(&self, metric: Metric) -> String {
+        self.quality_json_of(Cells::Hexes, metric)
+    }
+
+    /// [`Session::quality_json`] of either kind of cell. Of the
+    /// quadrangles, `blocks` lists the faces of the blocking they came out
+    /// of, under `face`, and the worst cell's `face` likewise.
+    pub fn quality_json_of(&self, cells: Cells, metric: Metric) -> String {
         let Some(mesh) = &self.mesh else {
             return "null".to_string();
         };
-        let values = mesh.metric(metric);
+        let values = mesh.measure(cells, metric);
         let jacobian = if metric == Metric::ScaledJacobian {
             values.clone()
         } else {
-            mesh.quality()
+            mesh.measure(cells, Metric::ScaledJacobian)
         };
         let summary = gecko_core::summarize(metric, &values);
+        // What each cell came out of: its block, or its face.
+        let owner = |h: usize| match cells {
+            Cells::Hexes => mesh.blocks[h],
+            Cells::Quads => mesh.quad_faces[h],
+        };
         // The worst cell of each block, and how many of its cells are
         // turned inside out.
         let mut by_block: HashMap<CellId, (f64, usize, usize)> = HashMap::new();
         for (h, v) in values.iter().enumerate() {
-            let entry = by_block.entry(mesh.blocks[h]).or_insert((*v, 0, 0));
+            let entry = by_block.entry(owner(h)).or_insert((*v, 0, 0));
             if metric.worse(*v, entry.0) {
                 entry.0 = *v;
             }
@@ -6657,21 +7088,26 @@ impl Session {
             order.then(a.0.cmp(&b.0))
         });
         blocks.truncate(WORST_BLOCKS_LISTED);
+        let owned = match cells {
+            Cells::Hexes => "block",
+            Cells::Quads => "face",
+        };
         let worst = summary.worst.map(|h| {
-            serde_json::json!({
+            let mut w = serde_json::json!({
                 "cell": h,
-                "block": mesh.blocks[h].get(),
                 "value": values[h],
-                "center": mesh.hex_center(h),
+                "center": mesh.cell_center(cells, h),
                 // Corner to opposite corner: how far back to stand to see it.
-                "size": apart(
-                    mesh.points[mesh.hexes[h][0] as usize],
-                    mesh.points[mesh.hexes[h][6] as usize],
-                ),
-            })
+                "size": mesh.cell_size(cells, h),
+            });
+            w[owned] = serde_json::json!(owner(h).get());
+            w
         });
         serde_json::json!({
             "generation": self.mesh_generation,
+            "of": cells.key(),
+            "hexes": mesh.hexes.len(),
+            "quads": mesh.quads.len(),
             "metric": metric.key(),
             "label": metric.label(),
             "higher_is_better": metric.higher_is_better(),
@@ -6687,13 +7123,14 @@ impl Session {
             "histogram": summary.histogram,
             "blocks": blocks
                 .iter()
-                .map(|(b, (v, inverted, cells))| {
-                    serde_json::json!({
-                        "block": b.get(),
+                .map(|(b, (v, inverted, count))| {
+                    let mut row = serde_json::json!({
                         "worst": v,
                         "inverted": inverted,
-                        "cells": cells,
-                    })
+                        "cells": count,
+                    });
+                    row[owned] = serde_json::json!(b.get());
+                    row
                 })
                 .collect::<Vec<_>>(),
         })
@@ -6821,8 +7258,11 @@ impl Session {
             })
             .unwrap_or_default();
         let drawn: Vec<overlays::Drawn> = shown.into_iter().map(|(_, d)| d).collect();
-        let planes: Vec<overlays::Drawn> =
+        let mut planes: Vec<overlays::Drawn> =
             self.plane_drawings().into_iter().map(|p| p.drawn).collect();
+        if let Some(field) = self.cross_field_drawn() {
+            planes.push(field.drawn.clone());
+        }
         let scene = render::Scene {
             blocking: &self.blocking,
             geometry: self.geometry.as_deref(),
@@ -6959,6 +7399,26 @@ impl Session {
                 "section_color": d.thread_colors.first().copied().unwrap_or(p.color),
                 "color": p.color,
                 "label": flat(&[p.label]),
+            }));
+        }
+        // The cross field shown: its strokes as lines, its singularities
+        // as sheets with their rims drawn over, and the lines of the
+        // layout over everything.
+        if let Some(field) = self.cross_field_drawn() {
+            let d = &field.drawn;
+            let tris: Vec<[f64; 3]> = d.triangles.iter().flat_map(|t| t.iter().copied()).collect();
+            let lines: Vec<[f64; 3]> = d.lines.iter().flat_map(|l| l.iter().copied()).collect();
+            let threads: Vec<[f64; 3]> = d.threads.iter().flat_map(|l| l.iter().copied()).collect();
+            list.push(serde_json::json!({
+                "id": format!("cross-field-{}", field.surface),
+                "alpha": 1.0,
+                "others": overlays::Others::Shown,
+                "triangles": flat(&tris),
+                "colors": d.colors.iter().flat_map(|c| c.iter().copied()).collect::<Vec<u8>>(),
+                "lines": flat(&lines),
+                "line_colors": d.line_colors.iter().flat_map(|c| c.iter().copied()).collect::<Vec<u8>>(),
+                "threads": flat(&threads),
+                "thread_colors": d.thread_colors.iter().flat_map(|c| c.iter().copied()).collect::<Vec<u8>>(),
             }));
         }
         serde_json::json!({ "generation": self.overlay_generation, "overlays": list }).to_string()
@@ -7325,15 +7785,29 @@ pub const WORST_BLOCKS_LISTED: usize = 20;
 /// What a mesh's quality comes to in one line: its worst scaled Jacobian,
 /// and how many cells are turned inside out if any are.
 fn quality_line(mesh: &Mesh) -> String {
-    let summary = gecko_core::summarize(Metric::ScaledJacobian, &mesh.quality());
-    let inverted = summary.beyond[0];
-    if inverted == 0 {
-        format!("min scaled Jacobian {:.2}", summary.min)
-    } else {
-        format!(
-            "min scaled Jacobian {:.2}, {} inverted",
-            summary.min, inverted
-        )
+    let line = |cells: Cells| {
+        let summary = gecko_core::summarize(
+            Metric::ScaledJacobian,
+            &mesh.measure(cells, Metric::ScaledJacobian),
+        );
+        let inverted = summary.beyond[0];
+        if inverted == 0 {
+            format!("min scaled Jacobian {:.2}", summary.min)
+        } else {
+            format!(
+                "min scaled Jacobian {:.2}, {} inverted",
+                summary.min, inverted
+            )
+        }
+    };
+    match (mesh.hexes.is_empty(), mesh.quads.is_empty()) {
+        (false, true) | (true, true) => line(Cells::Hexes),
+        (true, false) => line(Cells::Quads),
+        (false, false) => format!(
+            "{} of the hexahedra, {} of the quadrangles",
+            line(Cells::Hexes),
+            line(Cells::Quads)
+        ),
     }
 }
 

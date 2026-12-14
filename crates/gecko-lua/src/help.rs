@@ -52,6 +52,24 @@ pub const HELP: &[Help] = &[
         "user-guide/faces/#laying-a-quadrangle-on-a-surface",
     ),
     h(
+        "frame_field_blocking",
+        "gecko.frame_field_blocking(tag)",
+        "A surface of the geometry cut into quadrangles along its cross field — its singularities and the lines of the field from them — each laid as a face.",
+        "user-guide/faces/#blocking-a-surface-along-its-cross-field",
+    ),
+    h(
+        "show_cross_field",
+        "gecko.show_cross_field(tag)",
+        "Show the cross field of a surface: a cross a triangle, its singularities of three (red) and five (blue), and the lines it would be blocked along.",
+        "user-guide/faces/#blocking-a-surface-along-its-cross-field",
+    ),
+    h(
+        "hide_cross_field",
+        "gecko.hide_cross_field()",
+        "Stop showing the cross field.",
+        "user-guide/faces/#blocking-a-surface-along-its-cross-field",
+    ),
+    h(
         "add_face",
         "gecko.add_face({ {x,y,z}, … }, { on = …, surface = … })",
         "One quadrangle on four points, welded to the faces it is laid against; `on` says what each corner follows, `surface` what the face is on.",
@@ -67,6 +85,12 @@ pub const HELP: &[Help] = &[
         "remove_face",
         "gecko.remove_face(face)",
         "Take one face of a patch away. A face of a block is refused: remove the block.",
+        "user-guide/faces/#taking-one-away",
+    ),
+    h(
+        "remove_faces",
+        "gecko.remove_faces({ face, … })",
+        "Take several faces of patches away, as one step.",
         "user-guide/faces/#taking-one-away",
     ),
     h(
@@ -348,14 +372,14 @@ pub const HELP: &[Help] = &[
     // --- groups
     h(
         "group",
-        "gecko.group(name, { block, … }, { written = true })",
-        "Put blocks in a group, made if there is none of that name; `written` says whether it reaches the mesh file.",
+        "gecko.group(name, { block, … }, { written = true, surfaces = { … }, curves = { … }, corners = { … } })",
+        "Put blocks in a group, made if there is none of that name, and entities of the geometry, hidden with it; `written` says whether it reaches the mesh file.",
         "user-guide/meshing/#groups-in-the-file",
     ),
     h(
         "ungroup",
-        "gecko.ungroup(name, { block, … })",
-        "Take blocks out of a group; the group stays.",
+        "gecko.ungroup(name, { block, … }, { surfaces = { … }, curves = { … }, corners = { … } })",
+        "Take blocks, or entities of the geometry, out of a group; the group stays.",
         "user-guide/meshing/#groups-in-the-file",
     ),
     h(
@@ -495,8 +519,8 @@ pub const HELP: &[Help] = &[
     ),
     h(
         "quality",
-        "gecko.quality([metric])",
-        "One metric of the mesh, the scaled Jacobian when none is named: `min`, `max`, `mean`, the `worst` cells, a `histogram`.",
+        "gecko.quality([metric], [cells])",
+        "One metric of the mesh, the scaled Jacobian when none is named: `min`, `max`, `mean`, the `worst` cells, a `histogram`. Of the hexahedra, or of the quadrangles of the faces that bound no block with `\"quads\"`.",
         "user-guide/meshing/#how-good-it-is",
     ),
     h(

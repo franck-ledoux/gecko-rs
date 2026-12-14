@@ -639,7 +639,8 @@ pub fn relax_locally(
     share: f64,
     project: impl Fn(On, [f64; 3]) -> Option<[f64; 3]>,
 ) -> f64 {
-    let mut smoothing = MeshSmoothing::new(points, hexes.to_vec(), movable, rounds, share);
+    let mut smoothing =
+        MeshSmoothing::new(points, hexes.to_vec(), Vec::new(), movable, rounds, share);
     while !smoothing.advance(points, usize::MAX, &project) {}
     smoothing.furthest()
 }
@@ -659,6 +660,12 @@ pub fn relax_locally(
 /// A node with a tangled cell round it is weighed by what untangling costs,
 /// as `relax` weighs everything while anything is tangled.
 ///
+/// Quadrangles too — those of faces that bound no block — each weighed as
+/// `relax` weighs a quadrangle of a patch, against the normal it had when
+/// the smoothing began: a node of a sheet is drawn towards squares the way
+/// a node of a block is drawn towards cubes, and one where a sheet meets
+/// the blocks is weighed by both.
+///
 /// In slices, so that a page can draw between them: [`advance`] takes as
 /// many nodes as it is given and stops. The nodes are taken in the same
 /// order however the slices fall, so a smoothing taken a slice at a time
@@ -669,6 +676,11 @@ pub struct MeshSmoothing {
     hexes: Vec<([usize; 8], f64)>,
     sizes: Vec<f64>,
     touching: Vec<Vec<usize>>,
+    /// The quadrangles, each with the normal it was laid with and its size
+    /// when the smoothing began.
+    quads: Vec<([usize; 4], [f64; 3], f64)>,
+    /// Which quadrangles each node is a corner of.
+    touching_quads: Vec<Vec<usize>>,
     /// Each node that may move, what it follows, and the directions it may
     /// take.
     frames: Vec<(usize, Option<On>, Vec<[f64; 3]>)>,
@@ -691,6 +703,7 @@ impl MeshSmoothing {
     pub fn new(
         points: &[[f64; 3]],
         hexes: Vec<([usize; 8], f64)>,
+        quads: Vec<[usize; 4]>,
         movable: &[(usize, Option<On>)],
         rounds: u32,
         share: f64,
@@ -707,6 +720,21 @@ impl MeshSmoothing {
                 }
             }
         }
+        let quads: Vec<([usize; 4], [f64; 3], f64)> = quads
+            .into_iter()
+            .map(|nodes| {
+                let at = nodes.map(|n| points[n]);
+                (nodes, normal_of(&at), quad_size(&at))
+            })
+            .collect();
+        let mut touching_quads: Vec<Vec<usize>> = vec![Vec::new(); points.len()];
+        for (k, (nodes, _, _)) in quads.iter().enumerate() {
+            for n in nodes {
+                if !touching_quads[*n].contains(&k) {
+                    touching_quads[*n].push(k);
+                }
+            }
+        }
         // The directions each node may take, found the first time it is
         // looked at — see `directions` — so that setting a smoothing up
         // costs nothing and a page is never held while it is.
@@ -720,6 +748,8 @@ impl MeshSmoothing {
             hexes,
             sizes,
             touching,
+            quads,
+            touching_quads,
             frames,
             rounds,
             round: 0,
@@ -770,10 +800,9 @@ impl MeshSmoothing {
                 self.moved = self.moved.max(went);
                 if went > 1e-3 * size {
                     let id = self.frames[k].0;
-                    for &c in &self.touching[id] {
-                        for n in self.hexes[c].0 {
-                            self.next[n] = true;
-                        }
+                    let round: Vec<usize> = self.neighbours(id).collect();
+                    for n in round {
+                        self.next[n] = true;
                     }
                 }
             }
@@ -842,9 +871,8 @@ impl MeshSmoothing {
         let Some(on) = on else {
             return free.to_vec();
         };
-        let size = self.touching[id]
-            .iter()
-            .flat_map(|k| self.hexes[*k].0)
+        let size = self
+            .neighbours(id)
             .map(|n| apart(points[id], points[n]))
             .fold(0.0f64, f64::max);
         let here = points[id];
@@ -875,6 +903,15 @@ impl MeshSmoothing {
         basis
     }
 
+    /// The nodes of the cells a node is a corner of, itself among them.
+    fn neighbours(&self, id: usize) -> impl Iterator<Item = usize> + '_ {
+        let hexes = self.touching[id].iter().flat_map(|k| self.hexes[*k].0);
+        let quads = self.touching_quads[id]
+            .iter()
+            .flat_map(|k| self.quads[*k].0);
+        hexes.chain(quads)
+    }
+
     /// One node's move, if it took one: how far it went, and how big its
     /// cells are.
     fn node(
@@ -885,15 +922,14 @@ impl MeshSmoothing {
     ) -> Option<(f64, f64)> {
         let (id, on, basis) = &self.frames[k];
         let id = *id;
-        let (hexes, sizes, touching) = (&self.hexes, &self.sizes, &self.touching);
-        let cells = &touching[id];
-        if cells.is_empty() {
+        let (hexes, sizes, quads) = (&self.hexes, &self.sizes, &self.quads);
+        let cells = &self.touching[id];
+        let faces = &self.touching_quads[id];
+        if cells.is_empty() && faces.is_empty() {
             return None;
         }
         let reach = |s: &[[f64; 3]], id: usize| {
-            touching[id]
-                .iter()
-                .flat_map(|k| hexes[*k].0)
+            self.neighbours(id)
                 .map(|n| apart(s[id], s[n]))
                 .fold(0.0f64, f64::max)
         };
@@ -909,6 +945,17 @@ impl MeshSmoothing {
                 let (e, w) = hex(&at, hand);
                 energy += if tangled {
                     hex_tangle(&at, hand, sizes[k])
+                } else {
+                    e
+                };
+                worst = worst.min(w);
+            }
+            for &k in faces {
+                let (nodes, normal, size) = quads[k];
+                let at = nodes.map(|n| s[n]);
+                let (e, w) = quad(&at, normal);
+                energy += if tangled {
+                    quad_tangle(&at, normal, size)
                 } else {
                     e
                 };
@@ -996,6 +1043,24 @@ impl MeshSmoothing {
 
 #[cfg(test)]
 mod tests {
+    use super::MeshSmoothing;
+
+    /// A sheet of four unit squares, its middle node pulled aside: smoothing
+    /// its quadrangles alone puts it back, and in the plane.
+    #[test]
+    fn a_sheet_of_quadrangles_is_smoothed_back_to_squares() {
+        let mut points: Vec<[f64; 3]> = (0..9)
+            .map(|k| [(k % 3) as f64, (k / 3) as f64, 0.0])
+            .collect();
+        points[4] = [1.3, 0.8, 0.0];
+        let quads = vec![[0, 1, 4, 3], [1, 2, 5, 4], [3, 4, 7, 6], [4, 5, 8, 7]];
+        let mut smoothing = MeshSmoothing::new(&points, Vec::new(), quads, &[(4, None)], 50, 0.5);
+        while !smoothing.advance(&mut points, usize::MAX, |_, p| Some(p)) {}
+        let off = super::apart(points[4], [1.0, 1.0, 0.0]);
+        assert!(off < 1e-6, "{:?}", points[4]);
+        // The rest held: nobody else was let move.
+        assert_eq!(points[0], [0.0, 0.0, 0.0]);
+    }
     #[test]
     fn the_cube_root_is_a_cube_root() {
         for x in [1e-12, 0.001, 0.5, 1.0, 2.0, 8.0, 27.0, 1000.0, 3.7e9] {
