@@ -5,6 +5,9 @@ the day a tag was cut.
 
 ## Unreleased
 
+- **Aero blocking of a quarter or an eighth model**: `symmetry` takes the
+  surfaces of two or three planes at right angles, each a mirror; the
+  nodes where two planes meet go on the curve they share.
 - **A chord of quadrangles is taken out**: an edge of a patch lit, `Del`
   — or `gecko.remove_sheet(edge)` — takes out the quadrangles across it
   and closes the two sides onto each other. It used to do nothing.

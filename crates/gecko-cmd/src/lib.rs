@@ -444,6 +444,46 @@ fn symmetry_plane(triangles: &[[[f64; 3]; 3]], span: f64) -> Option<([f64; 3], [
     flat.then_some((o, n))
 }
 
+/// A plane: a point of it and its unit normal.
+type Plane = ([f64; 3], [f64; 3]);
+
+/// The planes of symmetry a model is cut along, from their surfaces: each
+/// surface flat, those in one plane taken together, and at most three
+/// planes, at right angles to each other — a half, a quarter or an eighth
+/// of the model. Said why not, otherwise.
+fn symmetry_planes(
+    surfaces: &[(i32, Vec<[[f64; 3]; 3]>)],
+    span: f64,
+) -> Result<Vec<Plane>, String> {
+    let dot = |a: [f64; 3], b: [f64; 3]| a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+    let mut planes: Vec<Plane> = Vec::new();
+    for (tag, triangles) in surfaces {
+        let (o, n) = symmetry_plane(triangles, span)
+            .ok_or_else(|| format!("surface {tag} is not in one plane"))?;
+        let known = planes.iter().any(|(p, m)| {
+            dot(n, *m).abs() > 1.0 - 1e-6
+                && dot([o[0] - p[0], o[1] - p[1], o[2] - p[2]], *m).abs() <= 1e-6 * span
+        });
+        if !known {
+            planes.push((o, n));
+        }
+    }
+    if planes.len() > 3 {
+        return Err(format!(
+            "they are in {} planes, and three is the most",
+            planes.len()
+        ));
+    }
+    for i in 0..planes.len() {
+        for j in i + 1..planes.len() {
+            if dot(planes[i].1, planes[j].1).abs() > 1e-6 {
+                return Err("two of their planes are not at right angles".to_string());
+            }
+        }
+    }
+    Ok(planes)
+}
+
 /// Entities of the geometry a group is told of, by tag and dimension.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Entities {
@@ -2240,38 +2280,52 @@ impl Session {
                 .flat_map(|s| s.triangles.iter().map(|t| t.map(|n| nodes[n as usize])))
                 .collect()
         };
-        // The plane of symmetry, if any: a point of it and its normal.
+        // The planes of symmetry, if any: a point of each and its normal.
         let on_symmetry = members(symmetry);
-        let plane = if symmetry.is_empty() {
-            None
+        let planes = if symmetry.is_empty() {
+            Vec::new()
         } else {
-            Some(
-                symmetry_plane(&soup(&on_symmetry), geometry.span()).ok_or_else(|| {
-                    SessionError::BadCommand(format!(
-                        "the surfaces of symmetry {symmetry:?} have to be in the geometry, and in \
-                     one plane"
-                    ))
-                })?,
-            )
-        };
-        let mirror = |p: [f64; 3]| match plane {
-            None => p,
-            Some((o, n)) => {
-                let d = (0..3).map(|k| (p[k] - o[k]) * n[k]).sum::<f64>();
-                [0, 1, 2].map(|k| p[k] - 2.0 * d * n[k])
+            let each: Vec<(i32, Vec<[[f64; 3]; 3]>)> =
+                on_symmetry.iter().map(|t| (*t, soup(&[*t]))).collect();
+            if each.iter().any(|(_, t)| t.is_empty()) {
+                return Err(SessionError::BadCommand(format!(
+                    "the surfaces of symmetry {symmetry:?} have to be in the geometry"
+                )));
             }
+            symmetry_planes(&each, geometry.span()).map_err(|why| {
+                SessionError::BadCommand(format!(
+                    "the surfaces of symmetry {symmetry:?} have to be in planes at right angles, \
+                     each in one plane: {why}"
+                ))
+            })?
         };
-        // Cut in half, the field is the whole model's: the vehicle and the
-        // far field with their mirror images, the plane a mirror and no
-        // wall. Its direction is then along the plane on it.
+        let mirror = |p: [f64; 3], (o, n): ([f64; 3], [f64; 3])| {
+            let d = (0..3).map(|k| (p[k] - o[k]) * n[k]).sum::<f64>();
+            [0, 1, 2].map(|k| p[k] - 2.0 * d * n[k])
+        };
+        // Cut by planes of symmetry, the field is the whole model's: the
+        // vehicle and the far field with their images across every plane
+        // and every pair of them, the planes mirrors and no walls. Its
+        // direction is then along each plane on it.
         let whole = |tags: &[i32]| -> Vec<[[f64; 3]; 3]> {
-            let half = soup(tags);
-            let mut all = half.clone();
-            if plane.is_some() {
-                all.extend(
-                    half.iter()
-                        .map(|t| [mirror(t[0]), mirror(t[2]), mirror(t[1])]),
-                );
+            let part = soup(tags);
+            let mut all = Vec::with_capacity(part.len() << planes.len());
+            for across in 0..1usize << planes.len() {
+                let image = |p: [f64; 3]| {
+                    (0..planes.len())
+                        .filter(|k| across >> k & 1 == 1)
+                        .fold(p, |p, k| mirror(p, planes[k]))
+                };
+                // An odd number of mirrors turns a triangle over.
+                let over = across.count_ones() % 2 == 1;
+                all.extend(part.iter().map(|t| {
+                    let t = t.map(image);
+                    if over {
+                        [t[0], t[2], t[1]]
+                    } else {
+                        t
+                    }
+                }));
             }
             all
         };
@@ -2672,7 +2726,7 @@ impl Session {
         // along the plane's curve from there, and on the last layer where
         // that meets the far field. The edges and faces between them follow,
         // settled now: the curving keeps a shape for what an edge is on.
-        if plane.is_some() {
+        if !planes.is_empty() {
             self.put_on_symmetry(&on_vehicle, &on_symmetry, &under, &layer_of, layers);
             self.settle_classification();
         }

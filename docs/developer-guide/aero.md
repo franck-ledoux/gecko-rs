@@ -217,7 +217,16 @@ geometry**, named by its tags, as the vehicle is.
    the field was tried, and turned cells next to them inside out on the
    L-shaped slab.
 
-1. **A plane of symmetry** — *done, one plane.* The plane's surfaces,
+1. **Planes of symmetry** — *done, up to three at right angles.* Each
+   surface named is checked flat, and those in one plane taken together
+   (`symmetry_planes`); the field is computed on the vehicle and the far
+   field with their images under every subset of the planes' mirrors —
+   two, four or eight copies, turned over when the number of mirrors is
+   odd. The rest is as for one plane, below: the topology walk that puts
+   a node on a plane finds, under a corner of the vehicle on two planes,
+   the curve they share.
+
+   One plane first: the plane's surfaces,
    checked to be in one plane, are a mirror: the field is computed on the
    vehicle and the far field each with its mirror image, so it is the
    whole model's and its direction is along the plane on it. The front
