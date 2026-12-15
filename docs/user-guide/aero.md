@@ -93,10 +93,32 @@ on from there, and that block takes their place on the first edge of
 each. It is GMDS's two-corners-and-an-end pattern; the corners and the
 end are then laid together, round the whole outline.
 
+Where **a corner meets two ends** — at the foot of a box standing on a
+plate, or of a fin's leading edge — one block stands on the plate, on the
+face between the two ends, and rises to the next node up the corner. The
+corner's own blocks start from there. It is GMDS's
+corner-and-two-ends pattern. Round a box on a plate, its top's corners,
+its upright edges and the ends round its foot are all laid together.
+
+Where **two corners meet two ends**, in turn — where two bars cross, one
+laid on the other, at the corners of the square they touch on — two
+blocks fill the valley between the two corners, each standing on a face
+beside one of them. It is GMDS's two-corners-and-two-ends pattern.
+
+Where **three corners meet three ends**, in turn — a tower standing in
+the inside corner of an L — one block fills the corner between the three
+corner edges, cut off over each end. It is GMDS's
+three-corners-and-three-ends pattern.
+
+Where a **reversal meets two corners or two ends** — at the top and the
+root of a sharp edge, a thin fin's leading edge standing on a body — two
+blocks close the tip, round the edge's end, and two stand on the body at
+its root, up the edge. They are GMDS's two-corners-and-a-reversal and
+two-ends-and-a-reversal patterns.
+
 The message says which, how many edges, and how many such nodes. Folds
-of other kinds meeting at a node — a corner and two ends, a reversal and
-anything — are not laid yet: those are laid one block per face, and so is
-every fold connected to them.
+meeting in any other mix are not laid: those are laid one block per face,
+and so is every fold connected to them.
 
 **A layer too thick for its folds.** The patterns' nodes go out along
 straight lines of their own, a layer thick. When the second layer is
@@ -203,12 +225,18 @@ gecko.export_fields("fields.vtk")   -- inner, outer, phi, the direction, and wha
 
 ## What it does not do yet
 
-- **Only one mix of folds.** Where two corners meet an end — the inside
-  edge of an L — the patterns are laid. Where a corner meets two ends, or
-  two of each, or a reversal meets anything, nothing is laid there, and
-  the blocks are stretched as the front grows. The corners next to a
-  two-corners-and-an-end node must run on at least one edge before they
-  turn again.
+- **GMDS's mixes only.** Where corners and ends meet — two and one, one
+  and two, two and two, three and three — or a reversal meets two corners
+  or two ends, the patterns are laid. Any other mix is laid a block a
+  face, and the blocks are stretched as the front grows. The folds next to
+  a mixed node must run on at least one edge before they turn again, and
+  at a foot or a root the body needs a face between the two ends, off
+  every other fold.
+- **The second layer has to be thin for the patterns**: no thicker than
+  the front's faces are wide. Round a box on a plate, with cells a
+  quarter to a half across, 40 layers lay the patterns and 16 do not.
+  Where they do not fit, the layers are laid without them, and the
+  message says so.
 - **Straight at degree 1.** Where the vehicle bulges between two nodes
   by more than the first layer is thick, the cells of the first layer
   fold at degree 1: a block is its corners, and the vehicle rises above

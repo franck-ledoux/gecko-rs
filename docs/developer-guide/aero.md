@@ -77,6 +77,16 @@ geometry**, named by its tags, as the vehicle is.
    yet. Tested on a sphere inside a sphere, where φ is known:
    `(r − a) / (b − a)`.
 
+   Within a cell of the wall the grid says little. A cell with corners
+   inside the vehicle reads φ off the others only, so φ can dip as a
+   streamline crosses into the next cell: `follow` and `reach` go on
+   through two half-cell steps that do not climb before giving up. And
+   where every corner of a cell is inside — a node of a thin first layer
+   in a concave corner — nothing can be read: the node goes on straight,
+   as it came up from the node under it, until the field takes it
+   (`Fields::follow_on`). Without either, a fine front round a box on a
+   plate was refused, one node having nowhere to go.
+
 1. **Layers without patterns** — *done*, as `gecko.aero_block`. One block per face of the front, the
    layers at their levels, the last one on the far field and classified on
    it, then smoothing. A convex vehicle — a sphere, a capsule — is blocked
@@ -106,7 +116,9 @@ geometry**, named by its tags, as the vehicle is.
    straight line of its own (`Fields::reach`), not along the field.
 
 1. **The node patterns** — *done where three folds of one kind meet, and
-   where two corners meet an end.*
+   where corners and ends meet — two and one, one and two, two and two,
+   three and three — and where a reversal meets two corners or two ends:
+   all of GMDS's.*
    The folded edges are taken a connected set at a time, and a set is
    laid when every node of it is on two of its edges — a path — or on
    three, all its edges are of one kind, and the front is plain round
@@ -136,12 +148,75 @@ geometry**, named by its tags, as the vehicle is.
      a node over the node, one over each far node and their shared
      diagonal over the end's node — a prism of its bottom. Each corner
      path then starts at its far node, which takes the end's node for its
-     side along the end and the shared diagonal for its own. A set of
-     corners and ends is laid when its only nodes of mixed kind are such.
+     side along the end and the shared diagonal for its own.
 
-   A set with any other mix — a corner and two ends, two of each — or with
-   reversals meeting is left alone, and laid a block a face; GMDS has
-   patterns for those.
+   - where **a corner meets two ends** — the foot of a box's upright edge
+     on a plate — as GMDS's `PatternNode1Corner2End`: the corner's two
+     faces each alone on its side, between it and an end; three faces on
+     the plate between the two ends; and the corner's far node on a path
+     of corners. One block stands on the middle of the three, from the
+     node and the face's other three corners, up to the corner's far node
+     and where those three go: the corner edge is one of its edges, and
+     gets no block of its own. Each end's block takes, over the node, not
+     where the node goes — nowhere — but where the node beside it on the
+     plate goes: a corner of the foot's block. The corner path above then
+     starts at the far node, its side along each wall and its diagonal
+     those same three nodes. Nothing rises from the node: its five faces
+     are eaten, two by each end and the middle one by the foot's block.
+
+   - where **two corners meet two ends**, in turn round the node — two
+     bars crossing, one on the other, at the corners of the square they
+     touch on — as GMDS's `PatternNode2Corner2End`: four sides round the
+     node of one face and two in turn, each corner's two faces one on each
+     size of side, each end's too, and each corner's far node on a path of
+     corners. A block stands on each corner's face on a side of two; the
+     two share the face from the node over to where it goes, between the
+     corners' far nodes, and the corner edges get no block of their own.
+     Each end's block takes over the node where its face with no corner
+     has its node beside the node going, as at a foot. Each corner path
+     starts at its far node: its side along its own face of two where the
+     node goes, along its face alone where the other block's node beside
+     the node goes, its diagonal where that block's node across goes.
+
+   - where **three corners meet three ends**, in turn round the node — a
+     tower standing in the inside corner of an L — as GMDS's
+     `PatternNode3Corner3End`: six faces, one between each two edges, and
+     each corner's far node on a path of corners. One block fills the
+     corner between the three corner edges: the node, their far nodes,
+     where the node goes, and over each end a node of its own, out between
+     the two corners either side of it and where the node goes. The
+     corner edges get no block of their own; each end's block takes its
+     node over the node; each corner path starts at its far node, its
+     sides the nodes over the ends either side of it, its diagonal where
+     the node goes.
+
+   - where **two corners meet a reversal** — the top of a sharp edge — as
+     GMDS's `PatternNode2Corner1Reversal`: three faces, each alone on its
+     side, and the reversal's far node on a path of reversals. The node is
+     split as along both folds: a node out along each side, the reversal's
+     middle and its nodes between, each corner's diagonal; and the two
+     blocks closing the tip, one over each of the reversal's faces, share
+     the face from the node out to its middle and to an apex over the
+     corners' face, each with one more node over its own face. The corner
+     and reversal patterns on its edges then meet those blocks face to
+     face.
+
+   - where **two ends meet a reversal** — the root of a sharp edge on a
+     body — as GMDS's `PatternNode2End1Reversal`: the reversal's two faces
+     each alone on its side, four faces of the body on the other, and the
+     reversal's far node on a path of reversals. Beyond each end's face on
+     the body lies one more, the two meeting at a node beside the node; a
+     block stands on each, the two sharing the face from the reversal's
+     far node down to the node and out to that node beside it. The
+     reversal edge gets no blocks of its own; each end's block takes over
+     the node where its face's node beside the node goes, as at a foot;
+     and the reversal path starts at its far node, its sides, its nodes
+     between and its middle where the nodes of the two blocks' bodies go.
+
+   Gecko's reversal pattern finds a node's other side by the edge's other
+   face, not as the side that is not the first: at a tip there are three.
+   A set is laid when its only nodes of mixed kind are such; any other mix
+   is left alone, and laid a block a face.
 
    The patterns' nodes go out along straight lines a layer thick, which
    cross on a layer thick for the vehicle's folds. If the second layer

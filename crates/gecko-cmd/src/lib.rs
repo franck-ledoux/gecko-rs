@@ -378,7 +378,7 @@ impl Session {
 fn looped(
     loops: &[(Fold, usize)],
     meets: &[(Fold, usize, usize)],
-    mixed: &[(usize, usize)],
+    mixed: &[(usize, [usize; 6])],
 ) -> String {
     let name = |fold: &Fold| match fold {
         Fold::Corner => ("a corner", "corners"),
@@ -395,11 +395,27 @@ fn looped(
                 name(fold).1
             )
         }))
-        .chain(mixed.iter().map(|(edges, nodes)| {
-            format!(
-                "corners and ends along {edges} edges, two corners meeting an end at {nodes} node{}",
-                if *nodes == 1 { "" } else { "s" }
-            )
+        .chain(mixed.iter().map(|(edges, counts)| {
+            let at = |n: usize| format!("{n} node{}", if n == 1 { "" } else { "s" });
+            let how: Vec<String> = [
+                "two corners meeting an end",
+                "a corner meeting two ends",
+                "two corners meeting two ends",
+                "three corners meeting three ends",
+                "two corners meeting a reversal",
+                "two ends meeting a reversal",
+            ]
+            .iter()
+            .zip(counts)
+            .filter(|(_, n)| **n > 0)
+            .map(|(what, n)| format!("{what} at {}", at(*n)))
+            .collect();
+            let what = if counts[4] + counts[5] > 0 {
+                "corners, ends and reversals"
+            } else {
+                "corners and ends"
+            };
+            format!("{what} along {edges} edges, {}", how.join(" and "))
         }))
         .collect();
     if said.is_empty() {
@@ -2530,7 +2546,7 @@ impl Session {
         // The level of `φ` each layer's top is on, from the second.
         let mut levels = vec![0.0; layers as usize + 1];
         let mut meets: Vec<(Fold, usize, usize)> = Vec::new();
-        let mut mixed: Vec<(usize, usize)> = Vec::new();
+        let mut mixed: Vec<(usize, [usize; 6])> = Vec::new();
         // Whether the patterns were laid and then had to be taken back.
         let mut unfitted = false;
         // The patterns are laid with straight lines out from the front, a
@@ -2552,16 +2568,39 @@ impl Session {
                 let mark = self.blocking.corner_mark();
                 let reach = |p: [f64; 3], way: [f64; 3]| fields.reach(p, way, level);
                 let folding = patterning && layer == 2 && layer < layers;
+                // Where each node of the front came up from: the other end
+                // of its edge up from the layer under it.
+                let from_under: HashMap<CellId, [f64; 3]> = {
+                    let ends: HashMap<CellId, (CellId, CellId)> = self
+                        .blocking
+                        .edges()
+                        .map(|(e, p, q, _)| (e, (p, q)))
+                        .collect();
+                    ups.last()
+                        .into_iter()
+                        .flatten()
+                        .filter_map(|(edge, start, _)| {
+                            let (p, q) = ends.get(edge)?;
+                            let top = if p == start { *q } else { *p };
+                            Some((top, self.blocking.position(*start)?))
+                        })
+                        .collect()
+                };
                 // The last layer is put onto the far field after: where the
                 // field gives out within a cell of it, as far as it goes
-                // will do.
-                let going = |_: CellId, p: [f64; 3]| {
-                    let there = fields.follow(p, level);
+                // will do. A node the field cannot take from where it is —
+                // the first layer's, a fraction of a grid cell off the
+                // vehicle, in a cell of the grid all inside it — goes on as
+                // it came up until the field takes it.
+                let going = |n: CellId, p: [f64; 3]| {
+                    let mut there = fields.follow(p, level);
                     if layer == layers {
-                        there.or_else(|| fields.follow_far(p))
-                    } else {
-                        there
+                        there = there.or_else(|| fields.follow_far(p));
                     }
+                    there.or_else(|| {
+                        let below = from_under.get(&n)?;
+                        fields.follow_on(p, [0, 1, 2].map(|k| p[k] - below[k]), level)
+                    })
                 };
                 let tried = self.blocking.lay_folding_layer(
                     &front,

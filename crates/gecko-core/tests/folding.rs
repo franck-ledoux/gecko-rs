@@ -422,7 +422,11 @@ fn where_two_corners_meet_an_end_a_block_fills_the_corner_between_them() {
             Some(&toward),
         )
         .expect("a layer");
-    assert_eq!(laid.mixed, vec![(16 + 16 + 5 + 1, 2)], "{laid:?}");
+    assert_eq!(
+        laid.mixed,
+        vec![(16 + 16 + 5 + 1, [2, 0, 0, 0, 0, 0])],
+        "{laid:?}"
+    );
     // A block on each face but the end's two; one on each corner edge but
     // the four the two meetings stand on; one on the end; one at each of
     // the ten corners where three corners meet; one at each meeting.
@@ -441,6 +445,383 @@ fn where_two_corners_meet_an_end_a_block_fills_the_corner_between_them() {
             },
             None,
         )
+        .expect("a layer on it");
+    sound(&b, &next.outer);
+}
+
+#[test]
+fn where_a_corner_meets_two_ends_a_block_stands_at_its_foot() {
+    // A tower two blocks across and two high on a slab six across: the
+    // edges round the tower's foot are ends, and at each of its four
+    // corners the tower's upright edge, a corner, meets two of them —
+    // GMDS's corner and two ends.
+    let mut b = grid(&[0.0, 1.0, 2.0, 3.0, 4.0, 5.0, 6.0]);
+    for h in b.hexes() {
+        let p: Vec<[f64; 3]> = h.corners.iter().map(|n| b.position(*n).unwrap()).collect();
+        let high = p.iter().all(|q| q[2] >= 1.0);
+        let tower = p
+            .iter()
+            .all(|q| (2.0..=4.0).contains(&q[0]) && (2.0..=4.0).contains(&q[1]) && q[2] <= 3.0);
+        if high && !tower {
+            b.remove_block(h.block).unwrap();
+        }
+    }
+    assert_eq!(b.nb_blocks(), 36 + 8);
+    let front = outside(&b);
+    // Out from the slab and the tower, a little: each way the faces at a
+    // node look.
+    let way = |p: [f64; 3]| {
+        let side = |x: f64, low: f64, high: f64| {
+            if x <= low {
+                -1.0
+            } else if x >= high {
+                1.0
+            } else {
+                0.0
+            }
+        };
+        let up = p[2] > 1.0;
+        let across = |x: f64| match (side(x, 0.0, 6.0), up) {
+            (0.0, true) => side(x, 2.0, 4.0),
+            (s, _) => s,
+        };
+        let z = if p[2] <= 0.0 {
+            -1.0
+        } else if (p[2] - 1.0).abs() < 1e-9 || p[2] >= 3.0 {
+            1.0
+        } else {
+            0.0
+        };
+        [across(p[0]), across(p[1]), z]
+    };
+    let toward = |p: [f64; 3], w: [f64; 3]| {
+        let u = unit(w);
+        Some([0, 1, 2].map(|k| p[k] + 0.3 * u[k]))
+    };
+    let laid = b
+        .lay_folding_layer(
+            &front,
+            |_, p| {
+                let w = way(p);
+                Some([0, 1, 2].map(|k| p[k] + 0.3 * w[k]))
+            },
+            Some(&toward),
+        )
+        .expect("a layer");
+    // Round the tower: its top's eight edges, its four uprights of two
+    // edges, and the eight edges round its foot — four feet.
+    assert!(
+        laid.mixed.contains(&(8 + 8 + 8, [0, 4, 0, 0, 0, 0])),
+        "{laid:?}"
+    );
+    sound(&b, &laid.outer);
+    // And a layer on that, as the next one round a vehicle is.
+    let next = b
+        .lay_folding_layer(
+            &laid.outer,
+            |_, p| {
+                let w = way(p);
+                Some([0, 1, 2].map(|k| p[k] + 0.3 * w[k]))
+            },
+            None,
+        )
+        .expect("a layer on it");
+    sound(&b, &next.outer);
+}
+
+/// Where each node of a front goes: a little way out along the mean of the
+/// outward normals of its faces — out of the blocks they bound.
+fn outwards(
+    b: &Blocking,
+    front: &[CellId],
+    by: f64,
+) -> impl Fn(CellId, [f64; 3]) -> Option<[f64; 3]> {
+    let on: std::collections::HashSet<CellId> = front.iter().copied().collect();
+    let mut way: std::collections::HashMap<CellId, [f64; 3]> = Default::default();
+    for block in b.blocks() {
+        let hex = b.hexes().into_iter().find(|h| h.block == block).unwrap();
+        let centre = (0..3)
+            .map(|k| {
+                hex.corners
+                    .iter()
+                    .map(|n| b.position(*n).unwrap()[k])
+                    .sum::<f64>()
+                    / 8.0
+            })
+            .collect::<Vec<_>>();
+        for side in b.faces_of(block) {
+            if !on.contains(&side.face) {
+                continue;
+            }
+            let (nodes, _) = b.face_cells(side.face).unwrap();
+            let p = nodes.map(|n| b.position(n).unwrap());
+            let d = |i: usize, j: usize| [0, 1, 2].map(|k| p[j][k] - p[i][k]);
+            let (u, v) = (d(0, 2), d(1, 3));
+            let mut n = [
+                u[1] * v[2] - u[2] * v[1],
+                u[2] * v[0] - u[0] * v[2],
+                u[0] * v[1] - u[1] * v[0],
+            ];
+            let mid = [0, 1, 2].map(|k| p.iter().map(|q| q[k]).sum::<f64>() / 4.0);
+            if (0..3).map(|k| n[k] * (mid[k] - centre[k])).sum::<f64>() < 0.0 {
+                n = n.map(|x| -x);
+            }
+            let n = unit(n);
+            for node in nodes {
+                let w = way.entry(node).or_insert([0.0; 3]);
+                for k in 0..3 {
+                    w[k] += n[k];
+                }
+            }
+        }
+    }
+    move |node, p| {
+        let w = unit(*way.get(&node)?);
+        Some([0, 1, 2].map(|k| p[k] + by * w[k]))
+    }
+}
+
+#[test]
+fn where_two_corners_meet_two_ends_two_blocks_fill_the_valley() {
+    // Two bars two across and two thick, one laid across the other: round
+    // the square they touch on, the edges are ends, and at its corners each
+    // meets two corners — the bars' edges — in turn, end, corner, end,
+    // corner: GMDS's two corners and two ends.
+    let mut b = grid(&[0.0, 1.0, 2.0, 3.0, 4.0, 5.0, 6.0]);
+    for h in b.hexes() {
+        let p: Vec<[f64; 3]> = h.corners.iter().map(|n| b.position(*n).unwrap()).collect();
+        let within = |k: usize, low: f64, high: f64| p.iter().all(|q| q[k] >= low && q[k] <= high);
+        let below = within(0, 2.0, 4.0) && within(2, 0.0, 2.0);
+        let above = within(1, 2.0, 4.0) && within(2, 2.0, 4.0);
+        if !below && !above {
+            b.remove_block(h.block).unwrap();
+        }
+    }
+    assert_eq!(b.nb_blocks(), 24 + 24);
+    let front = outside(&b);
+    let toward = |p: [f64; 3], w: [f64; 3]| {
+        let u = unit(w);
+        Some([0, 1, 2].map(|k| p[k] + 0.3 * u[k]))
+    };
+    let laid = b
+        .lay_folding_layer(&front, outwards(&b, &front, 0.3), Some(&toward))
+        .expect("a layer");
+    assert!(
+        laid.mixed.iter().any(|(_, counts)| counts[2] == 4),
+        "{:?}",
+        laid.mixed
+    );
+    sound(&b, &laid.outer);
+    let next = b
+        .lay_folding_layer(&laid.outer, outwards(&b, &laid.outer, 0.3), None)
+        .expect("a layer on it");
+    sound(&b, &next.outer);
+}
+
+#[test]
+fn where_three_corners_meet_three_ends_a_block_fills_the_notch() {
+    // An L-shaped slab two thick, and a tower two across and two high
+    // standing in the L's inside corner: there the slab's two edges round
+    // the notch and the tower's upright are corners, and the tower's foot
+    // and the L's inside edge are ends, in turn — GMDS's three corners and
+    // three ends. The tower's other three feet are a corner and two ends,
+    // and the inside edge's bottom two corners and an end.
+    let cuts: Vec<f64> = (0..=8).map(f64::from).collect();
+    let mut b = grid(&cuts);
+    for h in b.hexes() {
+        let p: Vec<[f64; 3]> = h.corners.iter().map(|n| b.position(*n).unwrap()).collect();
+        let within = |k: usize, low: f64, high: f64| p.iter().all(|q| q[k] >= low && q[k] <= high);
+        let notch = within(0, 4.0, 8.0) && within(1, 4.0, 8.0);
+        let slab = within(2, 0.0, 2.0) && !notch;
+        let tower = within(0, 2.0, 4.0) && within(1, 2.0, 4.0) && within(2, 2.0, 4.0);
+        if !slab && !tower {
+            b.remove_block(h.block).unwrap();
+        }
+    }
+    assert_eq!(b.nb_blocks(), 2 * (64 - 16) + 8);
+    let front = outside(&b);
+    let toward = |p: [f64; 3], w: [f64; 3]| {
+        let u = unit(w);
+        Some([0, 1, 2].map(|k| p[k] + 0.3 * u[k]))
+    };
+    let laid = b
+        .lay_folding_layer(&front, outwards(&b, &front, 0.3), Some(&toward))
+        .expect("a layer");
+    assert!(
+        laid.mixed
+            .iter()
+            .any(|(_, counts)| *counts == [1, 3, 0, 1, 0, 0]),
+        "{:?}",
+        laid.mixed
+    );
+    sound(&b, &laid.outer);
+    let next = b
+        .lay_folding_layer(&laid.outer, outwards(&b, &laid.outer, 0.3), None)
+        .expect("a layer on it");
+    sound(&b, &next.outer);
+}
+
+/// A box six across and two high with a thin fin standing on it, two
+/// high: the fin's footprint a narrow rhombus from (2, 3) to (4, 3), a
+/// quarter wide each way at x = 3, so that its leading and trailing edges
+/// are sharp — reversals — and so are its top's ends. Laid as one closed
+/// sheet of quadrangles, each wound away from the solid; and where each
+/// node goes, out along the mean of its faces' normals by `by`.
+type Way = Box<dyn Fn(CellId, [f64; 3]) -> Option<[f64; 3]>>;
+fn finned(by: f64) -> (Blocking, Vec<CellId>, Way) {
+    let rhombus = |x: f64, y: f64| (x - 3.0).abs() + (y - 3.0).abs() / 0.25 < 1.0 - 1e-9;
+    let inside = |p: [f64; 3]| {
+        let in_box = p.iter().take(2).all(|x| *x > 0.0 && *x < 6.0) && p[2] > 0.0 && p[2] < 2.0;
+        let in_fin = p[2] >= 2.0 - 1e-9 && p[2] < 4.0 && rhombus(p[0], p[1]);
+        in_box || in_fin
+    };
+    let mut points: Vec<[f64; 3]> = Vec::new();
+    let index = |p: [f64; 3], points: &mut Vec<[f64; 3]>| -> usize {
+        if let Some(k) = points
+            .iter()
+            .position(|q| (0..3).all(|k| (q[k] - p[k]).abs() < 1e-9))
+        {
+            return k;
+        }
+        points.push(p);
+        points.len() - 1
+    };
+    let mut quads: Vec<[[f64; 3]; 4]> = Vec::new();
+    let (l, pp, t, q) = ([2.0, 3.0], [3.0, 2.75], [4.0, 3.0], [3.0, 3.25]);
+    // The box's top: a grid of unit cells, but for the four round (3, 3),
+    // whose middle node is split in two, the fin's footprint between them.
+    for i in 0..6 {
+        for j in 0..6 {
+            if (2..4).contains(&i) && (2..4).contains(&j) {
+                continue;
+            }
+            let (x, y) = (f64::from(i), f64::from(j));
+            quads.push([
+                [x, y, 2.0],
+                [x + 1.0, y, 2.0],
+                [x + 1.0, y + 1.0, 2.0],
+                [x, y + 1.0, 2.0],
+            ]);
+        }
+    }
+    let at = |p: [f64; 2], z: f64| [p[0], p[1], z];
+    for cell in [
+        [[2.0, 2.0], [3.0, 2.0], pp, l],
+        [[3.0, 2.0], [4.0, 2.0], t, pp],
+        [l, q, [3.0, 4.0], [2.0, 4.0]],
+        [q, t, [4.0, 4.0], [3.0, 4.0]],
+    ] {
+        quads.push(cell.map(|p| at(p, 2.0)));
+    }
+    // The fin: four flanks two high, and its top.
+    for (a, b) in [(l, pp), (pp, t), (t, q), (q, l)] {
+        for z in [2.0, 3.0] {
+            quads.push([at(a, z), at(b, z), at(b, z + 1.0), at(a, z + 1.0)]);
+        }
+    }
+    quads.push([at(l, 4.0), at(pp, 4.0), at(t, 4.0), at(q, 4.0)]);
+    // The box's sides and bottom.
+    for i in 0..6 {
+        let x = f64::from(i);
+        for z in [0.0, 1.0] {
+            quads.push([
+                [x, 0.0, z],
+                [x + 1.0, 0.0, z],
+                [x + 1.0, 0.0, z + 1.0],
+                [x, 0.0, z + 1.0],
+            ]);
+            quads.push([
+                [x, 6.0, z],
+                [x + 1.0, 6.0, z],
+                [x + 1.0, 6.0, z + 1.0],
+                [x, 6.0, z + 1.0],
+            ]);
+            quads.push([
+                [0.0, x, z],
+                [0.0, x + 1.0, z],
+                [0.0, x + 1.0, z + 1.0],
+                [0.0, x, z + 1.0],
+            ]);
+            quads.push([
+                [6.0, x, z],
+                [6.0, x + 1.0, z],
+                [6.0, x + 1.0, z + 1.0],
+                [6.0, x, z + 1.0],
+            ]);
+        }
+        for j in 0..6 {
+            let y = f64::from(j);
+            quads.push([
+                [x, y, 0.0],
+                [x + 1.0, y, 0.0],
+                [x + 1.0, y + 1.0, 0.0],
+                [x, y + 1.0, 0.0],
+            ]);
+        }
+    }
+    // Each wound away from the solid, its normal kept for its nodes.
+    let mut indexed = Vec::new();
+    let mut normals: std::collections::HashMap<usize, [f64; 3]> = Default::default();
+    for mut quad in quads {
+        let d = |i: usize, j: usize| [0, 1, 2].map(|k| quad[j][k] - quad[i][k]);
+        let (u, v) = (d(0, 2), d(1, 3));
+        let mut n = unit([
+            u[1] * v[2] - u[2] * v[1],
+            u[2] * v[0] - u[0] * v[2],
+            u[0] * v[1] - u[1] * v[0],
+        ]);
+        let mid = [0, 1, 2].map(|k| quad.iter().map(|p| p[k]).sum::<f64>() / 4.0);
+        if inside([0, 1, 2].map(|k| mid[k] + 1e-3 * n[k])) {
+            quad = [quad[0], quad[3], quad[2], quad[1]];
+            n = n.map(|x| -x);
+        }
+        let k = quad.map(|p| index(p, &mut points));
+        for i in k {
+            let w = normals.entry(i).or_insert([0.0; 3]);
+            for c in 0..3 {
+                w[c] += n[c];
+            }
+        }
+        indexed.push(k);
+    }
+    let mut b = Blocking::new().unwrap();
+    let laid = b
+        .lay_sheet(&points, &indexed, &vec![None; points.len()])
+        .expect("a closed sheet");
+    let ways: std::collections::HashMap<CellId, [f64; 3]> = laid
+        .nodes
+        .iter()
+        .enumerate()
+        .map(|(i, n)| (*n, unit(normals[&i])))
+        .collect();
+    let way: Way = Box::new(move |n, p| {
+        let w = ways.get(&n)?;
+        Some([0, 1, 2].map(|k| p[k] + by * w[k]))
+    });
+    (b, laid.faces, way)
+}
+
+#[test]
+fn where_a_reversal_meets_two_corners_or_two_ends_two_blocks_are_laid() {
+    // A thin fin on a box: each of its sharp edges, a reversal, meets two
+    // ends at its root on the box — GMDS's two ends and a reversal — and
+    // two corners at its top — two corners and a reversal.
+    let (mut b, front, way) = finned(0.2);
+    let toward = |p: [f64; 3], w: [f64; 3]| {
+        let u = unit(w);
+        Some([0, 1, 2].map(|k| p[k] + 0.2 * u[k]))
+    };
+    let laid = b
+        .lay_folding_layer(&front, way, Some(&toward))
+        .expect("a layer");
+    assert!(
+        laid.mixed.iter().any(|(_, c)| c[4] == 2 && c[5] == 2),
+        "{:?}",
+        laid.mixed
+    );
+    sound(&b, &laid.outer);
+    let next = b
+        .lay_folding_layer(&laid.outer, outwards(&b, &laid.outer, 0.2), None)
         .expect("a layer on it");
     sound(&b, &next.outer);
 }

@@ -27,8 +27,21 @@
 //! whose three faces make one block. Where two corners meet an end — the
 //! inside edge of an L, at the top and the bottom of it — one block fills
 //! the corner between them and the end's block, as GMDS's
-//! `PatternNode2Corner1End` does. Where folds of other kinds meet nothing
-//! is laid yet.
+//! `PatternNode2Corner1End` does. Where a corner meets two ends — the foot
+//! of a box's upright edge standing on a plate — one block stands on the
+//! middle of the three faces of the plate between the ends, up to the
+//! corner's far node, as `PatternNode1Corner2End` does. Where two corners
+//! meet two ends in turn — where two bars cross, one laid on the other —
+//! two blocks fill the valley between the corners, as
+//! `PatternNode2Corner2End` does. Where three corners meet three ends — a
+//! tower in the inside corner of an L — one block fills the corner between
+//! the three corners' edges, as `PatternNode3Corner3End` does. Where two
+//! corners meet a reversal — the top of a sharp edge — the node is split as
+//! along both, and two blocks close the tip, as
+//! `PatternNode2Corner1Reversal` does; where two ends meet one — its root,
+//! on a body — two blocks stand on the body beside it, up to the
+//! reversal's next node, as `PatternNode2End1Reversal` does. Where folds
+//! meet in any other mix nothing is laid.
 
 use super::*;
 
@@ -61,9 +74,11 @@ pub struct Laid {
     /// Each set of paths laid between nodes where three of them meet: how
     /// the front folds there, how many edges, and how many such nodes.
     pub meets: Vec<(Fold, usize, usize)>,
-    /// Each set of corners and ends laid together: how many edges, and at
-    /// how many nodes two corners meet an end.
-    pub mixed: Vec<(usize, usize)>,
+    /// Each set of folds of different kinds laid together: how many edges,
+    /// and at how many nodes two corners meet an end, a corner two ends,
+    /// two corners two ends, three corners three ends, two corners a
+    /// reversal, and two ends a reversal.
+    pub mixed: Vec<(usize, [usize; 6])>,
 }
 
 /// Where a node of the new layer comes from.
@@ -84,6 +99,12 @@ enum Made {
     /// Where two corners meet an end, the node out between the corners'
     /// sides and away from the end: the diagonal both corners share.
     Mixed(NodeId),
+    /// Where three corners meet three ends, the node over each end, out
+    /// between the two corners either side of it.
+    Notch(NodeId, u8),
+    /// Where two corners meet a reversal, the node out over each of the
+    /// reversal's faces, between the corners' face and straight out.
+    Cap(NodeId, u8),
 }
 
 /// A node where two corners meet an end, and what its block stands on: the
@@ -97,6 +118,60 @@ struct Meeting {
     walls: [usize; 2],
 }
 
+/// A node where a corner meets two ends — the foot of a fin's edge on a
+/// plate, the corner of a box standing on one — and what its block stands
+/// on: the middle of the three faces between the two ends, its corners
+/// beside and across from the node, and the far node of the corner edge,
+/// which the block rises to; the two faces between the corner and the
+/// ends, which the ends' blocks eat; and the faces between the ends.
+#[derive(Clone, Debug)]
+struct Foot {
+    node: NodeId,
+    /// The middle face's corners: beside the node towards the first end,
+    /// across from it, and beside it towards the second.
+    beside: [NodeId; 3],
+    /// The corner edge's far node.
+    up: NodeId,
+    /// The faces between the corner and each end.
+    walls: [usize; 2],
+    /// The three faces between the ends, the middle one second.
+    floor: [usize; 3],
+}
+
+/// A node where two corners meet two ends, each corner between the two
+/// ends — where two bars cross, one laid on the other, at the corners of
+/// the square they touch on — and its two blocks, which share the face
+/// from the node over to where it goes between the corners' far nodes.
+/// Round the node: corner 0, a side of two faces, end 1, a side of one,
+/// corner 1, a side of two, end 0, a side of one.
+#[derive(Clone, Debug)]
+struct Valley {
+    node: NodeId,
+    /// The corners' far nodes.
+    up: [NodeId; 2],
+    /// Each corner's face alone on its side, between it and its end.
+    single: [usize; 2],
+    /// Each corner's face on a side of two, which its block stands on.
+    pair: [usize; 2],
+    /// That face's corners: beside the node, off the corner, and across.
+    beside: [[NodeId; 2]; 2],
+}
+
+/// A node where three corners meet three ends, in turn round it — a tower
+/// standing in the inside corner of an L — and its block, filling the
+/// corner between the three corners' edges: the node, their far nodes,
+/// one node over each end between the two corners either side of it, and
+/// where the node goes.
+#[derive(Clone, Debug)]
+struct Notch {
+    node: NodeId,
+    /// The corners' far nodes.
+    up: [NodeId; 3],
+    /// Each end: its far node, and the two corners either side of it, by
+    /// their place in `up`, each with its face between it and the end.
+    ends: [(NodeId, [(usize, usize); 2]); 3],
+}
+
 /// The pattern laid round one node of a loop.
 #[derive(Clone, Debug)]
 struct Round {
@@ -106,6 +181,33 @@ struct Round {
     /// Each side's normal: two of them on a path, three where three paths
     /// meet.
     normals: Vec<[f64; 3]>,
+    /// Where two corners meet a reversal — the tip of a sharp edge — the
+    /// sides of the reversal's two faces, and of the face between the
+    /// corners.
+    tip: Option<[u8; 3]>,
+}
+
+/// A node where a reversal meets two ends — the root of a sharp edge
+/// standing on a body, where the edge's two faces come down onto it — and
+/// its two blocks, which share the face from the reversal's far node down
+/// to the node and out to the node beside it on the body, between the
+/// ends.
+#[derive(Clone, Debug)]
+struct Root {
+    node: NodeId,
+    /// The reversal's far node.
+    up: NodeId,
+    /// The reversal's two faces, each on an end.
+    flanks: [usize; 2],
+    /// Each end's face on the body.
+    floors: [usize; 2],
+    /// The two faces of the body beyond those, each standing a block.
+    beyond: [usize; 2],
+    /// The node of the body between the two faces beyond, beside the node.
+    middle: NodeId,
+    /// For each face beyond: its node beside the node on its floor's side,
+    /// and the one across.
+    sides: [[NodeId; 2]; 2],
 }
 
 /// The front as faces, wound outwards, and how they meet.
@@ -366,6 +468,10 @@ impl Blocking {
             eaten,
             mixed,
             meetings,
+            feet,
+            valleys,
+            notches,
+            roots,
         } = if toward.is_some() {
             plan_folds(&shape, &at)
         } else {
@@ -394,11 +500,105 @@ impl Blocking {
                 alias.insert(diagonal(m.corners[k], 0, 1), Made::Mixed(m.node));
             }
         }
-        let named = |m: Made| *alias.get(&m).unwrap_or(&m);
         // Where a node's block rises to: where it goes, or where the node
         // an end moved it onto does.
         let source = |node: NodeId| *moved.get(&node).unwrap_or(&node);
         let ideal = |node: NodeId| Made::Ideal(source(node));
+        // Where a corner meets two ends, the corner's far node starts its
+        // path with the foot's block's top: its side along each wall where
+        // the middle face's corner beside the node on that wall's end goes,
+        // its diagonal where the corner across goes.
+        for foot in &feet {
+            let round = &rounds[&foot.up];
+            let [n1, n2, n3] = foot.beside;
+            alias.insert(Made::Side(foot.up, round.side[&foot.walls[0]]), ideal(n1));
+            alias.insert(Made::Side(foot.up, round.side[&foot.walls[1]]), ideal(n3));
+            alias.insert(diagonal(foot.up, 0, 1), ideal(n2));
+        }
+        // Where two corners meet two ends, each corner's far node starts
+        // its path with the top of the block on the other corner's face:
+        // along its own face of two, where the node goes; along its face
+        // alone, where the other block's node beside the node goes; its
+        // diagonal, where the node across goes.
+        for valley in &valleys {
+            for k in 0..2 {
+                let (up, other) = (valley.up[k], 1 - k);
+                let round = &rounds[&up];
+                let [beside, across] = valley.beside[other];
+                alias.insert(
+                    Made::Side(up, round.side[&valley.pair[k]]),
+                    ideal(valley.node),
+                );
+                alias.insert(Made::Side(up, round.side[&valley.single[k]]), ideal(beside));
+                alias.insert(diagonal(up, 0, 1), ideal(across));
+            }
+        }
+        // Where three corners meet three ends, each corner's far node starts
+        // its path with the top of the notch's block: its side along each
+        // of its faces where the node over that face's end goes, its
+        // diagonal where the node goes.
+        for notch in &notches {
+            for (j, (_, sides)) in notch.ends.iter().enumerate() {
+                for (k, face) in sides {
+                    let up = notch.up[*k];
+                    let round = &rounds[&up];
+                    alias.insert(
+                        Made::Side(up, round.side[face]),
+                        Made::Notch(notch.node, j as u8),
+                    );
+                }
+            }
+            for up in notch.up {
+                alias.insert(diagonal(up, 0, 1), ideal(notch.node));
+            }
+        }
+        // Where two ends meet a reversal, the reversal's far node starts its
+        // path with the top of the root's blocks: its side along each face
+        // where the node beside the root on that face's floor goes, its
+        // node between that side and the middle where the node across goes,
+        // and its middle where the node between the two goes.
+        for root in &roots {
+            let round = &rounds[&root.up];
+            for k in 0..2 {
+                let label = round.side[&root.flanks[k]];
+                let [beside, across] = root.sides[k];
+                alias.insert(Made::Side(root.up, label), ideal(beside));
+                alias.insert(Made::Between(root.up, label), ideal(across));
+            }
+            alias.insert(Made::Middle(root.up), ideal(root.middle));
+        }
+        // Over a notch's node, each end's block has the node over that end.
+        let notched: BTreeMap<(NodeId, NodeId), Made> = notches
+            .iter()
+            .flat_map(|n| {
+                n.ends
+                    .iter()
+                    .enumerate()
+                    .map(move |(j, (far, _))| ((n.node, *far), Made::Notch(n.node, j as u8)))
+            })
+            .collect();
+        let named = |m: Made| *alias.get(&m).unwrap_or(&m);
+        let footed: BTreeMap<NodeId, &Foot> = feet.iter().map(|f| (f.node, f)).collect();
+        // The faces at a mixed node an end's block takes its node over the
+        // node from: an end's face with no corner on it, whose node beside
+        // the node is where a pattern's block has a corner.
+        let floors: BTreeMap<NodeId, Vec<usize>> = feet
+            .iter()
+            .map(|f| (f.node, vec![f.floor[0], f.floor[2]]))
+            .chain(roots.iter().map(|r| (r.node, r.floors.to_vec())))
+            .chain(valleys.iter().map(|v| {
+                let others = |k: usize| {
+                    shape.node_faces[&v.node]
+                        .iter()
+                        .copied()
+                        .find(|g| {
+                            *g != v.pair[k] && shape.beside(*g, v.node).contains(&v.beside[k][0])
+                        })
+                        .expect("planned")
+                };
+                (v.node, vec![others(0), others(1)])
+            }))
+            .collect();
 
         // Where every node of the new layer goes, made in the order of what
         // it is made from, so that two sessions laying the same layer name
@@ -426,9 +626,31 @@ impl Blocking {
         for (fold, edge, _) in &patterns {
             if *fold == Fold::End {
                 for node in edge {
+                    // A foot rises nowhere of its own, nor a root.
+                    if footed.contains_key(node) || roots.iter().any(|r| r.node == *node) {
+                        continue;
+                    }
                     let from = source(*node);
                     wanted.insert(Made::Ideal(from), going[&from]);
                 }
+            }
+        }
+        for foot in &feet {
+            for n in foot.beside {
+                let from = source(n);
+                wanted.insert(Made::Ideal(from), going[&from]);
+            }
+        }
+        for root in &roots {
+            for n in std::iter::once(root.middle).chain(root.sides.into_iter().flatten()) {
+                let from = source(n);
+                wanted.insert(Made::Ideal(from), going[&from]);
+            }
+        }
+        for valley in &valleys {
+            for n in std::iter::once(valley.node).chain(valley.beside.into_iter().flatten()) {
+                let from = source(n);
+                wanted.insert(Made::Ideal(from), going[&from]);
             }
         }
         for (fold, node, _) in &apexes {
@@ -464,6 +686,29 @@ impl Blocking {
                             let way = sum(sum(normals[0], normals[1]), normals[2]);
                             put(Made::Apex(*node), way)?;
                         }
+                    }
+                    Fold::Side => {
+                        // Two corners and a reversal: the reversal's middle
+                        // and its nodes between, as along it; each corner's
+                        // diagonal; and the nodes the tip's two blocks
+                        // close on, out over the corners' face.
+                        let [ra, rb, c] = round.tip.expect("a tip");
+                        let (a, b, n) = (
+                            normals[ra as usize],
+                            normals[rb as usize],
+                            normals[c as usize],
+                        );
+                        let out = unit(sum(a, b)).unwrap_or_else(|| {
+                            unit([0, 1, 2].map(|k| going[node][k] - p[k])).unwrap_or(n)
+                        });
+                        put(Made::Middle(*node), out)?;
+                        put(Made::Between(*node, ra), sum(out, a))?;
+                        put(Made::Between(*node, rb), sum(out, b))?;
+                        put(diagonal(*node, ra, c), sum(n, a))?;
+                        put(diagonal(*node, rb, c), sum(n, b))?;
+                        put(Made::Apex(*node), sum(out, n))?;
+                        put(Made::Cap(*node, ra), sum(sum(n, out), a))?;
+                        put(Made::Cap(*node, rb), sum(sum(n, out), b))?;
                     }
                     Fold::Reversal => {
                         let [a, b] = [normals[0], normals[1]];
@@ -515,6 +760,23 @@ impl Blocking {
                 // block is a prism of its bottom, which a diagonal reaching
                 // the level on its own would lean back from.
                 wanted.insert(Made::Mixed(v), [0, 1, 2].map(|k| over[k] + end[k] - p[k]));
+            }
+            // Where three corners meet three ends: over each end, out
+            // between the two corners either side of it and where the node
+            // goes — the corner of a box seen from inside, cut off.
+            for notch in &notches {
+                let v = notch.node;
+                let p = at(v);
+                let to = |q: [f64; 3]| unit([0, 1, 2].map(|k| q[k] - p[k])).unwrap_or([0.0; 3]);
+                let goes = to(going[&source(v)]);
+                for (j, (_, sides)) in notch.ends.iter().enumerate() {
+                    let way = sum(
+                        sum(to(at(notch.up[sides[0].0])), to(at(notch.up[sides[1].0]))),
+                        goes,
+                    );
+                    let there = toward(p, way).ok_or(BlockingError::NoWayOut(self.node_name(v)))?;
+                    wanted.insert(Made::Notch(v, j as u8), there);
+                }
             }
         }
 
@@ -576,8 +838,9 @@ impl Blocking {
                 }
                 Fold::Reversal => {
                     let (sa, sb) = (rounds[&a].side[&f], rounds[&b].side[&f]);
+                    let (ga, gb) = (rounds[&a].side[&g], rounds[&b].side[&g]);
                     let middle = [made[&Made::Middle(a)], made[&Made::Middle(b)]];
-                    [(sa, sb), (1 - sa, 1 - sb)]
+                    [(sa, sb), (ga, gb)]
                         .into_iter()
                         .map(|(sa, sb)| {
                             [
@@ -602,14 +865,29 @@ impl Blocking {
                             x
                         }
                     };
+                    // Over an end's node, where it goes; over a foot, where
+                    // the node beside it on the floor goes — the corner of
+                    // the foot's block.
+                    let over = |node: NodeId, along: NodeId| {
+                        if let Some(m) = notched.get(&(node, along)) {
+                            return made[m];
+                        }
+                        match floors.get(&node) {
+                            Some(floor) => {
+                                let floor = if floor.contains(&f) { f } else { g };
+                                made[&ideal(off(floor, node, along))]
+                            }
+                            None => made[&ideal(node)],
+                        }
+                    };
                     vec![[
                         a,
                         off(f, a, b),
-                        made[&ideal(a)],
+                        over(a, b),
                         off(g, a, b),
                         b,
                         off(f, b, a),
-                        made[&ideal(b)],
+                        over(b, a),
                         off(g, b, a),
                     ]]
                 }
@@ -669,6 +947,116 @@ impl Blocking {
                 side(c0, 0),
                 made[&Made::Mixed(v)],
                 side(c1, 1),
+            ];
+            let hex = self.oriented(hex, &known);
+            blocks.push(self.emplace_block(hex, &mut known)?);
+        }
+
+        // Where a corner meets two ends: the block on the middle face
+        // between the ends, up to the corner's far node and where the
+        // face's other corners go.
+        for foot in &feet {
+            let [n1, n2, n3] = foot.beside;
+            let hex = [
+                foot.node,
+                n1,
+                n2,
+                n3,
+                foot.up,
+                made[&ideal(n1)],
+                made[&ideal(n2)],
+                made[&ideal(n3)],
+            ];
+            let hex = self.oriented(hex, &known);
+            blocks.push(self.emplace_block(hex, &mut known)?);
+        }
+
+        // Where two corners meet two ends: a block on each corner's face of
+        // two, the two sharing the face from the node to where it goes,
+        // between the corners' far nodes.
+        for valley in &valleys {
+            let v = valley.node;
+            let [c0, c1] = valley.up;
+            let [[a1, a2], [b1, b2]] = valley.beside;
+            let up = made[&ideal(v)];
+            for hex in [
+                [v, c0, up, c1, a1, a2, made[&ideal(a2)], made[&ideal(a1)]],
+                [v, c0, up, c1, b1, made[&ideal(b1)], made[&ideal(b2)], b2],
+            ] {
+                let hex = self.oriented(hex, &known);
+                blocks.push(self.emplace_block(hex, &mut known)?);
+            }
+        }
+
+        // Where two corners meet a reversal: a block over each of the
+        // reversal's faces, the two sharing the face from the node out to
+        // the middle and over the corners' face.
+        for (v, round) in &rounds {
+            let Some([ra, rb, c]) = round.tip else {
+                continue;
+            };
+            let v = *v;
+            for r in [ra, rb] {
+                let hex = [
+                    v,
+                    made[&Made::Side(v, c)],
+                    made[&Made::Apex(v)],
+                    made[&Made::Middle(v)],
+                    made[&Made::Side(v, r)],
+                    made[&diagonal(v, r, c)],
+                    made[&Made::Cap(v, r)],
+                    made[&Made::Between(v, r)],
+                ];
+                let hex = self.oriented(hex, &known);
+                blocks.push(self.emplace_block(hex, &mut known)?);
+            }
+        }
+        // Where two ends meet a reversal: a block on each face of the body
+        // beyond the ends' own, the two sharing the face from the
+        // reversal's far node down to the node and out between them.
+        for root in &roots {
+            let (v, up, m) = (root.node, root.up, root.middle);
+            for [beside, across] in root.sides {
+                let hex = [
+                    up,
+                    v,
+                    m,
+                    made[&ideal(m)],
+                    made[&ideal(beside)],
+                    beside,
+                    across,
+                    made[&ideal(across)],
+                ];
+                let hex = self.oriented(hex, &known);
+                blocks.push(self.emplace_block(hex, &mut known)?);
+            }
+        }
+        // Where three corners meet three ends: the block in the corner
+        // between the corners' edges.
+        for notch in &notches {
+            let v = notch.node;
+            let [c0, c1, c2] = notch.up;
+            // The node over the end between two corners.
+            let between = |a: usize, b: usize| {
+                let j = notch
+                    .ends
+                    .iter()
+                    .position(|(_, s)| {
+                        let k = [s[0].0, s[1].0];
+                        k.contains(&a) && k.contains(&b)
+                    })
+                    .expect("planned");
+                made[&Made::Notch(v, j as u8)]
+            };
+            let hex = [
+                v,
+                c0,
+                between(0, 1),
+                c1,
+                c2,
+                between(0, 2),
+                made[&ideal(v)],
+                between(1, 2),
             ];
             let hex = self.oriented(hex, &known);
             blocks.push(self.emplace_block(hex, &mut known)?);
@@ -743,8 +1131,12 @@ struct Plan {
     patterns: Vec<(Fold, [NodeId; 2], [usize; 2])>,
     apexes: Vec<(Fold, NodeId, [NodeId; 3])>,
     eaten: HashSet<usize>,
-    mixed: Vec<(usize, usize)>,
+    mixed: Vec<(usize, [usize; 6])>,
     meetings: Vec<Meeting>,
+    feet: Vec<Foot>,
+    valleys: Vec<Valley>,
+    notches: Vec<Notch>,
+    roots: Vec<Root>,
 }
 
 /// The folded edges of a front, taken a connected set at a time, and what
@@ -794,20 +1186,33 @@ fn plan_folds(shape: &Front, at: &impl Fn(NodeId) -> [f64; 3]) -> Plan {
         }
         edges.sort_unstable();
         // How the front folds at a node: all its edges one way, or two
-        // corners and an end — the only mix laid.
+        // corners and an end, or a corner and two ends — the mixes laid,
+        // told apart by `corners_at`.
+        let corners_at = |n: &NodeId| {
+            through[n]
+                .iter()
+                .filter(|e| folds[*e] == Fold::Corner)
+                .count()
+        };
         let kind = |n: &NodeId| -> Option<Fold> {
             let kinds: Vec<Fold> = through[n].iter().map(|e| folds[e]).collect();
             if kinds.iter().all(|k| *k == kinds[0]) {
                 return Some(kinds[0]);
             }
-            let corners = kinds.iter().filter(|k| **k == Fold::Corner).count();
-            let ends = kinds.iter().filter(|k| **k == Fold::End).count();
-            (corners == 2 && ends == 1).then_some(Fold::Side)
+            let (corners, ends, reversals) = (
+                corners_at(n),
+                kinds.iter().filter(|k| **k == Fold::End).count(),
+                kinds.iter().filter(|k| **k == Fold::Reversal).count(),
+            );
+            (corners + ends + reversals == kinds.len()
+                && matches!(
+                    (corners, ends, reversals),
+                    (2, 1, 0) | (1, 2, 0) | (2, 2, 0) | (3, 3, 0) | (2, 0, 1) | (0, 2, 1)
+                ))
+            .then_some(Fold::Side)
         };
         let mixed = edges.iter().any(|e| folds[e] != fold);
-        if nodes.iter().any(|n| kind(n).is_none())
-            || (mixed && edges.iter().any(|e| folds[e] == Fold::Reversal))
-        {
+        if nodes.iter().any(|n| kind(n).is_none()) {
             continue;
         }
         // Where three of one kind meet; and where two corners meet an end.
@@ -822,8 +1227,10 @@ fn plan_folds(shape: &Front, at: &impl Fn(NodeId) -> [f64; 3]) -> Plan {
             .filter(|n| kind(n) == Some(Fold::Side))
             .collect();
         let three_ends = |n: &NodeId| through[n].len() == 3 && kind(n) == Some(Fold::End);
-        if nodes.iter().any(|n| !matches!(through[n].len(), 2 | 3))
-            || (fold == Fold::Reversal && !meet.is_empty())
+        if nodes
+            .iter()
+            .any(|n| !matches!(through[n].len(), 2 | 3) && kind(n) != Some(Fold::Side))
+            || (!mixed && fold == Fold::Reversal && !meet.is_empty())
             || (meet.is_empty() && crossing.is_empty() && edges.len() <= 4)
         {
             continue;
@@ -838,6 +1245,10 @@ fn plan_folds(shape: &Front, at: &impl Fn(NodeId) -> [f64; 3]) -> Plan {
         };
         let mut apexes = Vec::new();
         let mut meetings: Vec<Meeting> = Vec::new();
+        let mut feet: Vec<Foot> = Vec::new();
+        let mut valleys: Vec<Valley> = Vec::new();
+        let mut notches: Vec<Notch> = Vec::new();
+        let mut roots: Vec<Root> = Vec::new();
         // The corner edges a meeting's block stands on, which get no block
         // of their own.
         let mut covered: HashSet<[NodeId; 2]> = HashSet::new();
@@ -849,6 +1260,319 @@ fn plan_folds(shape: &Front, at: &impl Fn(NodeId) -> [f64; 3]) -> Plan {
             };
             let ends: Vec<NodeId> = cut.iter().map(|e| far(*e, *node)).collect();
             let here = kind(node).expect("checked");
+            let reversal = cut.iter().copied().find(|e| folds[e] == Fold::Reversal);
+            if let (Fold::Side, Some(r)) = (here, reversal) {
+                let up = far(r, *node);
+                let size = |label: u8| side.values().filter(|l| **l == label).count();
+                let flanks = &shape.edge_faces[&r];
+                if flanks.len() != 2
+                    || side.values().collect::<BTreeSet<_>>().len() != 3
+                    || through[&up].len() != 2
+                    || kind(&up) != Some(Fold::Reversal)
+                {
+                    fits = false;
+                    break;
+                }
+                if corners_at(node) == 2 {
+                    // A tip: the reversal's faces and the face between the
+                    // corners each alone on its side.
+                    if side.len() != 3 {
+                        fits = false;
+                        break;
+                    }
+                    let (ra, rb) = (side[&flanks[0]], side[&flanks[1]]);
+                    let c = (0..3u8)
+                        .find(|l| *l != ra && *l != rb)
+                        .expect("three sides");
+                    let mut normals = vec![[0.0; 3]; 3];
+                    for (face, label) in &side {
+                        normals[*label as usize] = shape.normals[*face];
+                    }
+                    plan.push((
+                        *node,
+                        Round {
+                            fold: Fold::Side,
+                            side,
+                            normals,
+                            tip: Some([ra, rb, c]),
+                        },
+                    ));
+                    continue;
+                }
+                // A root: the reversal's faces each alone on its side, the
+                // body four faces on the other; each end's face on the
+                // body, and the two beyond them, which meet beside the node.
+                if flanks.iter().any(|f| size(side[f]) != 1) || side.len() != 6 {
+                    fits = false;
+                    break;
+                }
+                let ends: Vec<[NodeId; 2]> = cut
+                    .iter()
+                    .copied()
+                    .filter(|e| folds[e] == Fold::End)
+                    .collect();
+                let mut floors = [0; 2];
+                let mut off = [*node; 2];
+                let mut beyond = [0; 2];
+                let mut sides = [[*node; 2]; 2];
+                let mut ordered = [0; 2];
+                for (k, e) in ends.iter().enumerate() {
+                    let faces = &shape.edge_faces[e];
+                    let Some(&flank) = faces.iter().find(|f| flanks.contains(f)) else {
+                        fits = false;
+                        break;
+                    };
+                    let floor = if faces[0] == flank {
+                        faces[1]
+                    } else {
+                        faces[0]
+                    };
+                    let [x, y] = shape.beside(floor, *node);
+                    let w = far(*e, *node);
+                    let o = if x == w { y } else { x };
+                    let Some(&next) = shape.node_faces[node]
+                        .iter()
+                        .find(|g| **g != floor && shape.beside(**g, *node).contains(&o))
+                    else {
+                        fits = false;
+                        break;
+                    };
+                    floors[k] = floor;
+                    off[k] = o;
+                    beyond[k] = next;
+                    ordered[k] = if flanks[0] == flank { 0 } else { 1 };
+                }
+                if !fits || beyond[0] == beyond[1] || ordered[0] == ordered[1] {
+                    fits = false;
+                    break;
+                }
+                // The node the two faces beyond share, beside the node.
+                let shared = |f: usize| shape.beside(f, *node);
+                let Some(m) = shared(beyond[0])
+                    .into_iter()
+                    .find(|n| shared(beyond[1]).contains(n) && !off.contains(n))
+                else {
+                    fits = false;
+                    break;
+                };
+                for k in 0..2 {
+                    let Some(a) = shape.across(*node, [off[k], m]) else {
+                        fits = false;
+                        break;
+                    };
+                    sides[k] = [off[k], a];
+                }
+                if !fits {
+                    break;
+                }
+                // In the reversal's own order: its first face's floor first.
+                let k0 = if ordered[0] == 0 { 0 } else { 1 };
+                let k1 = 1 - k0;
+                covered.insert(r);
+                roots.push(Root {
+                    node: *node,
+                    up,
+                    flanks: [flanks[0], flanks[1]],
+                    floors: [floors[k0], floors[k1]],
+                    beyond: [beyond[k0], beyond[k1]],
+                    middle: m,
+                    sides: [sides[k0], sides[k1]],
+                });
+                continue;
+            }
+            if here == Fold::Side && cut.len() == 6 {
+                // Three corners and three ends in turn: a face between each
+                // two, and each corner's far node on a path of corners.
+                let corners: Vec<[NodeId; 2]> = cut
+                    .iter()
+                    .copied()
+                    .filter(|e| folds[e] == Fold::Corner)
+                    .collect();
+                let up: Vec<NodeId> = corners.iter().map(|e| far(*e, *node)).collect();
+                if side.len() != 6
+                    || up
+                        .iter()
+                        .any(|c| through[c].len() != 2 || kind(c) != Some(Fold::Corner))
+                {
+                    fits = false;
+                    break;
+                }
+                let mut ends = Vec::new();
+                for e in cut.iter().filter(|e| folds[*e] == Fold::End) {
+                    let w = far(*e, *node);
+                    let faces = &shape.edge_faces[e];
+                    // Each face of the end: the corner it is between the end
+                    // and, by the face's other node beside the node.
+                    let mut sides = Vec::new();
+                    for face in faces {
+                        let [x, y] = shape.beside(*face, *node);
+                        let c = if x == w { y } else { x };
+                        match up.iter().position(|u| *u == c) {
+                            Some(k) => sides.push((k, *face)),
+                            None => break,
+                        }
+                    }
+                    if sides.len() != 2 || sides[0].0 == sides[1].0 {
+                        fits = false;
+                        break;
+                    }
+                    ends.push((w, [sides[0], sides[1]]));
+                }
+                if !fits || ends.len() != 3 {
+                    fits = false;
+                    break;
+                }
+                covered.extend(corners);
+                notches.push(Notch {
+                    node: *node,
+                    up: [up[0], up[1], up[2]],
+                    ends: [ends[0], ends[1], ends[2]],
+                });
+                continue;
+            }
+            if here == Fold::Side && cut.len() == 4 {
+                // Two corners and two ends, each corner between the ends:
+                // four sides, of one face and two in turn, each corner's
+                // two faces one on each, and the far node of each corner on
+                // a path of corners.
+                let size = |label: u8| side.values().filter(|l| **l == label).count();
+                let corners: Vec<[NodeId; 2]> = cut
+                    .iter()
+                    .copied()
+                    .filter(|e| folds[e] == Fold::Corner)
+                    .collect();
+                let mut up = [*node; 2];
+                let mut single = [0; 2];
+                let mut pair = [0; 2];
+                let mut beside = [[*node; 2]; 2];
+                for (k, e) in corners.iter().enumerate() {
+                    let faces = &shape.edge_faces[e];
+                    let c = far(*e, *node);
+                    let sizes = [size(side[&faces[0]]), size(side[&faces[1]])];
+                    let (one, two) = match sizes {
+                        [1, 2] => (faces[0], faces[1]),
+                        [2, 1] => (faces[1], faces[0]),
+                        _ => {
+                            fits = false;
+                            break;
+                        }
+                    };
+                    if through[&c].len() != 2 || kind(&c) != Some(Fold::Corner) {
+                        fits = false;
+                        break;
+                    }
+                    // The face of two's corners: beside the node off the
+                    // corner, and across from it.
+                    let [x, y] = shape.beside(two, *node);
+                    let b = if x == c { y } else { x };
+                    let Some(a) = shape.across(*node, [c, b]) else {
+                        fits = false;
+                        break;
+                    };
+                    up[k] = c;
+                    single[k] = one;
+                    pair[k] = two;
+                    beside[k] = [b, a];
+                    covered.insert(*e);
+                }
+                // Each end between the corners: one face alone on its side,
+                // the other on a side of two with no corner on it.
+                let ends_fit = cut.iter().filter(|e| folds[*e] == Fold::End).all(|e| {
+                    let faces = &shape.edge_faces[e];
+                    let mut sizes = [size(side[&faces[0]]), size(side[&faces[1]])];
+                    sizes.sort_unstable();
+                    sizes == [1, 2]
+                });
+                if !fits || !ends_fit || side.values().collect::<BTreeSet<_>>().len() != 4 {
+                    fits = false;
+                    break;
+                }
+                valleys.push(Valley {
+                    node: *node,
+                    up,
+                    single,
+                    pair,
+                    beside,
+                });
+                continue;
+            }
+            if here == Fold::Side && corners_at(node) == 1 {
+                // A corner and two ends: the two faces of the corner each
+                // alone on its side, between it and an end; three faces
+                // between the two ends; and the corner's far node on a
+                // path of corners, which the block rises to.
+                let corner = *cut
+                    .iter()
+                    .find(|e| folds[*e] == Fold::Corner)
+                    .expect("a corner");
+                let ends: Vec<[NodeId; 2]> = cut
+                    .iter()
+                    .copied()
+                    .filter(|e| folds[e] == Fold::End)
+                    .collect();
+                let walls = &shape.edge_faces[&corner];
+                let count = |label: u8| side.values().filter(|l| **l == label).count();
+                let up = far(corner, *node);
+                if walls.len() != 2
+                    || walls.iter().any(|f| count(side[f]) != 1)
+                    || through[&up].len() != 2
+                    || kind(&up) != Some(Fold::Corner)
+                {
+                    fits = false;
+                    break;
+                }
+                // Each end's wall, and its face on the floor.
+                let mut wall_of = [0; 2];
+                let mut floor_of = [0; 2];
+                for (k, e) in ends.iter().enumerate() {
+                    let faces = &shape.edge_faces[e];
+                    let Some(&wall) = faces.iter().find(|f| walls.contains(f)) else {
+                        fits = false;
+                        break;
+                    };
+                    wall_of[k] = wall;
+                    floor_of[k] = if faces[0] == wall { faces[1] } else { faces[0] };
+                }
+                if !fits || wall_of[0] == wall_of[1] || side[&floor_of[0]] != side[&floor_of[1]] {
+                    fits = false;
+                    break;
+                }
+                let label = side[&floor_of[0]];
+                let middle: Vec<usize> = side
+                    .iter()
+                    .filter(|(f, l)| **l == label && !floor_of.contains(f))
+                    .map(|(f, _)| *f)
+                    .collect();
+                if count(label) != 3 || middle.len() != 1 {
+                    fits = false;
+                    break;
+                }
+                let middle = middle[0];
+                // The middle face's corners: beside the node, each shared
+                // with an end's face on the floor, and across from it.
+                let mine = shape.beside(middle, *node);
+                let shared = |face: usize| {
+                    let other = shape.beside(face, *node);
+                    mine.iter().copied().find(|n| other.contains(n))
+                };
+                let (Some(n1), Some(n3)) = (shared(floor_of[0]), shared(floor_of[1])) else {
+                    fits = false;
+                    break;
+                };
+                let Some(n2) = shape.across(*node, [n1, n3]) else {
+                    fits = false;
+                    break;
+                };
+                covered.insert(corner);
+                feet.push(Foot {
+                    node: *node,
+                    beside: [n1, n2, n3],
+                    up,
+                    walls: wall_of,
+                    floor: [floor_of[0], middle, floor_of[1]],
+                });
+                continue;
+            }
             if here == Fold::Side {
                 // Two corners and an end: the end's two faces each alone
                 // on its side, and the corners' far nodes on paths of
@@ -950,11 +1674,20 @@ fn plan_folds(shape: &Front, at: &impl Fn(NodeId) -> [f64; 3]) -> Plan {
                     fold: here,
                     side,
                     normals,
+                    tip: None,
                 },
             ));
         }
-        // A corner's node can start one meeting's corner, not two.
-        let starts: Vec<NodeId> = meetings.iter().flat_map(|m| m.corners).collect();
+        // A corner's node can start one meeting's corner, or a foot's, not
+        // two.
+        let starts: Vec<NodeId> = meetings
+            .iter()
+            .flat_map(|m| m.corners)
+            .chain(feet.iter().map(|f| f.up))
+            .chain(valleys.iter().flat_map(|v| v.up))
+            .chain(notches.iter().flat_map(|n| n.up))
+            .chain(roots.iter().map(|r| r.up))
+            .collect();
         if starts.iter().collect::<BTreeSet<_>>().len() != starts.len() {
             fits = false;
         }
@@ -986,14 +1719,46 @@ fn plan_folds(shape: &Front, at: &impl Fn(NodeId) -> [f64; 3]) -> Plan {
                     }
                 }
             }
+            // A foot's block stands on the middle of its floor; a valley's
+            // two, on its corners' faces of two.
+            for foot in &feet {
+                fits &= eat(foot.floor[1]);
+            }
+            for valley in &valleys {
+                fits &= eat(valley.pair[0]) && eat(valley.pair[1]);
+            }
+            for root in &roots {
+                fits &= eat(root.beyond[0]) && eat(root.beyond[1]);
+            }
             // Every face round an end's node is eaten, and nothing is laid
-            // on the node: else something would rise from it.
+            // on the node: else something would rise from it. So too a
+            // foot's.
             fits &= nodes
                 .iter()
                 .filter(|n| kind(n) == Some(Fold::End))
+                .chain(feet.iter().map(|f| &f.node))
+                .chain(valleys.iter().map(|v| &v.node))
+                .chain(notches.iter().map(|n| &n.node))
+                .chain(roots.iter().map(|r| &r.node))
                 .all(|n| shape.node_faces[n].iter().all(|f| eaten.contains(f)));
-            // A corner's face is never eaten but the wall of a meeting.
-            let walls: HashSet<usize> = meetings.iter().flat_map(|m| m.walls).collect();
+            // A corner's face is never eaten but the wall of a meeting or
+            // of a foot.
+            let walls: HashSet<usize> = meetings
+                .iter()
+                .flat_map(|m| m.walls)
+                .chain(feet.iter().flat_map(|f| f.walls))
+                .chain(
+                    valleys
+                        .iter()
+                        .flat_map(|v| v.single.into_iter().chain(v.pair)),
+                )
+                .chain(
+                    notches
+                        .iter()
+                        .flat_map(|n| shape.node_faces[&n.node].iter().copied()),
+                )
+                .chain(roots.iter().flat_map(|r| r.flanks))
+                .collect();
             fits &= plan.iter().all(|(n, _)| {
                 shape.node_faces[n]
                     .iter()
@@ -1002,12 +1767,45 @@ fn plan_folds(shape: &Front, at: &impl Fn(NodeId) -> [f64; 3]) -> Plan {
         }
         let mut uses: HashSet<NodeId> = nodes.iter().copied().collect();
         uses.extend(moves.keys().copied());
+        // A foot's block rises from the corners of its middle face, each
+        // to where it goes: none of them on a fold, or moved by an end.
+        for foot in &feet {
+            for n in foot.beside {
+                fits &= !nodes.contains(&n) && !moves.contains_key(&n);
+                uses.insert(n);
+            }
+        }
+        for valley in &valleys {
+            for n in valley.beside.into_iter().flatten() {
+                fits &= !nodes.contains(&n) && !moves.contains_key(&n);
+                uses.insert(n);
+            }
+            fits &= !moves.contains_key(&valley.node);
+        }
+        for notch in &notches {
+            fits &= !moves.contains_key(&notch.node);
+        }
+        for root in &roots {
+            for n in std::iter::once(root.middle).chain(root.sides.into_iter().flatten()) {
+                fits &= !nodes.contains(&n) && !moves.contains_key(&n);
+                uses.insert(n);
+            }
+        }
+        let tips = plan.iter().filter(|(_, r)| r.tip.is_some()).count();
         if !fits || uses.iter().any(|n| taken.contains(n)) {
             continue;
         }
         taken.extend(uses);
-        if !meetings.is_empty() {
-            out.mixed.push((edges.len(), meetings.len()));
+        let counts = [
+            meetings.len(),
+            feet.len(),
+            valleys.len(),
+            notches.len(),
+            tips,
+            roots.len(),
+        ];
+        if counts.iter().any(|n| *n > 0) {
+            out.mixed.push((edges.len(), counts));
         } else if apexes.is_empty() {
             out.loops.push((fold, edges.len()));
         } else {
@@ -1018,6 +1816,10 @@ fn plan_folds(shape: &Front, at: &impl Fn(NodeId) -> [f64; 3]) -> Plan {
         out.eaten.extend(eaten);
         out.rounds.extend(plan);
         out.meetings.extend(meetings);
+        out.feet.extend(feet);
+        out.valleys.extend(valleys);
+        out.notches.extend(notches);
+        out.roots.extend(roots);
         out.moved.extend(moves);
     }
     out

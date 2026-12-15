@@ -195,6 +195,11 @@ impl Default for Asked {
     }
 }
 
+/// How many steps of half a cell in a row a way may go without `phi`
+/// rising before it is given up: two, a cell, which is how far the wall's
+/// grid nodes are felt.
+const STALLS: u32 = 2;
+
 impl Fields {
     /// The fields between a vehicle and the far field round it, each a soup
     /// of triangles. Nothing when either is empty.
@@ -547,6 +552,7 @@ impl Fields {
         // Enough steps to cross the grid twice: a streamline is never that
         // long, and a loop is not to run for ever.
         let most = 4 * (self.size[0] + self.size[1] + self.size[2]);
+        let mut stalled = 0;
         for _ in 0..most {
             let next = self.rk4(at, h)?;
             let there = self.phi_at(next)?;
@@ -565,11 +571,40 @@ impl Fields {
                 return Some(lerp(at, next, b));
             }
             if there <= phi {
-                // Going nowhere: the field is flat or turned back.
-                return None;
+                // Going nowhere: the field is flat or turned back — or, a
+                // cell from the wall, `phi` read off fewer of its corners
+                // and dipping as the way crosses into the next. A cell's
+                // worth of steps more before giving up.
+                stalled += 1;
+                if stalled > STALLS {
+                    return None;
+                }
+            } else {
+                stalled = 0;
+                phi = there;
             }
             at = next;
-            phi = there;
+        }
+        None
+    }
+
+    /// As [`follow`](Self::follow), from a point too near the wall for the
+    /// grid to say anything — within a cell of it, every corner of its cell
+    /// inside the vehicle — or where the field stalls: straight on along
+    /// `way` first, half a cell at a time, for at most two cells, until
+    /// the field takes it on.
+    pub fn follow_on(&self, p: [f64; 3], way: [f64; 3], level: f64) -> Option<[f64; 3]> {
+        let way = unit(way)?;
+        let h = self.step / 2.0;
+        let mut at = p;
+        for _ in 0..4 {
+            at = add(at, way, h);
+            if self.phi_at(at).is_some_and(|phi| phi >= level) {
+                return self.reach(p, way, level);
+            }
+            if let Some(there) = self.follow(at, level) {
+                return Some(there);
+            }
         }
         None
     }
@@ -614,6 +649,7 @@ impl Fields {
             return Some(at);
         }
         let most = 4 * (self.size[0] + self.size[1] + self.size[2]);
+        let mut stalled = 0;
         for _ in 0..most {
             let next = add(at, way, h);
             let there = self.phi_at(next)?;
@@ -629,10 +665,16 @@ impl Fields {
                 return Some(lerp(at, next, b));
             }
             if there <= phi {
-                return None;
+                // As along the field: a cell's worth of steps more.
+                stalled += 1;
+                if stalled > STALLS {
+                    return None;
+                }
+            } else {
+                stalled = 0;
+                phi = there;
             }
             at = next;
-            phi = there;
         }
         None
     }

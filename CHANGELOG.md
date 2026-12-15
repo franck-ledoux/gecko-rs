@@ -5,6 +5,18 @@ the day a tag was cut.
 
 ## Unreleased
 
+- **Aero blocking where corners and ends meet, in every mix**: GMDS's
+  node patterns where a corner meets two ends — the foot of a box on a
+  plate, of a fin's leading edge — two corners meet two ends — where two
+  bars cross, one on the other — and three corners meet three ends — a
+  tower in an L's inside corner — and a reversal meets two corners or
+  two ends — the top and the root of a thin fin's sharp leading edge —
+  join the two corners and an end already laid: all of GMDS's. A box on a plate is laid with its patterns, its top, its uprights
+  and its foot together. They used to be laid one block a face, and the
+  cells round the foot turned inside out.
+- **Aero blocking on a fine front**: a node a fraction of the field's grid
+  cell off the vehicle, where φ dips or cannot be read, is carried on
+  rather than refused with "has nowhere to go".
 - **Curved meshes keep their cells along the wall the right way out**: a
   curved face or block's inside points are moved with its boundary's,
   where those are put onto the geometry, rather than left on a curve that
