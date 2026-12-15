@@ -410,6 +410,10 @@ fn lerp(a: [f64; 3], b: [f64; 3], t: f64) -> [f64; 3] {
 }
 
 /// `out += by * at`, the only arithmetic the interpolation does.
+fn sub(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
+    [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
+}
+
 fn add(out: &mut [f64; 3], at: [f64; 3], by: f64) {
     for k in 0..3 {
         out[k] += at[k] * by;
@@ -551,6 +555,14 @@ impl Blocking {
         }
         number.total = next as usize;
         let mut table = Table::new(number);
+        // How far each point placed on a curved edge or face was moved off
+        // it, onto what it is on: a curve of degree p only comes near the
+        // geometry, and its points are put on it. The inside of a curved
+        // face or block is moved by as much, blended from its boundary,
+        // or a cell between a moved point and one that was not turns
+        // inside out wherever the curve misses by more than a cell is
+        // thick. Nought for a corner, which is where it is.
+        let mut shift = vec![[0.0; 3]; table.points.len()];
 
         // --- the corners of the blocking ---------------------------------
         for (node, place) in &nodes {
@@ -563,13 +575,17 @@ impl Blocking {
             let (p, q) = (at[from], at[to]);
             for i in 1..n {
                 let t = share(*edge, i);
-                let mut point = along_edge(*edge, t).unwrap_or_else(|| lerp(p, q, t));
+                let curved = along_edge(*edge, t);
+                let mut point = curved.unwrap_or_else(|| lerp(p, q, t));
                 if let Some(on) = on {
                     if let Some(onto) = project(*on, point) {
                         point = onto;
                     }
                 }
-                table.put(Site::Edge(*edge, i), point);
+                let placed = table.put(Site::Edge(*edge, i), point);
+                if let Some(raw) = curved {
+                    shift[placed as usize] = sub(point, raw);
+                }
             }
         }
 
@@ -609,13 +625,22 @@ impl Blocking {
                             (1.0 - ua) * (1.0 - side(3, nb - b)) + ua * side(1, b),
                         )
                     };
-                    if let Some(mut point) = across_face(*f, u, v) {
+                    if let Some(raw) = across_face(*f, u, v) {
+                        // Its sides' shifts, blended across it as a Coons
+                        // patch: its corners are where they are.
+                        let moved = |site: Site| shift[table.get(site) as usize];
+                        let mut point = raw;
+                        add(&mut point, moved(quad.site(0, b)), 1.0 - u);
+                        add(&mut point, moved(quad.site(na, b)), u);
+                        add(&mut point, moved(quad.site(a, 0)), 1.0 - v);
+                        add(&mut point, moved(quad.site(a, nb)), v);
                         if let Some(on) = on {
                             if let Some(onto) = project(on, point) {
                                 point = onto;
                             }
                         }
-                        table.put(Site::Face(*f, a, b), point);
+                        let placed = table.put(Site::Face(*f, a, b), point);
+                        shift[placed as usize] = sub(point, raw);
                         continue;
                     }
                     let side = |site: Site| table.point(site);
@@ -725,44 +750,50 @@ impl Blocking {
                                 w
                             })
                         };
-                        if let Some(point) = through_block(hex.block, w) {
-                            grid[index(i, j, k)] =
-                                table.put(Site::Inside(hex.block, i, j, k), point);
-                            continue;
-                        }
-                        let p =
-                            |a: u32, b: u32, c: u32| table.points[grid[index(a, b, c)] as usize];
-                        let ends = |t: usize, at: u32| [(0, 1.0 - w[t]), (at, w[t])];
-                        let mut point = [0.0; 3];
-                        for (a, fa) in ends(0, n[0]) {
-                            add(&mut point, p(a, j, k), fa);
-                        }
-                        for (b, fb) in ends(1, n[1]) {
-                            add(&mut point, p(i, b, k), fb);
-                        }
-                        for (c, fc) in ends(2, n[2]) {
-                            add(&mut point, p(i, j, c), fc);
-                        }
-                        for (a, fa) in ends(0, n[0]) {
+                        // The transfinite formula over the block's boundary,
+                        // of its points or of how far they were moved.
+                        let blend = |p: &dyn Fn(u32, u32, u32) -> [f64; 3]| -> [f64; 3] {
+                            let ends = |t: usize, at: u32| [(0, 1.0 - w[t]), (at, w[t])];
+                            let mut point = [0.0; 3];
+                            for (a, fa) in ends(0, n[0]) {
+                                add(&mut point, p(a, j, k), fa);
+                            }
                             for (b, fb) in ends(1, n[1]) {
-                                add(&mut point, p(a, b, k), -fa * fb);
+                                add(&mut point, p(i, b, k), fb);
                             }
                             for (c, fc) in ends(2, n[2]) {
-                                add(&mut point, p(a, j, c), -fa * fc);
+                                add(&mut point, p(i, j, c), fc);
                             }
-                        }
-                        for (b, fb) in ends(1, n[1]) {
-                            for (c, fc) in ends(2, n[2]) {
-                                add(&mut point, p(i, b, c), -fb * fc);
-                            }
-                        }
-                        for (a, fa) in ends(0, n[0]) {
-                            for (b, fb) in ends(1, n[1]) {
+                            for (a, fa) in ends(0, n[0]) {
+                                for (b, fb) in ends(1, n[1]) {
+                                    add(&mut point, p(a, b, k), -fa * fb);
+                                }
                                 for (c, fc) in ends(2, n[2]) {
-                                    add(&mut point, p(a, b, c), fa * fb * fc);
+                                    add(&mut point, p(a, j, c), -fa * fc);
                                 }
                             }
-                        }
+                            for (b, fb) in ends(1, n[1]) {
+                                for (c, fc) in ends(2, n[2]) {
+                                    add(&mut point, p(i, b, c), -fb * fc);
+                                }
+                            }
+                            for (a, fa) in ends(0, n[0]) {
+                                for (b, fb) in ends(1, n[1]) {
+                                    for (c, fc) in ends(2, n[2]) {
+                                        add(&mut point, p(a, b, c), fa * fb * fc);
+                                    }
+                                }
+                            }
+                            point
+                        };
+                        let point = match through_block(hex.block, w) {
+                            Some(mut point) => {
+                                let moved = blend(&|a, b, c| shift[grid[index(a, b, c)] as usize]);
+                                add(&mut point, moved, 1.0);
+                                point
+                            }
+                            None => blend(&|a, b, c| table.points[grid[index(a, b, c)] as usize]),
+                        };
                         grid[index(i, j, k)] = table.put(Site::Inside(hex.block, i, j, k), point);
                     }
                 }

@@ -669,10 +669,20 @@ The page gets the curves and the patches **sampled**, as JSON beside the
 view, and draws them in place of the straight edges and flat quadrangles;
 a face's grid is read through the turn between its patch's corners and the
 quadrangle's own, so that picking and halos keep working on the
-quadrangle's winding. The mesh takes only the edges for now: its nodes
-along an edge are placed by arc length on the curve, through
-`Blocking::mesh_along`, and the faces and insides are still the
-transfinite interpolation of those, projected.
+quadrangle's winding. The mesh is laid in them through
+`Blocking::mesh_along`: its nodes along an edge by arc length on the
+curve, inside a face on its patch and inside a block in its volume, each
+then projected onto what the cell is on.
+
+A curve of degree p only comes near the geometry, and the projection
+moves a point off it. How far is kept per point (`shift`), and the inside
+of a curved face or block is moved by its boundary's shifts, blended in —
+a Coons patch of its sides' for a face, the transfinite formula of its
+faces', edges' and corners' for a block — before its own projection.
+Without it, the row of points next to a projected one stays on the curve,
+and where the curve misses the geometry by more than a cell is thick —
+a quadratic face over a quarter of an ellipse, under an aero layer graded
+thin at the wall — the cells between are inside out.
 
 `curved::validity` samples a volume's Jacobian and the scaled Jacobians of
 its control net's cells. `curved::lagrange_vtk` writes each volume as one

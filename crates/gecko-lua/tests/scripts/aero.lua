@@ -232,7 +232,7 @@ end
 assert(#outside == 24, #outside .. " faces outside")
 gecko.classify_face(outside, 2, 1, { down = true })
 said = gecko.aero_block({ vehicle = { 1 }, far = { 2 }, layers = 3, first = 0.1, resolution = 32 })
-assert(said:find("unless the blocks are curved"), said)
+assert(said:find("at degree 1, where a block is its corners"), said)
 
 -- The fields it was steered by, for ParaView.
 local wrote = gecko.export_fields(SCRATCH .. "/fields.vtk")

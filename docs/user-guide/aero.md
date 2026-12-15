@@ -189,6 +189,12 @@ need not fold; see the
 [tutorial](../tutorials/aero/index.md#the-degree). At
 degree 1 it changes nothing.
 
+A curved face only comes near the vehicle, and the mesh's points on the
+vehicle are put onto it. The points inside the cells next to it are
+moved with them, by as much where they touch it and less further away,
+so the cells along the wall stay the right way out even where a coarse
+front's quadratic faces miss the vehicle by more than a cell is thick.
+
 The fields it was steered by can be looked at in ParaView:
 
 ```lua
@@ -205,10 +211,10 @@ gecko.export_fields("fields.vtk")   -- inner, outer, phi, the direction, and wha
   turn again.
 - **Straight at degree 1.** Where the vehicle bulges between two nodes
   by more than the first layer is thick, the cells of the first layer
-  fold at degree 1: a block is its corners. The message says when, and by
-  how much. At degree 3 the layers are curved and they do not; at degree
-  2, not always — on a coarse front round an ellipsoid of half-axes 2, 1
-  and 1, some cells at its ends still turn inside out.
+  fold at degree 1: a block is its corners, and the vehicle rises above
+  the first layer's flat top. `aero_block` says when, and by how much,
+  and so does `gecko.mesh` when its cells are inside out. At degree 2
+  or more the layers are curved and they do not.
 - **The cells a fold's patterns insert are not curved**, nor the ones
   over them in the layers beyond, nor their edges going up: the
   patterns' nodes are put along straight lines of their own, not where

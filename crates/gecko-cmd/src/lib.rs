@@ -2776,11 +2776,12 @@ impl Session {
                 } else {
                     ""
                 }
-                + &if bulge > first {
+                + &if bulge > first && self.degree <= 1 {
                     format!(
                     ". The vehicle bulges up to {bulge:.3} from the faces on it, more than the \
-                     first layer's {first}: its cells fold unless the blocks are curved — \
-                     gecko.set_degree(3) — or the front is finer, or the first layer thicker"
+                     first layer's {first}: at degree 1, where a block is its corners, its \
+                     cells fold — gecko.set_degree(2) or more curves them, or the front is \
+                     finer, or the first layer thicker"
                 )
                 } else {
                     String::new()
@@ -4747,7 +4748,20 @@ impl Session {
                         through,
                     )
                 };
-                let message = format!("meshed — {}; {}", vtk::count(&mesh), quality_line(&mesh));
+                let mut message =
+                    format!("meshed — {}; {}", vtk::count(&mesh), quality_line(&mesh));
+                // Straight blocks over a vehicle that bulges past them: the
+                // layers' curved shapes are there, and unused.
+                if self.degree <= 1
+                    && self.fields.is_some()
+                    && !self.shapes.is_empty()
+                    && inverted(&mesh, Cells::Hexes) > 0
+                {
+                    message += ". At degree 1 the blocks are straight, and where the vehicle \
+                                bulges past the first layer its cells are inside out: \
+                                gecko.set_degree(2) or more lays the mesh in the layers' \
+                                curved shapes";
+                }
                 self.mesh = Some(mesh);
                 self.mesh_generation += 1;
                 Ok(Outcome {
@@ -7838,6 +7852,15 @@ pub const WORST_BLOCKS_LISTED: usize = 20;
 
 /// What a mesh's quality comes to in one line: its worst scaled Jacobian,
 /// and how many cells are turned inside out if any are.
+/// How many of the mesh's cells of a kind are inside out.
+fn inverted(mesh: &Mesh, cells: Cells) -> usize {
+    gecko_core::summarize(
+        Metric::ScaledJacobian,
+        &mesh.measure(cells, Metric::ScaledJacobian),
+    )
+    .beyond[0]
+}
+
 fn quality_line(mesh: &Mesh) -> String {
     let line = |cells: Cells| {
         let summary = gecko_core::summarize(

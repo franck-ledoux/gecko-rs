@@ -5,6 +5,13 @@ the day a tag was cut.
 
 ## Unreleased
 
+- **Curved meshes keep their cells along the wall the right way out**: a
+  curved face or block's inside points are moved with its boundary's,
+  where those are put onto the geometry, rather than left on a curve that
+  only comes near it. Aero layers at degree 2 on a coarse front no longer
+  fold — 113 cells inside out round an ellipsoid, none now. At degree 1,
+  `aero_block` and `gecko.mesh` say when the first layer folds, and that
+  degree 2 or more curves it.
 - **Aero blocking of a quarter or an eighth model**: `symmetry` takes the
   surfaces of two or three planes at right angles, each a mirror; the
   nodes where two planes meet go on the curve they share.
