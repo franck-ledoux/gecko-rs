@@ -9185,13 +9185,16 @@ test("the halo blooms only while the picture is still", async ({ page }) => {
   expect(moving.sides, "the halo is still drawn").toBe(4);
   expect(moving.glowing, "but not lit while the view moves").toBe(false);
 
-  // And back once the view has come to rest. Polled rather than waited
-  // for: the wheel's zoom glides on for most of a second after the last
-  // notch, and the camera's own "settled" does not wait for that glide.
+  // And back once the view has come to rest. The wheel's zoom glides on
+  // for a hundred-odd frames after the last notch — most of a second here,
+  // and longer than any timeout on a runner that draws without a graphics
+  // card, where a frame can take a tenth of a second. So the glide is
+  // stopped, as a reader would let it end, and the light polled for.
+  await page.evaluate(() => (window as any).__gecko.stopCamera());
   await expect
     .poll(async () => (await halo()).glowing, {
       message: "lit again once it is still",
-      timeout: 5000,
+      timeout: 15000,
     })
     .toBe(true);
   expect(errors).toEqual([]);

@@ -4956,6 +4956,8 @@ async function boot() {
       viewer.camera.inertialAlphaOffset = 0;
       viewer.camera.inertialBetaOffset = 0;
       viewer.camera.inertialRadiusOffset = 0;
+      viewer.camera.inertialPanningX = 0;
+      viewer.camera.inertialPanningY = 0;
     },
     /**
      * Resolves once the camera has stopped and the scene has drawn twice
