@@ -293,3 +293,31 @@ fn the_chord_of_quadrangles_through_a_lit_edge_is_taken_out() {
         .unwrap();
     assert_eq!(count(&s).2, 2);
 }
+
+#[test]
+fn a_corner_sharper_than_45_degrees_holds_one_quadrangle() {
+    // A right triangle, its corners 90°, 70° and 20°. The smoothest field
+    // takes the 20° corner for a flat point of the boundary — its two
+    // sides' crosses an eighth of a turn apart the short way — and has no
+    // singularity: one region of three corners, refused. Turning the long
+    // way round it, as round a right angle, it has one of three inside,
+    // and three quadrangles, the sharp corner a corner of one of them.
+    let mut s = loaded("frame_sharp.msh");
+    let out = s
+        .apply(Command::FrameFieldBlocking { surface: 1 })
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert!(out.message.contains("3 faces"), "{}", out.message);
+    assert!(
+        out.message.contains("1 singularity of three and 0 of five"),
+        "{}",
+        out.message
+    );
+    let meshed = s.apply(Command::Mesh { segments: 4 }).unwrap();
+    assert!(
+        meshed.message.contains("48 quadrangles"),
+        "{}",
+        meshed.message
+    );
+    let q = json(s.quality_json_named("scaled_jacobian,quads"));
+    assert_eq!(q["inverted"], 0, "{q}");
+}

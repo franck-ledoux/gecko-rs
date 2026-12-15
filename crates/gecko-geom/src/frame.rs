@@ -8,8 +8,10 @@
 //!    surface's triangles as the complex number `u = e^{4iθ}`, θ being the
 //!    angle of any one of its directions in a frame of the node's own
 //!    tangent plane: the four directions of a cross give the same `u`. On
-//!    the boundary it is fixed, along the boundary; inside, it is what
-//!    makes it change least from node to node — GMDS's `laplace_solve`. On
+//!    the boundary it is fixed, along the boundary — but near a corner
+//!    sharper than 45°, turning the long way round it, as round a right
+//!    angle; inside, it is what makes it change least from node to node —
+//!    GMDS's `laplace_solve`. On
 //!    a curved surface two nodes' frames are not in the same plane, and a
 //!    cross is carried from one to the other turned by the angle between
 //!    their frames, measured along the edge between them.
@@ -38,6 +40,10 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::f64::consts::PI;
 
 use crate::model::Geometry;
+
+/// How far along each side of a corner sharper than 45° the crosses on the
+/// boundary turn the long way round it: this share of the shorter side.
+const SHARP_STRETCH: f64 = 0.25;
 
 /// Why a surface could not be given a layout.
 #[derive(Debug, thiserror::Error, PartialEq)]
@@ -265,6 +271,69 @@ impl Patch {
         let out = frame.of(sub(self.nodes[b], self.nodes[v])).arg();
         let back = frame.of(sub(self.nodes[a], self.nodes[v])).arg();
         ((back - out).rem_euclid(2.0 * PI) - PI).abs() >= PI / 4.0
+    }
+
+    /// The crosses along the boundary near corner `k` of `ring`, sharper
+    /// than 45°, turning the long way round it: from along the side in, a
+    /// stretch back, to along the side out, a stretch on — by a quarter
+    /// turn more than the two sides differ by, as round a right angle. Each
+    /// node of the two stretches and the corner, with its cross as `u` in
+    /// its own frame.
+    fn sharp_stretch(&self, k: usize, ring: &[usize]) -> Vec<(usize, C)> {
+        let m = ring.len();
+        let v = ring[k];
+        let at = |s: isize| ring[(k as isize + s).rem_euclid(m as isize) as usize];
+        // A side's run of nodes from the corner to the next corner, and its
+        // length.
+        let run = |dir: isize| -> (Vec<usize>, Vec<f64>) {
+            let mut nodes = vec![v];
+            let mut lengths = vec![0.0];
+            for s in 1..m as isize {
+                let x = at(dir * s);
+                let d = norm(sub(self.nodes[x], self.nodes[*nodes.last().unwrap()]));
+                lengths.push(lengths.last().unwrap() + d);
+                nodes.push(x);
+                if self.corner_of.contains_key(&x) {
+                    break;
+                }
+            }
+            (nodes, lengths)
+        };
+        let (back, back_len) = run(-1);
+        let (on, on_len) = run(1);
+        let reach = SHARP_STRETCH * back_len.last().unwrap().min(*on_len.last().unwrap());
+        // In the corner's frame: along the side in, and the turn to the
+        // side out the long way — the boundary turns the cross by four
+        // times its exterior angle, less a whole turn rather than two.
+        let frame = &self.node_frames[v];
+        let into = frame
+            .of(sub(self.nodes[v], self.nodes[back[1]]))
+            .unit()
+            .unwrap_or(C::ONE);
+        let onto = frame
+            .of(sub(self.nodes[on[1]], self.nodes[v]))
+            .unit()
+            .unwrap_or(C::ONE);
+        let exterior = (onto * into.conj()).arg();
+        let turn = 4.0 * exterior - 2.0 * PI;
+        let u_in = into.pow4();
+        let mut out = vec![(v, u_in * C::new((turn / 2.0).cos(), (turn / 2.0).sin()))];
+        // Along each stretch, the share of the turn by how far from the
+        // corner, carried from the corner's frame to each node's along the
+        // boundary.
+        for (nodes, lengths, sign) in [(&back, &back_len, -1.0), (&on, &on_len, 1.0)] {
+            let mut carried = C::ONE;
+            for s in 1..nodes.len() {
+                if lengths[s] >= reach || self.corner_of.contains_key(&nodes[s]) {
+                    break;
+                }
+                carried = self.transport(nodes[s - 1], nodes[s]).pow4() * carried;
+                let t = 0.5 + 0.5 * sign * (lengths[s] / reach);
+                let phase = turn * t;
+                out.push((nodes[s], carried * u_in * C::new(phase.cos(), phase.sin())));
+            }
+        }
+        out
     }
 
     /// The triangle whose middle is nearest `x`.
@@ -640,6 +709,37 @@ impl CrossField {
                     .unwrap_or(C::ONE)
                     .pow4();
                 fixed[v] = Some((into + out).unit().unwrap_or(out));
+            }
+        }
+
+        // A corner sharper than 45° holds one quadrangle, not none. Its
+        // two sides' crosses differ by less than an eighth of a turn the
+        // short way, and the smoothest field takes it, as if the corner
+        // were a flat point of the boundary: no singularity inside makes
+        // up for it. So near such a corner the crosses on the boundary
+        // turn the long way instead, a little at each node along a stretch
+        // of each side: the boundary then turns the field as a right angle
+        // does, and a singularity of three inside makes up for it — as
+        // Desobry et al. smooth a sharp corner as if it were a right angle.
+        for ring in &patch.loops {
+            let m = ring.len();
+            for k in 0..m {
+                let v = ring[k];
+                if !patch.corner_of.contains_key(&v) {
+                    continue;
+                }
+                let (a, b) = (ring[(k + m - 1) % m], ring[(k + 1) % m]);
+                let frame = &patch.node_frames[v];
+                let out = frame.of(sub(patch.nodes[b], patch.nodes[v])).arg();
+                let back = frame.of(sub(patch.nodes[a], patch.nodes[v])).arg();
+                // The surface is on the left going round, as for `sources`.
+                let span = (back - out).rem_euclid(2.0 * PI);
+                if span >= PI / 4.0 {
+                    continue;
+                }
+                for (place, along) in patch.sharp_stretch(k, ring) {
+                    fixed[place] = Some(along);
+                }
             }
         }
 

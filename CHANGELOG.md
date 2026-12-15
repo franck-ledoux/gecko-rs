@@ -5,6 +5,11 @@ the day a tag was cut.
 
 ## Unreleased
 
+- **Cross-field blocking of a surface with a corner sharper than 45°**:
+  the corner is the corner of one quadrangle, as a right angle is, rather
+  than a flat point of the boundary. A triangle of corners 90°, 70° and
+  20° — surface 3 of B21 — gets its singularity of three and three faces;
+  it used to be refused, one region of three corners.
 - **Aero blocking where corners and ends meet, in every mix**: GMDS's
   node patterns where a corner meets two ends — the foot of a box on a
   plate, of a fin's leading edge — two corners meet two ends — where two

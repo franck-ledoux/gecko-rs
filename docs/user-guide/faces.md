@@ -167,6 +167,16 @@ and four round it.*
 *On a curved surface the same: an eighth of a sphere has three right-angled
 corners, one singularity of three in the middle, and three faces.*
 
+**Sharp corners.** A corner sharper than 45° — the 20° tip of a long thin
+triangle — is the corner of one quadrangle, squeezed into it, as a right
+angle is. The field turns round it the long way, a little at each node
+along a quarter of the shorter side each way, so that a triangle of
+corners 90°, 70° and 20° has its singularity of three and three faces.
+Near such a corner the field runs a little off the boundary. On a surface
+whose triangles are coarse for it — the corner within a few of them — the
+lines may still not cut it into quadrangles, and it is refused, as
+before.
+
 **Merged surfaces.** A surface merged from several
 ([merging](geometry.md#merging-pieces-of-it)) is blocked as one: the field runs over all its
 pieces, across the curves between them, and the faces are on the merged
@@ -234,10 +244,11 @@ meshing straightens it.
 
 What it does not do yet:
 
-- **Sharp corners.** A corner of a few degrees is a corner of a face, but
-  the field turns there as if it were not, and the face it makes has three
-  corners: refused, and said. Thin slivers between other surfaces are
-  where this happens.
+- **Sharp corners on coarse triangles.** A corner sharper than 45° is
+  the corner of one face, but only where a few triangles reach into it:
+  within one or two, the field cannot turn there, and the face it makes
+  has three corners — refused, and said. Thin slivers between other
+  surfaces, meshed coarsely, are where this happens.
 - **Lines that wind round.** A line that never reaches the boundary or a
   singularity — going round a cylinder — is refused, and said.
 - **One surface at a time.** Blocks next to it are fitted, not changed: a
