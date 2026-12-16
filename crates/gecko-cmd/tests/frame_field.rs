@@ -168,18 +168,33 @@ fn a_surface_next_to_one_blocked_already_shares_its_sides() {
 }
 
 #[test]
-fn a_surface_that_cannot_match_the_blocks_next_to_it_says_so() {
+fn a_surface_that_cannot_match_the_blocks_next_to_it_cuts_them() {
     // The square first: one face, its side along the ell one edge. The
     // ell's line from its inside corner comes to the middle of that edge,
     // and the ell cannot be cut into quadrangles whose sides are it whole.
+    // It is fitted by cutting: the square is cut in two where the line
+    // comes, and the two are one sheet — as blocked the other way round.
     let mut s = loaded("frame_ell_square.msh");
     s.apply(Command::FrameFieldBlocking { surface: 2 })
         .unwrap_or_else(|e| panic!("{e}"));
-    let e = s
+    let out = s
         .apply(Command::FrameFieldBlocking { surface: 1 })
-        .unwrap_err();
-    assert!(e.to_string().contains("surface 1"), "{e}");
-    assert_eq!(json(s.faces_json()).as_array().unwrap().len(), 1);
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert!(
+        out.message
+            .contains("fitted by cutting: 0 cuts across it, 1 cut into the blocks next to it"),
+        "{}",
+        out.message
+    );
+    assert_eq!(json(s.faces_json()).as_array().unwrap().len(), 5);
+    let meshed = s.apply(Command::Mesh { segments: 4 }).unwrap();
+    assert!(
+        meshed.message.contains("80 quadrangles"),
+        "{}",
+        meshed.message
+    );
+    let q = json(s.quality_json_named("scaled_jacobian,quads"));
+    assert_eq!(q["inverted"], 0, "{q}");
 }
 
 #[test]
@@ -390,4 +405,75 @@ fn a_field_short_of_the_singularities_its_corners_call_for_is_worked_out_finer()
             "4 singularities of three and 0 of five",
         );
     }
+}
+
+/// Blocks the surfaces of `s` in turn, each expected to go through.
+fn block_all(s: &mut Session, surfaces: &[i32]) -> Vec<String> {
+    surfaces
+        .iter()
+        .map(|&surface| {
+            s.apply(Command::FrameFieldBlocking { surface })
+                .unwrap_or_else(|e| panic!("surface {surface}: {e}"))
+                .message
+        })
+        .collect()
+}
+
+/// A double ellipsoid, eight surfaces closed round. Its ends and sides
+/// blocked first — 3, 1, 5 and 8 — the fields of the strips between them,
+/// 2 and 7, cannot be fitted to the points those left on their curves:
+/// two lines in from one side and one from the other cross on the way.
+/// Each strip is blocked as if alone, one quadrangle, and the two are cut
+/// to fit: the strip across at each of their points, theirs through their
+/// faces at each of its. Every curve two blocked surfaces share is then
+/// one row of edges, each the side of a face of each.
+#[test]
+fn a_surface_its_field_cannot_fit_is_fitted_by_cutting() {
+    let mut s = loaded("frame_double_ellipsoid.msh");
+    let said = block_all(&mut s, &[3, 1, 5, 8, 2, 7]);
+    for (surface, message) in [(2, &said[4]), (7, &said[5])] {
+        assert!(
+            message.contains("fitted by cutting"),
+            "surface {surface}: {message}"
+        );
+    }
+    // The faces each edge is a side of.
+    let mut held: std::collections::HashMap<gecko_core::CellId, usize> =
+        std::collections::HashMap::new();
+    for (_, edges) in s.blocking().faces() {
+        for e in edges {
+            *held.entry(e).or_default() += 1;
+        }
+    }
+    assert!(held.values().all(|&n| n <= 2), "an edge with three faces");
+    // The curves both of whose surfaces are blocked.
+    let between = [1, 3, 4, 5, 7, 8, 9, 15];
+    let mut shared = 0;
+    for (edge, _, _, on) in s.blocking().edges() {
+        if let Some(on) = on.filter(|o| o.dim == gecko_geom::CURVE && between.contains(&o.tag)) {
+            assert_eq!(held.get(&edge), Some(&2), "an edge on curve {}", on.tag);
+            shared += 1;
+        }
+    }
+    assert!(shared > 0);
+    s.apply(Command::Mesh { segments: 4 }).unwrap();
+}
+
+/// The last surface of the double ellipsoid closes it, and every cut across
+/// it runs round the body and back into it somewhere else: refused, saying
+/// why both ways failed, and the blocks next to it left as they were.
+#[test]
+fn a_surface_cutting_cannot_fit_leaves_its_neighbours_as_they_were() {
+    let mut s = loaded("frame_double_ellipsoid.msh");
+    block_all(&mut s, &[3, 1, 5, 8, 2, 7, 4]);
+    let before = (s.blocking().faces().count(), s.blocking().edges().count());
+    let e = s
+        .apply(Command::FrameFieldBlocking { surface: 6 })
+        .unwrap_err()
+        .to_string();
+    assert!(e.contains("by cutting failed too"), "{e}");
+    assert_eq!(
+        (s.blocking().faces().count(), s.blocking().edges().count()),
+        before
+    );
 }

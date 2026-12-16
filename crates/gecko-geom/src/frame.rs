@@ -197,6 +197,34 @@ fn dist(a: V, b: V) -> f64 {
     norm(sub(a, b))
 }
 
+/// The point of the segment from `a` to `b` nearest `x`.
+fn closest_on_segment(x: V, a: V, b: V) -> V {
+    let ab = sub(b, a);
+    let t = (dot(sub(x, a), ab) / dot(ab, ab).max(1e-300)).clamp(0.0, 1.0);
+    add(a, mul(ab, t))
+}
+
+/// The point of the triangle `a b c` nearest `x`: inside it, or on the
+/// nearest of its sides.
+fn closest_on_triangle(x: V, a: V, b: V, c: V) -> V {
+    let n = cross(sub(b, a), sub(c, a));
+    let nn = dot(n, n);
+    if nn > 1e-300 {
+        let down = sub(x, mul(n, dot(sub(x, a), n) / nn));
+        let inside = [(a, b), (b, c), (c, a)]
+            .iter()
+            .all(|&(p, q)| dot(cross(sub(q, p), sub(down, p)), n) >= 0.0);
+        if inside {
+            return down;
+        }
+    }
+    [(a, b), (b, c), (c, a)]
+        .iter()
+        .map(|&(p, q)| closest_on_segment(x, p, q))
+        .min_by(|p, q| dist(*p, x).total_cmp(&dist(*q, x)))
+        .unwrap_or(a)
+}
+
 /// A tangent frame: two directions at right angles in a plane, and the
 /// normal to it, `e × f`.
 #[derive(Clone, Copy, Debug)]
@@ -469,6 +497,65 @@ impl Patch {
             }
         }
         out
+    }
+
+    /// The point of the surface's triangles nearest `x`.
+    pub fn closest(&self, x: V) -> V {
+        self.triangles
+            .iter()
+            .map(|t| closest_on_triangle(x, self.nodes[t[0]], self.nodes[t[1]], self.nodes[t[2]]))
+            .min_by(|p, q| dist(*p, x).total_cmp(&dist(*q, x)))
+            .unwrap_or(x)
+    }
+
+    /// The point of the boundary nearest `x`, and the curve it is on.
+    pub fn closest_on_boundary(&self, x: V) -> (V, Option<i32>) {
+        let mut best: Option<(f64, V, Option<i32>)> = None;
+        for ring in &self.loops {
+            for k in 0..ring.len() {
+                let (a, b) = (ring[k], ring[(k + 1) % ring.len()]);
+                let p = closest_on_segment(x, self.nodes[a], self.nodes[b]);
+                let d = dist(p, x);
+                if best.as_ref().is_none_or(|(bd, _, _)| d < *bd) {
+                    best = Some((d, p, self.curve_of.get(&(a, b)).copied()));
+                }
+            }
+        }
+        best.map_or((x, None), |(_, p, c)| (p, c))
+    }
+
+    /// How far along curve `curve` of the boundary the point of it nearest
+    /// `x` is, from one end of the run of the boundary along it; none if
+    /// the boundary does not run along it.
+    pub fn along_curve(&self, curve: i32, x: V) -> Option<f64> {
+        let mut best: Option<(f64, f64)> = None;
+        for ring in &self.loops {
+            let n = ring.len();
+            let on =
+                |k: usize| self.curve_of.get(&(ring[k % n], ring[(k + 1) % n])) == Some(&curve);
+            // Start where a run along the curve starts, so that it is not
+            // cut in two where the ring happens to begin.
+            let Some(start) = (0..n)
+                .find(|&k| on(k) && !on(k + n - 1))
+                .or((0..n).find(|&k| on(k)))
+            else {
+                continue;
+            };
+            let mut length = 0.0;
+            for k in start..start + n {
+                if !on(k) {
+                    break;
+                }
+                let (a, b) = (self.nodes[ring[k % n]], self.nodes[ring[(k + 1) % n]]);
+                let p = closest_on_segment(x, a, b);
+                let d = dist(p, x);
+                if best.is_none_or(|(bd, _)| d < bd) {
+                    best = Some((d, length + dist(a, p)));
+                }
+                length += dist(a, b);
+            }
+        }
+        best.map(|(_, s)| s)
     }
 
     /// The triangle whose middle is nearest `x`.
@@ -1774,6 +1861,122 @@ impl Layout {
 
     pub fn from_field(field: &CrossField) -> Result<Layout, FrameError> {
         Layout::matching(field, &[], &[])
+    }
+
+    /// The sides of the quadrangles along the boundary: their two points,
+    /// as the quadrangle goes round, and the curves they run along.
+    pub fn boundary_sides(&self) -> Vec<(usize, usize, Vec<i32>)> {
+        let mut out = Vec::new();
+        for (q, sides) in self.quads.iter().zip(&self.sides) {
+            for k in 0..4 {
+                if let SideOn::Curves(curves) = &sides[k] {
+                    out.push((q[k], q[(k + 1) % 4], curves.clone()));
+                }
+            }
+        }
+        out
+    }
+
+    /// Cut the layout across the row of quadrangles that starts at the side
+    /// from point `a` to point `b` on the boundary, at `at` on that side: each
+    /// quadrangle of the row in two, at the same share of the way along each
+    /// side crossed, as a sheet of blocks is cut. The new points inside are
+    /// put on the surface, the one at the far end on its boundary. The
+    /// point at `at` and the one at the far end, by their numbers.
+    pub fn cut(
+        &mut self,
+        field: &CrossField,
+        a: usize,
+        b: usize,
+        at: V,
+    ) -> Result<(usize, usize), FrameError> {
+        let p = &field.patch;
+        let refused = |why: &str| FrameError::Unmatched {
+            surface: p.surface,
+            detail: why.to_string(),
+        };
+        let holders = |quads: &[[usize; 4]], x: usize, y: usize| -> Vec<(usize, usize)> {
+            let mut out = Vec::new();
+            for (i, q) in quads.iter().enumerate() {
+                for k in 0..4 {
+                    let (u, v) = (q[k], q[(k + 1) % 4]);
+                    if (u, v) == (x, y) || (u, v) == (y, x) {
+                        out.push((i, k));
+                    }
+                }
+            }
+            out
+        };
+        let (mut quad, mut side) = match holders(&self.quads, a, b)[..] {
+            [only] => only,
+            _ => return Err(refused("the side to cut from is not on the boundary")),
+        };
+        let push = |layout: &mut Layout, at: V, on: PointOn| -> usize {
+            layout.points.push(at);
+            layout.on.push(on);
+            layout.fixed.push(None);
+            layout.points.len() - 1
+        };
+        let on_boundary = |x: V| -> (V, PointOn) {
+            let (q, curve) = p.closest_on_boundary(x);
+            (q, curve.map_or(PointOn::Surface, PointOn::Curve))
+        };
+        let start = push(self, at, on_boundary(at).1);
+        let mut entry = start;
+        let mut done: HashSet<usize> = HashSet::new();
+        let mut drawn = vec![at];
+        loop {
+            if !done.insert(quad) {
+                return Err(refused("the row of quadrangles to cut crosses itself"));
+            }
+            let q = self.quads[quad];
+            let sides = self.sides[quad].clone();
+            // From here on, the quadrangle as A B C D, entered on A B.
+            let r = |k: usize| q[(side + k) % 4];
+            let s = |k: usize| sides[(side + k) % 4].clone();
+            let (pa, pb, pc, pd) = (r(0), r(1), r(2), r(3));
+            let share = {
+                let (u, v) = (
+                    dist(self.points[entry], self.points[pa]),
+                    dist(self.points[entry], self.points[pb]),
+                );
+                u / (u + v).max(1e-300)
+            };
+            let across = add(
+                self.points[pc],
+                mul(sub(self.points[pd], self.points[pc]), 1.0 - share),
+            );
+            let next = holders(&self.quads, pc, pd)
+                .into_iter()
+                .find(|&(i, _)| i != quad);
+            let exit = match next {
+                Some(_) => push(self, p.closest(across), PointOn::Surface),
+                None => {
+                    let (x, on) = on_boundary(across);
+                    push(self, x, on)
+                }
+            };
+            drawn.push(self.points[exit]);
+            self.quads[quad] = [pa, entry, exit, pd];
+            self.sides[quad] = [s(0), SideOn::Surface, s(2), s(3)];
+            self.quads.push([entry, pb, pc, exit]);
+            self.sides.push([s(0), s(1), s(2), SideOn::Surface]);
+            match next {
+                None => {
+                    self.drawn.push(drawn);
+                    return Ok((start, exit));
+                }
+                Some((i, k)) => {
+                    // Its side from D to C, as it goes round: entered there.
+                    if self.quads[i][k] != pd {
+                        return Err(refused("the row of quadrangles to cut is not wound alike"));
+                    }
+                    quad = i;
+                    side = k;
+                    entry = exit;
+                }
+            }
+        }
     }
 
     /// As [`Layout::from_field`], to match the blocks already laid next to

@@ -3,6 +3,18 @@
 Versions are what a reader can download, and this is what they get. Dates are
 the day a tag was cut.
 
+## Unreleased
+
+- **A surface whose cross field cannot fit the blocks next to it is
+  fitted by cutting**: blocked as if they were not there, then its faces
+  and theirs cut across, sheet by sheet, where the other has a point on a
+  curve they share — a point close to one of theirs slid onto it — until
+  both sides match. The strips of a double ellipsoid between its blocked
+  ends and sides, refused before, are blocked; an L blocked after the
+  square next to it cuts the square in two, as blocking it first would.
+- **A cut through a row of loose faces that crosses itself** cuts the face
+  it crosses twice into four, rather than being refused.
+
 ## 0.4.1
 
 - **Cross-field blocking where two singularities are joined, on coarse

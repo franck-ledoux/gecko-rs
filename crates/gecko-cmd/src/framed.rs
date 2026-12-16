@@ -10,7 +10,28 @@ use gecko_core::CellId;
 use gecko_geom::frame::{CrossField, Layout, PointOn, SideOn};
 use gecko_geom::{Composites, CORNER, CURVE, SURFACE};
 
-use crate::{overlays, On, Outcome, Session, SessionError};
+use crate::{overlays, Command, On, Outcome, Session, SessionError};
+
+/// On a curve a surface shares with blocks already there, a point of its
+/// own layout and one of theirs paired in order along it, no further apart
+/// than this share of the gap from either to the next point of its own
+/// side: the layout's point slides along the curve onto theirs, rather than
+/// a thin row of quadrangles being cut between the two.
+const SNAP: f64 = 0.25;
+
+/// The most cuts fitting a surface by cutting may make, each way on
+/// average: a cut round a closed body can come back and call for another.
+const MOST_CUTS: usize = 32;
+
+fn apart(a: [f64; 3], b: [f64; 3]) -> f64 {
+    ((a[0] - b[0]).powi(2) + (a[1] - b[1]).powi(2) + (a[2] - b[2]).powi(2)).sqrt()
+}
+
+/// How much longer the way from `a` to `b` is through `x` than straight:
+/// nothing for a point on the segment.
+fn detour(x: [f64; 3], a: [f64; 3], b: [f64; 3]) -> f64 {
+    apart(a, x) + apart(x, b) - apart(a, b)
+}
 
 /// A singularity of three, drawn in this; of five, in the other.
 const THREE: [u8; 3] = [215, 60, 50];
@@ -45,6 +66,8 @@ struct Along {
     nodes: Vec<CellId>,
     at: Vec<[f64; 3]>,
     joined: Vec<(usize, usize, Vec<i32>)>,
+    /// The edge each of `joined` is.
+    edge_of: Vec<CellId>,
     edges: HashSet<CellId>,
 }
 
@@ -54,6 +77,7 @@ impl Session {
             nodes: Vec::new(),
             at: Vec::new(),
             joined: Vec::new(),
+            edge_of: Vec::new(),
             edges: HashSet::new(),
         };
         let mut index: HashMap<CellId, usize> = HashMap::new();
@@ -84,6 +108,7 @@ impl Session {
             };
             if let (Some(i), Some(j)) = (place(a, &mut along), place(b, &mut along)) {
                 along.joined.push((i, j, members));
+                along.edge_of.push(edge);
                 along.edges.insert(edge);
             }
         }
@@ -119,6 +144,232 @@ impl Session {
         (layout, along)
     }
 
+    /// The layout of a surface its field cannot fit to the blocks already
+    /// along it: its own, as if they were not there, and both cut to
+    /// match. Each point of theirs on the boundary its layout has not cuts
+    /// the layout across, as a sheet is cut, from there to the far side;
+    /// each point of the layout's they have not cuts theirs, through
+    /// whatever is joined to them. One close to the other is slid onto it
+    /// rather than cut. Cut by cut, until the two have the same points:
+    /// the layout, the blocks along it then, and how many cuts each way.
+    fn fitted_by_cutting(
+        &mut self,
+        field: &CrossField,
+    ) -> Result<(Layout, Along, usize, usize), String> {
+        let curves = field.patch.curves();
+        let mut layout = Layout::from_field(field).map_err(|e| e.to_string())?;
+        let near = 1e-6 * field.patch.span;
+        let (mut own, mut theirs) = (0, 0);
+        loop {
+            let along = self.laid_along(&curves);
+            let shared: HashSet<i32> = along
+                .joined
+                .iter()
+                .flat_map(|(_, _, m)| m.iter().copied())
+                .collect();
+            // The layout's points on the boundary they share: on a curve of
+            // it, or a corner on one of their nodes or sides.
+            let mine: Vec<usize> = (0..layout.points.len())
+                .filter(|&k| {
+                    let x = layout.points[k];
+                    match &layout.on[k] {
+                        PointOn::Curve(c) => shared.contains(c),
+                        PointOn::Corner(_) => {
+                            along.at.iter().any(|y| apart(*y, x) < near)
+                                || along.joined.iter().any(|&(i, j, _)| {
+                                    detour(x, along.at[i], along.at[j])
+                                        < 1e-3 * apart(along.at[i], along.at[j])
+                                })
+                        }
+                        PointOn::Surface => false,
+                    }
+                })
+                .collect();
+            // On each curve they share, the two sides' points paired in
+            // order along it: a pair no further apart than SNAP of the gap
+            // to either side's next point slides the layout's onto theirs;
+            // the rest are cut. Corners are paired only where they are the
+            // same point.
+            let mut matched_mine: HashMap<usize, usize> = HashMap::new();
+            let mut matched_theirs: HashSet<usize> = HashSet::new();
+            for &k in &mine {
+                if let Some(n) = along
+                    .at
+                    .iter()
+                    .position(|y| apart(*y, layout.points[k]) < near)
+                {
+                    if matched_theirs.insert(n) {
+                        matched_mine.insert(k, n);
+                    }
+                }
+            }
+            let mut on_curve: HashMap<usize, i32> = HashMap::new();
+            for (&(i, j, ref members), _) in along.joined.iter().zip(&along.edge_of) {
+                if let [c] = members[..] {
+                    on_curve.entry(i).or_insert(c);
+                    on_curve.entry(j).or_insert(c);
+                }
+            }
+            for &c in &shared {
+                let place = |x: [f64; 3]| field.patch.along_curve(c, x);
+                let mut a: Vec<(f64, usize)> = mine
+                    .iter()
+                    .filter(|k| {
+                        !matched_mine.contains_key(k) && layout.on[**k] == PointOn::Curve(c)
+                    })
+                    .filter_map(|&k| place(layout.points[k]).map(|s| (s, k)))
+                    .collect();
+                let mut b: Vec<(f64, usize)> = (0..along.at.len())
+                    .filter(|n| !matched_theirs.contains(n) && on_curve.get(n) == Some(&c))
+                    .filter_map(|n| place(along.at[n]).map(|s| (s, n)))
+                    .collect();
+                a.sort_by(|x, y| x.0.total_cmp(&y.0));
+                b.sort_by(|x, y| x.0.total_cmp(&y.0));
+                // How far each may slide: SNAP of the gap to the next point
+                // of its own side along the curve — paired or not — or to
+                // the curve's ends, which are theirs.
+                let theirs_along: Vec<f64> = (0..along.at.len())
+                    .filter(|n| on_curve.get(n) == Some(&c))
+                    .filter_map(|n| place(along.at[n]))
+                    .collect();
+                let ends = theirs_along
+                    .iter()
+                    .fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), s| {
+                        (lo.min(*s), hi.max(*s))
+                    });
+                let mut mine_along: Vec<f64> = (0..layout.points.len())
+                    .filter(|&k| layout.on[k] == PointOn::Curve(c))
+                    .filter_map(|k| place(layout.points[k]))
+                    .collect();
+                mine_along.extend([ends.0, ends.1]);
+                let room = |fence: &[f64], s: f64| -> f64 {
+                    fence
+                        .iter()
+                        .map(|f| (f - s).abs())
+                        .filter(|d| *d > 1e-12)
+                        .fold(f64::INFINITY, f64::min)
+                };
+                let gap_a: Vec<f64> = a.iter().map(|x| room(&mine_along, x.0)).collect();
+                let gap_b: Vec<f64> = b.iter().map(|x| room(&theirs_along, x.0)).collect();
+                // Aligned as two sequences: a pair costs how far apart they
+                // are over how far they may be, a point left alone one cut.
+                let (m, n) = (a.len(), b.len());
+                let mut cost = vec![vec![0.0f64; n + 1]; m + 1];
+                for i in 0..=m {
+                    for j in 0..=n {
+                        if i == 0 || j == 0 {
+                            cost[i][j] = (i + j) as f64;
+                            continue;
+                        }
+                        let mut best = (cost[i - 1][j] + 1.0).min(cost[i][j - 1] + 1.0);
+                        let d = (a[i - 1].0 - b[j - 1].0).abs();
+                        let may = SNAP * gap_a[i - 1].min(gap_b[j - 1]);
+                        if d < may {
+                            best = best.min(cost[i - 1][j - 1] + d / may);
+                        }
+                        cost[i][j] = best;
+                    }
+                }
+                let (mut i, mut j) = (m, n);
+                while i > 0 && j > 0 {
+                    let d = (a[i - 1].0 - b[j - 1].0).abs();
+                    let may = SNAP * gap_a[i - 1].min(gap_b[j - 1]);
+                    if d < may && (cost[i][j] - (cost[i - 1][j - 1] + d / may)).abs() < 1e-12 {
+                        let (k, t) = (a[i - 1].1, b[j - 1].1);
+                        matched_mine.insert(k, t);
+                        matched_theirs.insert(t);
+                        layout.points[k] = along.at[t];
+                        i -= 1;
+                        j -= 1;
+                    } else if (cost[i][j] - (cost[i - 1][j] + 1.0)).abs() < 1e-12 {
+                        i -= 1;
+                    } else {
+                        j -= 1;
+                    }
+                }
+            }
+            if own + theirs >= 2 * MOST_CUTS {
+                return Err(format!(
+                    "fitting it by cutting took more than {} cuts",
+                    2 * MOST_CUTS
+                ));
+            }
+            // A point of theirs the layout has not: the layout cut there.
+            if let Some(n) = (0..along.at.len()).find(|n| !matched_theirs.contains(n)) {
+                let x = along.at[n];
+                let side = layout
+                    .boundary_sides()
+                    .into_iter()
+                    .filter(|(_, _, c)| c.iter().any(|c| shared.contains(c)))
+                    .min_by(|p, q| {
+                        detour(x, layout.points[p.0], layout.points[p.1]).total_cmp(&detour(
+                            x,
+                            layout.points[q.0],
+                            layout.points[q.1],
+                        ))
+                    })
+                    .ok_or("no side of its layout runs along the blocks next to it")?;
+                layout
+                    .cut(field, side.0, side.1, x)
+                    .map_err(|e| e.to_string())?;
+                own += 1;
+                continue;
+            }
+            // A point of the layout's they have not: theirs cut there.
+            if let Some(&k) = mine.iter().find(|k| !matched_mine.contains_key(k)) {
+                let x = layout.points[k];
+                let j = (0..along.joined.len())
+                    .min_by(|&p, &q| {
+                        let (a, b) = (along.joined[p].0, along.joined[p].1);
+                        let (c, d) = (along.joined[q].0, along.joined[q].1);
+                        detour(x, along.at[a], along.at[b]).total_cmp(&detour(
+                            x,
+                            along.at[c],
+                            along.at[d],
+                        ))
+                    })
+                    .ok_or("no side of the blocks next to it to cut")?;
+                let edge = along.edge_of[j];
+                // The cut's parameter runs the way the sheet says.
+                let sheet = self
+                    .blocking
+                    .sheet_through(edge)
+                    .map_err(|e| e.to_string())?;
+                let first = sheet
+                    .iter()
+                    .find(|s| s.edge == edge)
+                    .ok_or("the side to cut is not in its own sheet")?;
+                let (from, to) = (
+                    self.blocking.position(first.from).unwrap_or(x),
+                    self.blocking.position(first.to).unwrap_or(x),
+                );
+                let at = apart(x, from) / (apart(x, from) + apart(x, to)).max(f64::MIN_POSITIVE);
+                let raw = edge.get().ok_or("the side to cut has no name")?;
+                self.run(Command::SplitSheet {
+                    edge: raw,
+                    at: at.clamp(1e-3, 1.0 - 1e-3),
+                })
+                .map_err(|e| e.to_string())?;
+                theirs += 1;
+                // The node the cut made is the layout's point: it was put
+                // on the curve, a little off the straight side it cut.
+                let after = self.laid_along(&curves);
+                if let Some(y) = after
+                    .at
+                    .iter()
+                    .min_by(|p, q| apart(**p, x).total_cmp(&apart(**q, x)))
+                {
+                    layout.points[k] = *y;
+                }
+                continue;
+            }
+            for (k, n) in matched_mine {
+                layout.fixed[k] = Some(n);
+            }
+            return Ok((layout, along, own, theirs));
+        }
+    }
+
     /// See [`Command::FrameFieldBlocking`](crate::Command::FrameFieldBlocking).
     pub(crate) fn frame_field_blocking(&mut self, surface: i32) -> Result<Outcome, SessionError> {
         // A surface merged into another is blocked as the whole of it.
@@ -126,7 +377,20 @@ impl Session {
         let geometry = self.geometry.as_deref().ok_or(SessionError::NoGeometry)?;
         let field = self.cross_field_of(geometry, surface)?;
         let (layout, along) = self.matched_layout(&field);
-        let layout = layout.map_err(SessionError::BadCommand)?;
+        // Where the field cannot be fitted to the blocks next to it, the
+        // surface's own layout and theirs are cut to fit each other.
+        let (layout, along, cuts) = match layout {
+            Ok(layout) => (layout, along, None),
+            Err(why) if along.joined.is_empty() => return Err(SessionError::BadCommand(why)),
+            Err(why) => match self.fitted_by_cutting(&field) {
+                Ok((layout, along, own, theirs)) => (layout, along, Some((own, theirs))),
+                Err(also) => {
+                    return Err(SessionError::BadCommand(format!(
+                        "{why}; fitting it to the blocks next to it by cutting failed too: {also}"
+                    )))
+                }
+            },
+        };
         // The nodes already there: the blocks' along the boundary, and any
         // on a corner the layout has a point on.
         let mut on_corner: HashMap<i32, CellId> = HashMap::new();
@@ -234,7 +498,15 @@ impl Session {
                 } else {
                     String::new()
                 },
-            ),
+            ) + &match cuts {
+                Some((own, theirs)) => format!(
+                    "; its field did not fit them, so it was fitted by cutting: {own} cut{} \
+                     across it, {theirs} cut{} into the blocks next to it",
+                    plural(own),
+                    plural(theirs),
+                ),
+                None => String::new(),
+            },
             view_changed: true,
         })
     }

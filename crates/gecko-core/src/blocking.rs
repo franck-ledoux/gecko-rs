@@ -164,9 +164,10 @@ struct Known {
     by_quad: HashMap<[NodeId; 4], FaceId>,
 }
 
-/// What a cut makes of one face: the two halves as node quads, the edge it
-/// laid across the whole, and what the whole was classified on.
-type Halved = ([[NodeId; 4]; 2], [NodeId; 2], Option<On>);
+/// What a cut makes of one face: the pieces as node quads — two halves, or
+/// four quarters where it crosses the face twice — the edges it laid
+/// across the whole, and what the whole was classified on.
+type Halved = (Vec<[NodeId; 4]>, Vec<[NodeId; 2]>, Option<On>);
 
 /// One face a pillow draws in: the face, the block drawing it, the four
 /// corners as that block winds them, the way in, and how far.
@@ -3639,6 +3640,46 @@ impl Blocking {
             if crossed.is_empty() {
                 continue;
             }
+            let loose_face = face.sides.iter().all(|side| side.is_none());
+            // A loose face the sheet crosses twice, once each way — a chord
+            // of quadrangles that crosses itself, as one round a closed
+            // surface can: cut into four, round a node where the two cuts
+            // cross. A block crossed so has no such answer.
+            if crossed.len() == 4 && loose_face {
+                let m = [0, 1, 2, 3].map(|k| cut[&face.edges[k]]);
+                let at = m
+                    .iter()
+                    .map(|n| self.nodes.get(*n).expect("live").at)
+                    .fold([0.0; 3], |s, p| {
+                        [s[0] + p[0] / 4.0, s[1] + p[1] / 4.0, s[2] + p[2] / 4.0]
+                    });
+                let born = self.nodes.handed_out();
+                let centre = self.nodes.insert(Node {
+                    at,
+                    on: face.on,
+                    frozen: false,
+                    born,
+                });
+                made.push(centre);
+                let n = face.nodes;
+                sheets.push((
+                    vec![
+                        [n[0], m[0], centre, m[3]],
+                        [m[0], n[1], m[1], centre],
+                        [centre, m[1], n[2], m[2]],
+                        [m[3], centre, m[2], n[3]],
+                    ],
+                    vec![
+                        [m[0], centre],
+                        [centre, m[2]],
+                        [m[1], centre],
+                        [centre, m[3]],
+                    ],
+                    face.on,
+                ));
+                loose.push(id);
+                continue;
+            }
             let [first, second] = crossed[..] else {
                 return Err(BlockingError::BrokenSheet(edge));
             };
@@ -3653,18 +3694,18 @@ impl Blocking {
             let (p, q) = (cut[&face.edges[first]], cut[&face.edges[second]]);
             let (a, b) = (first, second);
             sheets.push((
-                [
+                vec![
                     [face.nodes[a], p, q, face.nodes[(b + 1) % 4]],
                     [p, face.nodes[(a + 1) % 4], face.nodes[b], q],
                 ],
-                [p, q],
+                vec![[p, q]],
                 face.on,
             ));
             // A face of a block is cut by cutting the block; a face of a
             // patch has no block to cut, and cutting it in two **is** the
             // whole of the job. In two dimensions the cut is finished when
             // the faces are.
-            if face.sides.iter().all(|side| side.is_none()) {
+            if loose_face {
                 loose.push(id);
             }
         }
@@ -3727,16 +3768,18 @@ impl Blocking {
         // are both on the rim, so the settling asked afterwards would put
         // it on the rim: the boundary of a cell says which entities it
         // could be on and never which one it is.
-        for (pair, middle, on) in &sheets {
-            for nodes in pair {
+        for (pieces, middles, on) in &sheets {
+            for nodes in pieces {
                 let id = self.face_on(*nodes, &mut known);
                 self.faces.get_mut(id).expect("found or made").on = *on;
             }
             if on.is_none() {
                 continue;
             }
-            let across = self.edge_on(middle[0], middle[1], &mut known, (*on, 0));
-            self.edges.get_mut(across).expect("found or made").on = *on;
+            for middle in middles {
+                let across = self.edge_on(middle[0], middle[1], &mut known, (*on, 0));
+                self.edges.get_mut(across).expect("found or made").on = *on;
+            }
         }
 
         self.forget();

@@ -251,34 +251,71 @@ surfaces meet a third — is a corner of a face even where this surface's
 boundary runs on straight through it: blocks of the other two will end
 there. A line ending close to one is taken to it.
 
-**The order counts.** Fitting can add points to a surface, never take
-them away from one already blocked. Block first the surfaces whose fields
-have most to say — singularities, holes, inside corners — and the plain
-ones after: a rectangle can be cut wherever its neighbours are, but a
-plate with a hole cannot do without the points its own field needs. When a
-surface cannot fit, it is refused, with why, and nothing changes: undo the
-one next to it and block them the other way round. Bending lines to fit
-can leave a face a little out of square: `gecko.smooth_mesh` after
-meshing straightens it.
+**Fitting by cutting.** Where the field cannot fit — two lines sent in
+from opposite sides cross on the way, or a line comes to the middle of a
+side of theirs — the surface is blocked as if the blocks next to it were
+not there, and the two are cut to fit each other:
+
+- each point of theirs on the boundary its own faces have not cuts its
+  faces across, as a sheet is cut ([Cutting a patch](#cutting-a-patch)),
+  from there to the far side;
+- each point of its own they have not cuts theirs, through every face
+  joined to them, as far as the cut goes;
+- on each curve they share, the two sides' points are paired in order
+  along it, and a point of its own a quarter of the gap to the next one
+  from one of theirs slides onto it rather than a thin row being cut
+  between the two.
+
+Cut by cut, until both sides of every curve they share have the same
+points; then its faces are laid on theirs. The status line says how many
+cuts went each way.
+
+```lua
+gecko.load_geometry("ell_and_square.msh")
+gecko.frame_field_blocking(2)   -- the square: one face
+gecko.frame_field_blocking(1)   -- the L: its line comes to the middle of the square's side
+-- '... its field did not fit them, so it was fitted by cutting: 0 cuts
+--  across it, 1 cut into the blocks next to it'
+```
+
+A cut that crosses a row of faces twice — round a closed body it can —
+cuts the face it crosses twice into four.
+
+**The order counts, less.** Fitting by cutting makes the order matter
+less, but the order still picks how many cuts there are: block first the
+surfaces whose fields have most to say — singularities, holes, inside
+corners — and the plain ones after. When a surface cannot be fitted
+either way, it is refused, saying why both ways, and nothing changes.
+Bending lines to fit can leave a face a little out of square:
+`gecko.smooth_mesh` after meshing straightens it.
 
 What it does not do yet:
+
+- **The last surface of a closed body.** Every cut across the surface
+  that closes a body runs round it and comes back into the surface
+  somewhere else, and the cuts need not end: after 64 it is refused. The
+  last strip of a double ellipsoid is the case.
 
 - **Sharp corners on coarse triangles.** A corner sharper than 45° is
   the corner of one face, but only where a few triangles reach into it:
   within one or two, the field cannot turn there, and the face it makes
   has three corners — refused, and said. Thin slivers between other
   surfaces, meshed coarsely, are where this happens.
+
 - **A field with the right singularities in the wrong places.** The
   count is checked, not where they are: a singularity of five where the
   lines from it cannot reach the boundary cleanly — surface 36 of an
   aircraft — is refused, and said. A rounded corner in a face can also
   leave a cell turned inside out at it, once meshed: `gecko.quality` says
   so.
+
 - **Lines that wind round.** A line that never reaches the boundary or a
   singularity — going round a cylinder — is refused, and said.
+
 - **One surface at a time.** Blocks next to it are fitted, not changed: a
   side of theirs a line of this surface's field must cut through is not
   split.
+
 - **All of a line, to the boundary.** As GMDS's original builder, every
   line is followed to its end, so a singularity's line cuts the surface all
   the way across, and a surface with many can come out as many thin faces.
