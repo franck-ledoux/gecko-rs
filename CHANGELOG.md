@@ -3,7 +3,7 @@
 Versions are what a reader can download, and this is what they get. Dates are
 the day a tag was cut.
 
-## Unreleased
+## 0.4.2
 
 - **A surface whose cross field cannot fit the blocks next to it is
   fitted by cutting**: blocked as if they were not there, then its faces
