@@ -326,20 +326,21 @@ fn a_corner_sharper_than_45_degrees_holds_one_quadrangle() {
 /// across, with a corner of 32°, one of 69° and one of 141°. Blocked, and
 /// meshed, with no cell turned inside out.
 fn blocks_into(name: &str, faces: &str) {
+    blocks_surface(name, 21, faces, "2 singularities of three and 0 of five");
+}
+
+/// Blocks `surface` of `name` along its cross field into `faces`, with
+/// `singular` singularities, and meshes it with no cell turned inside out.
+fn blocks_surface(name: &str, surface: i32, faces: &str, singular: &str) {
     let mut s = loaded(name);
     let out = s
-        .apply(Command::FrameFieldBlocking { surface: 21 })
-        .unwrap_or_else(|e| panic!("{e}"));
-    assert!(out.message.contains(faces), "{}", out.message);
-    assert!(
-        out.message
-            .contains("2 singularities of three and 0 of five"),
-        "{}",
-        out.message
-    );
+        .apply(Command::FrameFieldBlocking { surface })
+        .unwrap_or_else(|e| panic!("{name}: {e}"));
+    assert!(out.message.contains(faces), "{name}: {}", out.message);
+    assert!(out.message.contains(singular), "{name}: {}", out.message);
     s.apply(Command::Mesh { segments: 4 }).unwrap();
     let q = json(s.quality_json_named("scaled_jacobian,quads"));
-    assert_eq!(q["inverted"], 0, "{q}");
+    assert_eq!(q["inverted"], 0, "{name}: {q}");
 }
 
 #[test]
@@ -359,4 +360,34 @@ fn a_corner_the_field_takes_for_flat_is_no_corner_of_a_region() {
     // field turns nowhere there and sends no line out; counted a corner of
     // the region round it all the same, that region had five.
     blocks_into("frame_prime21_alone.msh", "4 faces");
+}
+
+/// The end of a hull, flat, its two tips rounded off: a lens 600 units
+/// across. On the coarse triangles a tip turns 42° at its node, on the
+/// fine ones 18°, and both times within 45° of flat; over a twentieth of
+/// the surface round it, it turns as a corner of 85° and of 107°. Taken
+/// for flat, the field had a singularity at each tip, and more on the
+/// fine triangles: regions of three corners on the coarse ones, of twelve
+/// on the fine. Each tip a corner, rounded off, both block alike.
+#[test]
+fn a_corner_rounded_off_is_a_corner_however_finely_it_is_cut() {
+    for name in ["frame_hytrv1_coarse.msh", "frame_hytrv1_fine.msh"] {
+        blocks_surface(name, 1, "7 faces", "2 singularities of three and 0 of five");
+    }
+}
+
+/// The nose of the hull: a dome on an ellipse 80 units by 40, its boundary
+/// smooth, so the field has four singularities of three. On 76 triangles
+/// it found three, and the regions round them did not close; on those
+/// cut in four it finds the four, as on the finer triangles of the model.
+#[test]
+fn a_field_short_of_the_singularities_its_corners_call_for_is_worked_out_finer() {
+    for name in ["frame_hytrv3_coarse.msh", "frame_hytrv3_fine.msh"] {
+        blocks_surface(
+            name,
+            3,
+            "10 faces",
+            "4 singularities of three and 0 of five",
+        );
+    }
 }

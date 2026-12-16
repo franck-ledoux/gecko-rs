@@ -177,6 +177,23 @@ whose triangles are coarse for it — the corner within a few of them — the
 lines may still not cut it into quadrangles, and it is refused, as
 before.
 
+**Corners rounded off.** Whether a corner turns is judged over a stretch
+of the boundary round it a twentieth of the surface across (the square
+root of its area), not at its one node. The tip of a hull rounded off
+over a few triangles turns 42° at its node on coarse triangles and 18° on
+fine ones, both within 45° of flat; over that stretch it turns as a
+corner of 85° or 107°, and is a corner, of one face, however finely it is
+cut. The field turns there as round a sharp corner, where the boundary
+rounds. A corner sharp at its node is judged at its node, as before.
+
+**The same field on finer triangles.** The field is smoothed over a
+length of the shape — 7% of it across — not of its triangles, so cutting
+them finer does not change it. Its singularities are counted against
+those its corners call for: four less one for each right angle on a disk.
+Short — a dome on 76 triangles, with three of the four it needs — the
+field is worked out again on its triangles each cut in four, twice at
+most, and the finer one taken if it has them.
+
 **Merged surfaces.** A surface merged from several
 ([merging](geometry.md#merging-pieces-of-it)) is blocked as one: the field runs over all its
 pieces, across the curves between them, and the faces are on the merged
@@ -193,7 +210,9 @@ there are and how many quadrangles the lines make, or why they make none.
 Showing it changes nothing: it is not a step of undo, and not in the
 script.
 
-**How the field is made.** Fixed along the boundary, and inside the
+**How the field is made** — in more depth, with the choices behind it and
+where they come from, in [The cross field: how, and
+why](cross-field.md). Fixed along the boundary, and inside the
 smoothest one there is — GMDS's Laplace solve — then pulled towards a
 cross of the same strength everywhere, a short diffusion and a
 renormalisation over and over: a bare Laplace solve puts all four
@@ -249,12 +268,12 @@ What it does not do yet:
   within one or two, the field cannot turn there, and the face it makes
   has three corners — refused, and said. Thin slivers between other
   surfaces, meshed coarsely, are where this happens.
-- **A field with too few singularities.** A corner near 135° is
-  between flat and a right angle, and the field decides which by how its
-  triangles fall: refined, the same surface can come out with one
-  singularity where it needs two, and no lines can then cut it into
-  quadrangles — refused, and said. Its triangles a little coarser or
-  finer, it may go through.
+- **A field with the right singularities in the wrong places.** The
+  count is checked, not where they are: a singularity of five where the
+  lines from it cannot reach the boundary cleanly — surface 36 of an
+  aircraft — is refused, and said. A rounded corner in a face can also
+  leave a cell turned inside out at it, once meshed: `gecko.quality` says
+  so.
 - **Lines that wind round.** A line that never reaches the boundary or a
   singularity — going round a cylinder — is refused, and said.
 - **One surface at a time.** Blocks next to it are fitted, not changed: a

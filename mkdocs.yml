@@ -59,6 +59,7 @@ nav:
       - Classification: user-guide/classification.md
       - Joining and removing blocks: user-guide/gluing.md
       - Faces on their own: user-guide/faces.md
+      - "The cross field: how, and why": user-guide/cross-field.md
       - Sheets: user-guide/sheets.md
       - Chords: user-guide/chords.md
       - Pillowing: user-guide/pillowing.md

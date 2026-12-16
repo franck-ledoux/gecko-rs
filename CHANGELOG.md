@@ -12,9 +12,27 @@ the day a tag was cut.
   back out beside it and cross it: regions of three and five corners, and
   the surface refused. Surface 21 of an aircraft, 422 triangles a thousand
   units across, is now 13 faces.
+
 - **A boundary corner within 45° of flat is no corner of a region**: the
   field sends no line from it, and the regions now agree. A corner of 141°
   counted as one gave the region round it five.
+
+- **Cross-field blocking that does not depend on how finely the surface
+  is cut**:
+
+  - a corner rounded off over a few triangles is a corner, judged over a
+    stretch of the boundary a twentieth of the surface across, not at its
+    node. The tips of a hull's flat end, 42° off flat at their node on
+    coarse triangles and 18° on fine ones, were taken for flat, and the
+    end refused at both; it is now 7 faces at both.
+  - the field is smoothed over a length of the shape, 7% of it across, not
+    of its triangles.
+  - a field without the singularities its corners call for is worked out
+    again on its triangles cut in four, twice at most. The nose of the
+    hull, a dome on 76 triangles, had three of its four singularities; it
+    is now 10 faces, as on finer triangles.
+
+  Of an aircraft's 108 surfaces, 85 are blocked, up from 83.
 
 ## 0.4.0
 

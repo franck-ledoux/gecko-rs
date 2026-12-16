@@ -14,7 +14,11 @@
 //!    GMDS's `laplace_solve`. On
 //!    a curved surface two nodes' frames are not in the same plane, and a
 //!    cross is carried from one to the other turned by the angle between
-//!    their frames, measured along the edge between them.
+//!    their frames, measured along the edge between them. A corner rounded
+//!    off over a few triangles turns the field as a sharp one does, and
+//!    lengths are of the shape, not of its triangles; a field without the
+//!    singularities its corners call for is worked out again on its
+//!    triangles cut finer.
 //! 2. **Singularities** ([`CrossField::singularities`]): the triangles the
 //!    field turns a quarter of a turn round. One turning the way round its
 //!    triangle does is a point three quadrangles meet at; the other way,
@@ -44,6 +48,23 @@ use crate::model::Geometry;
 /// How far along each side of a corner sharper than 45° the crosses on the
 /// boundary turn the long way round it: this share of the shorter side.
 const SHARP_STRETCH: f64 = 0.25;
+
+/// The stretch of boundary on each side of a corner its turn is measured
+/// over, as a share of the surface's own length — the square root of its
+/// area. A corner rounded off over a few triangles turns as a sharp one
+/// does over that stretch, however finely the rounding is cut.
+const WINDOW: f64 = 0.05;
+
+/// The length the field is smoothed over while it is pulled to length one,
+/// as a share of the surface's own length: a length of the shape, not of
+/// its triangles, so that cutting them finer does not change the field.
+const SMOOTHING: f64 = 0.07;
+
+/// How many times the triangles may be cut in four, each into four, when
+/// the field has not the singularities the corners call for, and the
+/// most triangles that is done to.
+const REFINEMENTS: usize = 2;
+const MOST_TO_REFINE: usize = 100_000;
 
 /// Why a surface could not be given a layout.
 #[derive(Debug, thiserror::Error, PartialEq)]
@@ -245,8 +266,12 @@ pub struct Patch {
     /// Those of them a curve off the surface meets: where another surface's
     /// boundary comes to this one's, and blocks of its will end.
     junctions: HashSet<usize>,
+    /// The curves leaving the surface, each from a node of it.
+    leaving: Vec<(i32, usize)>,
     /// The mean side of a triangle: what lengths are measured against.
     pub size: f64,
+    /// The surface's own length: the square root of its area.
+    pub span: f64,
 }
 
 impl Patch {
@@ -259,18 +284,128 @@ impl Patch {
     }
 
     /// Whether the boundary really turns at node `k` of loop `l`: a corner
-    /// of the model, not within 45° of straight on.
+    /// of the model, not within 45° of straight on there, or over the
+    /// stretch of boundary round it — see [`WINDOW`].
     fn turns(&self, l: usize, k: usize) -> bool {
+        self.corner_of.contains_key(&self.loops[l][k])
+            && (self.node_turn(l, k).abs() >= PI / 4.0 || (self.angle(l, k) - PI).abs() >= PI / 4.0)
+    }
+
+    /// How many quadrangles meet at corner `k` of loop `l`: its angle
+    /// over quarter turns, at least one — the angle at the node, or, at a
+    /// corner rounded off, over the stretch round it.
+    fn quads(&self, l: usize, k: usize) -> f64 {
+        let angle = if self.rounded(l, k) {
+            self.angle(l, k)
+        } else {
+            PI - self.node_turn(l, k)
+        };
+        (angle / (PI / 2.0)).round().max(1.0)
+    }
+
+    /// How far the boundary turns at node `k` of loop `l`, between its two
+    /// sides there: positive to the left, round the surface.
+    fn node_turn(&self, l: usize, k: usize) -> f64 {
         let ring = &self.loops[l];
-        if !self.corner_of.contains_key(&ring[k]) {
-            return false;
-        }
         let n = ring.len();
         let (a, v, b) = (ring[(k + n - 1) % n], ring[k], ring[(k + 1) % n]);
         let frame = self.node_frames[v];
         let out = frame.of(sub(self.nodes[b], self.nodes[v])).arg();
         let back = frame.of(sub(self.nodes[a], self.nodes[v])).arg();
-        ((back - out).rem_euclid(2.0 * PI) - PI).abs() >= PI / 4.0
+        // The surface is on the left going round: from the side out,
+        // anticlockwise to the side back in, is the angle inside.
+        PI - (back - out).rem_euclid(2.0 * PI)
+    }
+
+    /// The positions in loop `l` of the nodes round corner `k` its turn is
+    /// measured over: those back and those on, nearest first, each run
+    /// stopping short of the next corner and of half way to it.
+    fn window(&self, l: usize, k: usize) -> (Vec<usize>, Vec<usize>) {
+        let ring = &self.loops[l];
+        let n = ring.len();
+        let reach = WINDOW * self.span;
+        let run = |dir: isize| -> Vec<usize> {
+            let at = |s: isize| (k as isize + dir * s).rem_euclid(n as isize) as usize;
+            // The side's length, to the next corner.
+            let mut side = 0.0;
+            for s in 1..n as isize {
+                side += dist(self.nodes[ring[at(s)]], self.nodes[ring[at(s - 1)]]);
+                if self.corner_of.contains_key(&ring[at(s)]) {
+                    break;
+                }
+            }
+            let mut out = Vec::new();
+            let mut along = 0.0;
+            for s in 1..n as isize {
+                along += dist(self.nodes[ring[at(s)]], self.nodes[ring[at(s - 1)]]);
+                let x = at(s);
+                if self.corner_of.contains_key(&ring[x]) || along >= reach || along >= 0.5 * side {
+                    break;
+                }
+                out.push(x);
+            }
+            out
+        };
+        (run(-1), run(1))
+    }
+
+    /// The angle inside the boundary at node `k` of loop `l`, measured over
+    /// the stretch of boundary round it: π less all it turns there.
+    fn angle(&self, l: usize, k: usize) -> f64 {
+        let (back, on) = self.window(l, k);
+        PI - self.node_turn(l, k)
+            - back
+                .iter()
+                .chain(&on)
+                .map(|&j| self.node_turn(l, j))
+                .sum::<f64>()
+    }
+
+    /// Whether corner `k` of loop `l` turns only over the stretch round it:
+    /// a corner rounded off, which no one node of it turns at.
+    fn rounded(&self, l: usize, k: usize) -> bool {
+        self.corner_of.contains_key(&self.loops[l][k])
+            && self.node_turn(l, k).abs() < PI / 4.0
+            && (self.angle(l, k) - PI).abs() >= PI / 4.0
+    }
+
+    /// The crosses along the boundary round corner `k` of loop `l`, rounded
+    /// off: from the first node of the stretch round it to the last, they
+    /// follow the boundary as it turns, less the quarter turns the
+    /// quadrangles there make up for — a whole turn of `u` for each one
+    /// fewer than two meeting at the corner. That is shared out as the
+    /// boundary turns, so the cross turns at the rounding, as at a sharp
+    /// corner it turns at the corner. Each node strictly inside the
+    /// stretch, with its cross as `u` in its own frame; the first and last
+    /// keep theirs.
+    fn rounded_stretch(&self, l: usize, k: usize, fixed: &[Option<C>]) -> Vec<(usize, C)> {
+        let ring = &self.loops[l];
+        let (back, on) = self.window(l, k);
+        let path: Vec<usize> = back.iter().rev().copied().chain([k]).chain(on).collect();
+        let m = path.len() - 1;
+        let quads = self.quads(l, k);
+        let turn: Vec<f64> = path.iter().map(|&j| self.node_turn(l, j)).collect();
+        // The crosses following the boundary, carried node to node: half
+        // of each node's turn either side of it.
+        let mut lifted = vec![fixed[ring[path[0]]].unwrap_or(C::ONE)];
+        let mut share = vec![0.0];
+        for i in 0..m {
+            let (a, b) = (ring[path[i]], ring[path[i + 1]]);
+            let phase = 2.0 * (turn[i] + turn[i + 1]);
+            let next = self.transport(a, b).pow4() * lifted[i] * C::new(phase.cos(), phase.sin());
+            lifted.push(next);
+            share.push(share[i] + turn[i].abs() + turn[i + 1].abs());
+        }
+        let total = share[m].max(1e-300);
+        let last = fixed[ring[path[m]]].unwrap_or(lifted[m]);
+        let slip = (last * lifted[m].conj()).arg();
+        let made_up = slip - 2.0 * PI * (2.0 - quads);
+        (1..m)
+            .map(|i| {
+                let phase = made_up * share[i] / total;
+                (ring[path[i]], lifted[i] * C::new(phase.cos(), phase.sin()))
+            })
+            .collect()
     }
 
     /// The crosses along the boundary near corner `k` of `ring`, sharper
@@ -462,6 +597,48 @@ impl Patch {
             }
         }
 
+        let mut curve_of = HashMap::new();
+        for curve in geometry.curves() {
+            for s in &curve.segments {
+                if let (Some(&a), Some(&b)) = (local.get(&s[0]), local.get(&s[1])) {
+                    curve_of.insert((a, b), curve.tag);
+                    curve_of.insert((b, a), curve.tag);
+                }
+            }
+        }
+        let corners: HashMap<usize, i32> = geometry
+            .corners()
+            .iter()
+            .filter_map(|c| local.get(&c.node).map(|&v| (v, c.tag)))
+            .collect();
+        // Each node a segment of a curve leaves the surface from.
+        let mut leaving = Vec::new();
+        for curve in geometry.curves() {
+            for s in &curve.segments {
+                for (g, other) in [(s[0], s[1]), (s[1], s[0])] {
+                    if let (Some(&v), None) = (local.get(&g), local.get(&other)) {
+                        leaving.push((curve.tag, v));
+                    }
+                }
+            }
+        }
+        Patch::build(
+            surface, nodes, global, triangles, curve_of, corners, leaving,
+        )
+    }
+
+    /// The patch of `triangles` on `nodes`: `curve_of` the curve each pair
+    /// of nodes runs along, `corners` the corners of the model among the
+    /// nodes, `leaving` the curves leaving the surface from a node.
+    fn build(
+        surface: i32,
+        nodes: Vec<V>,
+        global: Vec<u32>,
+        triangles: Vec<[usize; 3]>,
+        curve_of: HashMap<(usize, usize), i32>,
+        corners: HashMap<usize, i32>,
+        leaving: Vec<(i32, usize)>,
+    ) -> Result<Patch, FrameError> {
         let mut side_of: HashMap<(usize, usize), (usize, usize)> = HashMap::new();
         for (t, tri) in triangles.iter().enumerate() {
             for k in 0..3 {
@@ -489,6 +666,16 @@ impl Patch {
             }
         }
         let size = length / (3 * triangles.len()).max(1) as f64;
+        let area: f64 = triangles
+            .iter()
+            .map(|t| {
+                0.5 * norm(cross(
+                    sub(nodes[t[1]], nodes[t[0]]),
+                    sub(nodes[t[2]], nodes[t[0]]),
+                ))
+            })
+            .sum();
+        let span = area.sqrt();
         let node_frames: Vec<Frame> = (0..nodes.len())
             .map(|v| {
                 let n = unit(sum[v]).unwrap_or([0.0, 0.0, 1.0]);
@@ -536,19 +723,8 @@ impl Patch {
             on_boundary[*v] = true;
         }
 
-        let mut curve_of = HashMap::new();
-        for curve in geometry.curves() {
-            for s in &curve.segments {
-                if let (Some(&a), Some(&b)) = (local.get(&s[0]), local.get(&s[1])) {
-                    curve_of.insert((a, b), curve.tag);
-                    curve_of.insert((b, a), curve.tag);
-                }
-            }
-        }
-        let corner_of: HashMap<usize, i32> = geometry
-            .corners()
-            .iter()
-            .filter_map(|c| local.get(&c.node).map(|&v| (v, c.tag)))
+        let corner_of: HashMap<usize, i32> = corners
+            .into_iter()
             .filter(|(v, _)| on_boundary[*v])
             .collect();
         let own: HashSet<i32> = loops
@@ -558,23 +734,13 @@ impl Patch {
             })
             .copied()
             .collect();
-        let mut junctions = HashSet::new();
-        for curve in geometry.curves() {
-            if own.contains(&curve.tag) {
-                continue;
-            }
-            // Its segments at a corner that run off the surface: a curve
-            // inside it, as a seam is, meets no other surface there.
-            for s in &curve.segments {
-                for (g, other) in [(s[0], s[1]), (s[1], s[0])] {
-                    if let (Some(&v), None) = (local.get(&g), local.get(&other)) {
-                        if corner_of.contains_key(&v) {
-                            junctions.insert(v);
-                        }
-                    }
-                }
-            }
-        }
+        // The corners a curve off the surface leaves from: a curve inside
+        // it, as a seam is, meets no other surface there.
+        let junctions: HashSet<usize> = leaving
+            .iter()
+            .filter(|(curve, v)| !own.contains(curve) && corner_of.contains_key(v))
+            .map(|&(_, v)| v)
+            .collect();
 
         Ok(Patch {
             surface,
@@ -589,8 +755,77 @@ impl Patch {
             curve_of,
             corner_of,
             junctions,
+            leaving,
             size,
+            span,
         })
+    }
+
+    /// The same surface, each triangle cut into four at the middles of its
+    /// sides: a field on it is closer to the field of the shape. The new
+    /// nodes are on the triangles, not on the shape, and none is a node
+    /// of the model.
+    fn refined(&self) -> Result<Patch, FrameError> {
+        let mut nodes = self.nodes.clone();
+        let mut global = self.global.clone();
+        let mut middle: HashMap<(usize, usize), usize> = HashMap::new();
+        let mut at = |a: usize, b: usize, nodes: &mut Vec<V>, global: &mut Vec<u32>| -> usize {
+            *middle.entry((a.min(b), a.max(b))).or_insert_with(|| {
+                nodes.push(mul(add(nodes[a], nodes[b]), 0.5));
+                global.push(u32::MAX);
+                nodes.len() - 1
+            })
+        };
+        let mut triangles = Vec::with_capacity(4 * self.triangles.len());
+        let mut curve_of = HashMap::new();
+        for &[a, b, c] in &self.triangles {
+            let (ab, bc, ca) = (
+                at(a, b, &mut nodes, &mut global),
+                at(b, c, &mut nodes, &mut global),
+                at(c, a, &mut nodes, &mut global),
+            );
+            triangles.extend([[a, ab, ca], [ab, b, bc], [ca, bc, c], [ab, bc, ca]]);
+            for (x, y, m) in [(a, b, ab), (b, c, bc), (c, a, ca)] {
+                if let Some(&curve) = self.curve_of.get(&(x, y)) {
+                    for pair in [(x, m), (m, x), (m, y), (y, m)] {
+                        curve_of.insert(pair, curve);
+                    }
+                }
+            }
+        }
+        Patch::build(
+            self.surface,
+            nodes,
+            global,
+            triangles,
+            curve_of,
+            self.corner_of.clone(),
+            self.leaving.clone(),
+        )
+    }
+
+    /// The singularities the corners call for, each of three counting
+    /// one and each of five less one: four for each of the surface's Euler
+    /// characteristic, less one for each quadrangle fewer than two at a
+    /// corner — a right angle holds one — and more for each more.
+    fn called_for(&self) -> i32 {
+        let mut sides = HashSet::new();
+        for t in &self.triangles {
+            for k in 0..3 {
+                let (a, b) = (t[k], t[(k + 1) % 3]);
+                sides.insert((a.min(b), a.max(b)));
+            }
+        }
+        let euler = self.nodes.len() as i32 - sides.len() as i32 + self.triangles.len() as i32;
+        let mut called = 4 * euler;
+        for (l, ring) in self.loops.iter().enumerate() {
+            for k in 0..ring.len() {
+                if self.turns(l, k) {
+                    called -= 2 - self.quads(l, k) as i32;
+                }
+            }
+        }
+        called
     }
 
     /// The turn that carries a direction of node `i`'s frame into node
@@ -685,7 +920,53 @@ impl CrossField {
         )?))
     }
 
+    /// The smoothest cross field on `patch` that runs along its boundary.
+    /// If it has not the singularities the corners call for — triangles
+    /// too coarse for the field to turn as the shape asks — it is worked
+    /// out again on the triangles cut finer, if that gives them.
     pub fn on(patch: Patch) -> CrossField {
+        let called = patch.called_for();
+        let field = CrossField::solve(patch);
+        if field.index() == called {
+            return field;
+        }
+        let mut finer = &field;
+        let mut tried;
+        for _ in 0..REFINEMENTS {
+            if 4 * finer.patch.triangles.len() > MOST_TO_REFINE {
+                break;
+            }
+            let Ok(patch) = finer.patch.refined() else {
+                break;
+            };
+            tried = CrossField::solve(patch);
+            if tried.index() == called {
+                return tried;
+            }
+            finer = &tried;
+        }
+        field
+    }
+
+    /// The sum of the field's singularities: each of three one, each of
+    /// five less one.
+    fn index(&self) -> i32 {
+        (0..self.patch.triangles.len())
+            .map(|t| self.turn_round(t))
+            .sum()
+    }
+
+    /// How many quarter turns the field makes round triangle `t`.
+    fn turn_round(&self, t: usize) -> i32 {
+        let c = self.corners[t];
+        if c.iter().any(|z| z.abs() < 1e-12) {
+            return 0;
+        }
+        let turn: f64 = (0..3).map(|k| (c[(k + 1) % 3] * c[k].conj()).arg()).sum();
+        (turn / (2.0 * PI)).round() as i32
+    }
+
+    fn solve(patch: Patch) -> CrossField {
         let n = patch.nodes.len();
         // Fixed on the boundary: along it. Where it turns, the mean of the
         // crosses of its two sides — the same cross at a right angle.
@@ -721,11 +1002,16 @@ impl CrossField {
         // of each side: the boundary then turns the field as a right angle
         // does, and a singularity of three inside makes up for it — as
         // Desobry et al. smooth a sharp corner as if it were a right angle.
-        for ring in &patch.loops {
+        let mut rounded = Vec::new();
+        for (l, ring) in patch.loops.iter().enumerate() {
             let m = ring.len();
             for k in 0..m {
                 let v = ring[k];
                 if !patch.corner_of.contains_key(&v) {
+                    continue;
+                }
+                if patch.rounded(l, k) {
+                    rounded.push((l, k));
                     continue;
                 }
                 let (a, b) = (ring[(k + m - 1) % m], ring[(k + 1) % m]);
@@ -740,6 +1026,13 @@ impl CrossField {
                 for (place, along) in patch.sharp_stretch(k, ring) {
                     fixed[place] = Some(along);
                 }
+            }
+        }
+        // A corner rounded off turns the field as a sharp one: see
+        // `rounded_stretch`.
+        for (l, k) in rounded {
+            for (place, along) in patch.rounded_stretch(l, k, &fixed) {
+                fixed[place] = Some(along);
             }
         }
 
@@ -797,7 +1090,7 @@ impl CrossField {
                 }
             }
         }
-        let tau = (2.0 * patch.size) * (2.0 * patch.size);
+        let tau = (SMOOTHING * patch.span).max(2.0 * patch.size).powi(2);
         let stiff: Vec<f64> = (0..m).map(|k| diagonal[k] + mass[k] / tau).collect();
         for _ in 0..MBO_ROUNDS {
             let unit_now: Vec<C> = solved.iter().map(|z| z.unit().unwrap_or(C::ONE)).collect();
@@ -927,11 +1220,7 @@ impl CrossField {
         let mut out = Vec::new();
         for t in 0..self.patch.triangles.len() {
             let c = self.corners[t];
-            if c.iter().any(|z| z.abs() < 1e-12) {
-                continue;
-            }
-            let turn: f64 = (0..3).map(|k| (c[(k + 1) % 3] * c[k].conj()).arg()).sum();
-            let index = (turn / (2.0 * PI)).round() as i32;
+            let index = self.turn_round(t);
             if index == 0 {
                 continue;
             }
@@ -1151,10 +1440,15 @@ impl CrossField {
     fn sources(&self) -> Vec<Source> {
         let p = &self.patch;
         let mut out = Vec::new();
-        for ring in &p.loops {
+        for (l, ring) in p.loops.iter().enumerate() {
             for k in 0..ring.len() {
                 let v = ring[k];
                 if !p.corner_of.contains_key(&v) {
+                    continue;
+                }
+                // A corner rounded off that holds one quadrangle sends no
+                // line in, though its cross is turned part way round.
+                if p.rounded(l, k) && p.quads(l, k) == 1.0 {
                     continue;
                 }
                 let (a, b) = (
