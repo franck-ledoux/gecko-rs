@@ -3,7 +3,7 @@
 Versions are what a reader can download, and this is what they get. Dates are
 the day a tag was cut.
 
-## Unreleased
+## 0.4.1
 
 - **Cross-field blocking where two singularities are joined, on coarse
   triangles**: a line coming into a singularity joins the arm it travels
