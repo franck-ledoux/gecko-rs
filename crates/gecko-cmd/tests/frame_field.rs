@@ -321,3 +321,42 @@ fn a_corner_sharper_than_45_degrees_holds_one_quadrangle() {
     let q = json(s.quality_json_named("scaled_jacobian,quads"));
     assert_eq!(q["inverted"], 0, "{q}");
 }
+
+/// Surface 21 of an aircraft model, coarse: 422 triangles a thousand units
+/// across, with a corner of 32°, one of 69° and one of 141°. Blocked, and
+/// meshed, with no cell turned inside out.
+fn blocks_into(name: &str, faces: &str) {
+    let mut s = loaded(name);
+    let out = s
+        .apply(Command::FrameFieldBlocking { surface: 21 })
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert!(out.message.contains(faces), "{}", out.message);
+    assert!(
+        out.message
+            .contains("2 singularities of three and 0 of five"),
+        "{}",
+        out.message
+    );
+    s.apply(Command::Mesh { segments: 4 }).unwrap();
+    let q = json(s.quality_json_named("scaled_jacobian,quads"));
+    assert_eq!(q["inverted"], 0, "{q}");
+}
+
+#[test]
+fn a_line_into_a_singularity_joins_the_arm_it_travels_along() {
+    // A triangle and a half out, the line from one singularity to the other
+    // is nearer one arm's ray and travels along another. Taken by the
+    // first, it left the second free, followed back out beside it: two
+    // lines side by side, crossing, and regions of three and five corners.
+    // The curves of the surfaces next to it come with it: their corners
+    // send lines in.
+    blocks_into("frame_prime21.msh", "13 faces");
+}
+
+#[test]
+fn a_corner_the_field_takes_for_flat_is_no_corner_of_a_region() {
+    // The surface alone. Its corner of 141° is within 45° of flat, so the
+    // field turns nowhere there and sends no line out; counted a corner of
+    // the region round it all the same, that region had five.
+    blocks_into("frame_prime21_alone.msh", "4 faces");
+}

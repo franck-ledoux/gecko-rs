@@ -249,6 +249,12 @@ What it does not do yet:
   within one or two, the field cannot turn there, and the face it makes
   has three corners — refused, and said. Thin slivers between other
   surfaces, meshed coarsely, are where this happens.
+- **A field with too few singularities.** A corner near 135° is
+  between flat and a right angle, and the field decides which by how its
+  triangles fall: refined, the same surface can come out with one
+  singularity where it needs two, and no lines can then cut it into
+  quadrangles — refused, and said. Its triangles a little coarser or
+  finer, it may go through.
 - **Lines that wind round.** A line that never reaches the boundary or a
   singularity — going round a cylinder — is refused, and said.
 - **One surface at a time.** Blocks next to it are fitted, not changed: a

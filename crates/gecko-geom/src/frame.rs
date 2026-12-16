@@ -1359,7 +1359,16 @@ impl CrossField {
                 }
                 if dist(at, s.at) < capture {
                     let back = unit(sub(at, s.at)).unwrap_or(mul(d, -1.0));
-                    if let Some(j) = closest_free(&s.directions, back, &free[k]) {
+                    // The arm it joins: the one it is travelling along, back
+                    // towards the singularity, if it is on that arm's side.
+                    // A triangle or so out, where it is says less than which
+                    // way it goes: a line coming in at an angle to an arm
+                    // can be nearer another arm's ray, and taken by it, the
+                    // arm it was on left free — and followed back out along
+                    // it, beside it, to cross it on the way.
+                    let along = closest_free(&s.directions, mul(d, -1.0), &free[k])
+                        .filter(|&j| dot(s.directions[j], back) > 0.0);
+                    if let Some(j) = along.or_else(|| closest_free(&s.directions, back, &free[k])) {
                         free[k][j] = false;
                         // In straight along the direction it is taken in by.
                         let r = dist(at, s.at).min(p.size);
@@ -1834,8 +1843,11 @@ impl Layout {
             })
             .collect();
         let mut corner_vertex: HashMap<usize, usize> = HashMap::new();
-        for ring in &p.loops {
-            for &v in ring {
+        // Those the boundary turns at, as the field takes it: the same test
+        // that decides whether lines leave a corner.
+        let mut turning: HashSet<usize> = HashSet::new();
+        for (l, ring) in p.loops.iter().enumerate() {
+            for (k, &v) in ring.iter().enumerate() {
                 if let Some(&tag) = p.corner_of.get(&v) {
                     vertices.push(Vertex {
                         at: p.nodes[v],
@@ -1843,6 +1855,9 @@ impl Layout {
                         n: p.node_frames[v].n,
                     });
                     corner_vertex.insert(v, vertices.len() - 1);
+                    if p.turns(l, k) {
+                        turning.insert(vertices.len() - 1);
+                    }
                 }
             }
         }
@@ -2058,7 +2073,7 @@ impl Layout {
             }
         }
 
-        let (mut layout, keep) = Layout::walk(p, &vertices, &arcs)?;
+        let (mut layout, keep) = Layout::walk(p, &vertices, &arcs, &turning)?;
 
         // Every fixed point a corner, and nothing else between two joined.
         let mut unmatched = 0;
@@ -2111,11 +2126,13 @@ impl Layout {
 
     /// The regions the arcs cut the surface into, each walked keeping it
     /// on the left; those that have four corners are the quadrangles.
-    /// With the layout, the point each vertex kept became.
+    /// With the layout, the point each vertex kept became. `turning`: the
+    /// vertices on corners the boundary turns at, to the field.
     fn walk(
         p: &Patch,
         vertices: &[Vertex],
         arcs: &[Arc],
+        turning: &HashSet<usize>,
     ) -> Result<(Layout, BTreeMap<usize, usize>), FrameError> {
         // Half-arcs: 2k along arc k, 2k + 1 back.
         let leaving_dir = |h: usize| -> V {
@@ -2210,7 +2227,18 @@ impl Layout {
                 let a_out = angle_at(v, leaving_dir(out));
                 let a_back = angle_at(v, leaving_dir(into ^ 1));
                 let inside = (a_back - a_out).rem_euclid(2.0 * PI);
-                if inside < 5.0 * PI / 6.0 {
+                // Between two pieces of the boundary, a corner if the field
+                // turned there, and only then. By angle alone a corner of
+                // 141° was one here and flat to the field, which sent no
+                // line from it: a region with a corner too many.
+                let along_boundary =
+                    arcs[into / 2].curves.is_some() && arcs[out / 2].curves.is_some();
+                let corner = if along_boundary {
+                    turning.contains(&v) && inside < PI
+                } else {
+                    inside < 5.0 * PI / 6.0
+                };
+                if corner {
                     corners.push(i);
                 }
             }

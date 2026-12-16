@@ -3,6 +3,19 @@
 Versions are what a reader can download, and this is what they get. Dates are
 the day a tag was cut.
 
+## Unreleased
+
+- **Cross-field blocking where two singularities are joined, on coarse
+  triangles**: a line coming into a singularity joins the arm it travels
+  along, not the arm whose ray it happens to be nearer, a triangle or so
+  out. Taken by the wrong arm, it left the right one free, to be followed
+  back out beside it and cross it: regions of three and five corners, and
+  the surface refused. Surface 21 of an aircraft, 422 triangles a thousand
+  units across, is now 13 faces.
+- **A boundary corner within 45° of flat is no corner of a region**: the
+  field sends no line from it, and the regions now agree. A corner of 141°
+  counted as one gave the region round it five.
+
 ## 0.4.0
 
 - **Cross-field blocking of a surface with a corner sharper than 45°**:
