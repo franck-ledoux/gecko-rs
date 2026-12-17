@@ -3,7 +3,7 @@
 Versions are what a reader can download, and this is what they get. Dates are
 the day a tag was cut.
 
-## Unreleased
+## 0.4.4
 
 - **Putting a point on a finely meshed surface is fast.** The nearest
   triangle was found by looking at every one, and a far field of 618,000
