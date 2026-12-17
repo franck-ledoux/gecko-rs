@@ -255,44 +255,36 @@ impl Geometry {
                 .iter()
                 .find(|c| c.tag == tag)
                 .map(|c| self.nodes()[c.node as usize]),
-            CURVE => self.curves().iter().find(|c| c.tag == tag).map(|curve| {
+            CURVE => self.curves().iter().position(|c| c.tag == tag).map(|k| {
                 let nodes = self.nodes();
-                let best = curve
-                    .segments
-                    .iter()
-                    .map(|s| {
-                        let (q, u) = on_segment(p, nodes[s[0] as usize], nodes[s[1] as usize]);
-                        (apart(q, p), q, u, *s)
-                    })
-                    .min_by(|a, b| a.0.partial_cmp(&b.0).expect("a finite distance"));
+                let curve = &self.curves()[k];
+                let best = self.curve_tree(k).nearest(p, |i| {
+                    let s = curve.segments[i];
+                    let (q, u) = on_segment(p, nodes[s[0] as usize], nodes[s[1] as usize]);
+                    (apart(q, p), (q, u, s))
+                });
                 match best {
-                    Some((_, q, u, s)) => self.fits().lift_curve(nodes, tag, s, u, q),
+                    Some((_, _, (q, u, s))) => self.fits().lift_curve(nodes, tag, s, u, q),
                     None => p,
                 }
             }),
-            SURFACE => self
-                .surfaces()
-                .iter()
-                .find(|s| s.tag == tag)
-                .map(|surface| {
-                    let nodes = self.nodes();
-                    let best = surface
-                        .triangles
-                        .iter()
-                        .map(|t| {
-                            let corners = t.map(|n| nodes[n as usize]);
-                            let q = on_triangle(p, corners);
-                            (apart(q, p), q, *t, corners)
-                        })
-                        .min_by(|a, b| a.0.partial_cmp(&b.0).expect("a finite distance"));
-                    match best {
-                        Some((_, q, t, corners)) => match barycentric(q, corners) {
-                            Some(w) => self.fits().lift_surface(nodes, tag, t, w, q),
-                            None => q,
-                        },
-                        None => p,
-                    }
-                }),
+            SURFACE => self.surfaces().iter().position(|s| s.tag == tag).map(|k| {
+                let nodes = self.nodes();
+                let surface = &self.surfaces()[k];
+                let best = self.surface_tree(k).nearest(p, |i| {
+                    let t = surface.triangles[i];
+                    let corners = t.map(|n| nodes[n as usize]);
+                    let q = on_triangle(p, corners);
+                    (apart(q, p), (q, t, corners))
+                });
+                match best {
+                    Some((_, _, (q, t, corners))) => match barycentric(q, corners) {
+                        Some(w) => self.fits().lift_surface(nodes, tag, t, w, q),
+                        None => q,
+                    },
+                    None => p,
+                }
+            }),
             _ => None,
         }
     }

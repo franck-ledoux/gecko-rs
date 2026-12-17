@@ -91,6 +91,18 @@ pub struct Geometry {
     /// The exact geometry this is the tessellation of, when it is one: see
     /// [`CadGeometry::into_geometry`](crate::cad::CadGeometry::into_geometry).
     exact: Option<std::sync::Arc<crate::cad::CadGeometry>>,
+    /// A tree of boxes round each curve's segments and each surface's
+    /// triangles, by their place in [`curves`](Self::curves) and
+    /// [`surfaces`](Self::surfaces): built the first time a point is put on
+    /// the entity, and kept, since nothing moves a geometry once it is read.
+    index: Index,
+}
+
+/// The trees of [`Geometry::index`], each built when first asked for.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct Index {
+    curves: std::sync::OnceLock<Vec<std::sync::OnceLock<crate::index::Tree>>>,
+    surfaces: std::sync::OnceLock<Vec<std::sync::OnceLock<crate::index::Tree>>>,
 }
 
 impl Geometry {
@@ -182,6 +194,7 @@ impl Geometry {
             containment: BTreeMap::new(),
             fits: Default::default(),
             exact: None,
+            index: Index::default(),
         };
         geometry.containment = crate::where_on::containment(&geometry);
         geometry.fits =
@@ -206,6 +219,39 @@ impl Geometry {
 
     pub(crate) fn fits(&self) -> &crate::reconstruction::Fits {
         &self.fits
+    }
+
+    /// The tree round the segments of the `k`th curve.
+    pub(crate) fn curve_tree(&self, k: usize) -> &crate::index::Tree {
+        let trees = self
+            .index
+            .curves
+            .get_or_init(|| (0..self.curves.len()).map(|_| Default::default()).collect());
+        trees[k].get_or_init(|| {
+            let boxes: Vec<_> = self.curves[k]
+                .segments
+                .iter()
+                .map(|s| crate::index::bounds(s.map(|n| self.nodes[n as usize])))
+                .collect();
+            crate::index::Tree::of(&boxes)
+        })
+    }
+
+    /// The tree round the triangles of the `k`th surface.
+    pub(crate) fn surface_tree(&self, k: usize) -> &crate::index::Tree {
+        let trees = self.index.surfaces.get_or_init(|| {
+            (0..self.surfaces.len())
+                .map(|_| Default::default())
+                .collect()
+        });
+        trees[k].get_or_init(|| {
+            let boxes: Vec<_> = self.surfaces[k]
+                .triangles
+                .iter()
+                .map(|t| crate::index::bounds(t.map(|n| self.nodes[n as usize])))
+                .collect();
+            crate::index::Tree::of(&boxes)
+        })
     }
 
     /// Every node of the faceting, shared between the entities that use it.

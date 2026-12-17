@@ -5,6 +5,15 @@ the day a tag was cut.
 
 ## Unreleased
 
+- **Putting a point on a finely meshed surface is fast.** The nearest
+  triangle was found by looking at every one, and a far field of 618,000
+  triangles made each `gecko.smooth` of 580 nodes take two and a half
+  minutes. A tree of boxes round each surface's triangles and each
+  curve's segments, built the first time it is needed, finds the same
+  triangle looking at a handful: the same smoothing takes 0.06 s, and
+  lands every node where it did. Everything that puts nodes on the
+  geometry gains — cuts, `aero_block`, classification.
+
 - **A ribbon of faces between edges.** `⇧W`: an edge, the edge across
   from it, and a face is laid between them; after that one click a face —
   the edge running on from the last face, the one across found. In a

@@ -27,6 +27,7 @@ pub mod describe;
 pub mod field;
 pub mod frame;
 pub mod gcad;
+mod index;
 pub mod model;
 pub mod msh;
 pub mod quad;
