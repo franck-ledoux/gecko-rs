@@ -107,6 +107,23 @@ pub fn line(command: &Command) -> String {
                 format!("gecko.add_slab({{{points}}}, {{ {} }})", options.join(", "))
             }
         }
+        Command::AddFaceBetween { edges, surface } => match surface {
+            Some(surface) => format!(
+                "gecko.add_face_between({}, {}, {{ surface = {surface} }})",
+                edges[0], edges[1]
+            ),
+            None => format!("gecko.add_face_between({}, {})", edges[0], edges[1]),
+        },
+        Command::AddFaceAlong {
+            edge,
+            face,
+            surface,
+        } => match surface {
+            Some(surface) => {
+                format!("gecko.add_face_along({edge}, {face}, {{ surface = {surface} }})")
+            }
+            None => format!("gecko.add_face_along({edge}, {face})"),
+        },
         Command::AddFace {
             corners,
             on,

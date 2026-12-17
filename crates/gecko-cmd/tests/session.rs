@@ -1545,3 +1545,135 @@ fn the_nodes_buffer_is_the_view_s_nodes_on_their_own() {
     // three floats and seven words a node, after a header of thirty-six.
     assert_eq!(bytes.len(), 36 + 8 * 40);
 }
+
+/// The edge of the blocking from `a` to `b`, either way round.
+fn edge_between(s: &Session, a: [f64; 3], b: [f64; 3]) -> u32 {
+    let at: std::collections::HashMap<_, _> = s.blocking().nodes().collect();
+    let near = |p: [f64; 3], q: [f64; 3]| (0..3).all(|i| (p[i] - q[i]).abs() < 1e-9);
+    s.blocking()
+        .edges()
+        .find(|(_, x, y, _)| {
+            (near(at[x], a) && near(at[y], b)) || (near(at[x], b) && near(at[y], a))
+        })
+        .and_then(|(e, _, _, _)| e.get())
+        .unwrap_or_else(|| panic!("no edge from {a:?} to {b:?}"))
+}
+
+/// A ribbon between two rows of three squares, a gap of one between them:
+/// its first face from two edges, the rest each from one, the edge across
+/// found; all welded, so one patch. And what is refused, refused.
+#[test]
+fn a_ribbon_of_faces_is_laid_between_edges() {
+    let mut s = Session::new().unwrap();
+    for y in [0.0, 2.0] {
+        for x in [0.0, 1.0, 2.0] {
+            s.apply(Command::AddFace {
+                corners: [
+                    [x, y, 0.0],
+                    [x + 1.0, y, 0.0],
+                    [x + 1.0, y + 1.0, 0.0],
+                    [x, y + 1.0, 0.0],
+                ],
+                on: Vec::new(),
+                surface: None,
+            })
+            .unwrap();
+        }
+    }
+    let low = |s: &Session, x: f64| edge_between(s, [x, 1.0, 0.0], [x + 1.0, 1.0, 0.0]);
+    let high = |s: &Session, x: f64| edge_between(s, [x, 2.0, 0.0], [x + 1.0, 2.0, 0.0]);
+    let (l0, l1, h0, h2) = (low(&s, 0.0), low(&s, 1.0), high(&s, 0.0), high(&s, 2.0));
+
+    let first = s
+        .apply(Command::AddFaceBetween {
+            edges: [l0, h0],
+            surface: Some(7),
+        })
+        .unwrap();
+    assert!(first.message.contains("on surface 7"), "{}", first.message);
+    let face: u32 = first.message.split(' ').nth(1).unwrap().parse().unwrap();
+    // Along the low row, then along the high one.
+    let second = s
+        .apply(Command::AddFaceAlong {
+            edge: l1,
+            face,
+            surface: None,
+        })
+        .unwrap();
+    assert!(
+        second.message.contains("welded along 3 sides"),
+        "{}",
+        second.message
+    );
+    let next: u32 = second
+        .message
+        .split("face ")
+        .nth(2)
+        .unwrap()
+        .split(' ')
+        .next()
+        .unwrap()
+        .parse()
+        .unwrap();
+    s.apply(Command::AddFaceAlong {
+        edge: h2,
+        face: next,
+        surface: None,
+    })
+    .unwrap();
+    let census = s.blocking().census();
+    assert_eq!(census.faces, 9);
+    assert_eq!(s.blocking().edges().count(), 24);
+    assert_eq!(s.blocking().patches().len(), 1);
+    let script = s.script();
+    assert!(
+        script.contains(&format!(
+            "gecko.add_face_between({l0}, {h0}, {{ surface = 7 }})"
+        )),
+        "{script}"
+    );
+    assert!(
+        script.contains(&format!("gecko.add_face_along({l1}, {face})")),
+        "{script}"
+    );
+
+    // Twice the same edge, two edges that meet, a face that is there
+    // already, and an edge that does not touch the face: refused, and
+    // nothing changes.
+    let corner = edge_between(&s, [0.0, 1.0, 0.0], [0.0, 2.0, 0.0]);
+    for (command, says) in [
+        (
+            Command::AddFaceBetween {
+                edges: [l0, l0],
+                surface: None,
+            },
+            "twice",
+        ),
+        (
+            Command::AddFaceBetween {
+                edges: [l0, corner],
+                surface: None,
+            },
+            "triangle",
+        ),
+        (
+            Command::AddFaceBetween {
+                edges: [l0, h0],
+                surface: None,
+            },
+            "already",
+        ),
+        (
+            Command::AddFaceAlong {
+                edge: h2,
+                face,
+                surface: None,
+            },
+            "one corner",
+        ),
+    ] {
+        let e = s.apply(command).unwrap_err().to_string();
+        assert!(e.contains(says), "{e}");
+        assert_eq!(s.blocking().census().faces, 9);
+    }
+}

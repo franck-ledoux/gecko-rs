@@ -1928,7 +1928,13 @@ async function boot() {
   // taken off the camera so that dragging sets the parameter rather than
   // turning the view.
   canvas.addEventListener("pointerdown", (e) => {
-    if (e.button !== 0 || aiming !== null || viewer.aimedAtGeometry || lasso)
+    if (
+      e.button !== 0 ||
+      aiming !== null ||
+      viewer.aimedAtGeometry ||
+      lasso ||
+      ribbon
+    )
       return;
     if (viewer.axes.pick(e.offsetX, e.offsetY)) return;
     // The one resolution order, asked once. A handle in front of the edge
@@ -2130,6 +2136,10 @@ async function boot() {
     // Laying a slab, a click is a corner and nothing else: the selection is
     // not what the gesture is about, and a click that also picked a face
     // would leave one behind every corner.
+    if (ribbon) {
+      void ribbonEdge(x, y);
+      return;
+    }
     if (laying) {
       void layCorner(x, y);
       return;
@@ -2450,6 +2460,10 @@ async function boot() {
       stopLaying("given up");
       return;
     }
+    if (ribbon) {
+      stopRibbon("ribbon done");
+      return;
+    }
     viewer.selectedEdge = null;
     viewer.showSheet([]);
     viewer.selectGeom([]);
@@ -2750,6 +2764,10 @@ async function boot() {
    */
   function targetUnder(x: number, y: number): Target | null {
     if (laying) return cornerUnder(x, y)?.target ?? null;
+    if (ribbon) {
+      const edge = viewer.pickEdge(x, y);
+      return edge === null ? null : { kind: "edge", name: edge };
+    }
     return viewer.targetAt(x, y);
   }
 
@@ -2975,6 +2993,125 @@ async function boot() {
     laying.corners.pop();
     viewer.showLaying(laying.corners.map((c) => c.at));
     say(`${laying.corners.length} of 4 — ⌫ again to take back another`);
+  }
+
+  /**
+   * Laying a ribbon of faces between edges: the surface the faces go on,
+   * if one was picked when it started; the first edge of a face waiting
+   * for the one across from it; and the face laid last, which the next one
+   * goes beside.
+   */
+  let ribbon:
+    | {
+        surface: number | null;
+        was: "blocks" | "geometry";
+        first: number | null;
+        face: number | null;
+      }
+    | undefined;
+
+  /**
+   * Start, or stop, laying a ribbon of faces between edges.
+   *
+   * Four clicks a face is slow along a row. Two edges are two sides of a
+   * face already, so the first face is two clicks: an edge, and the edge
+   * across from it. After that the ribbon knows its way: a click on the
+   * edge that runs on from the last face, along either side, lays the next
+   * face, the edge across from it found — one click a face, until Esc. A
+   * click on an edge that does not touch the last face starts again from it.
+   */
+  function layRibbon() {
+    if (ribbon) {
+      stopRibbon("ribbon done");
+      return;
+    }
+    if (laying) stopLaying(undefined);
+    const picked = viewer.geomSelection;
+    const surface =
+      picked.length === 1 && picked[0].dim === 2 ? picked[0].tag : null;
+    // Aimed at the blocks for the duration: it is their edges that answer.
+    const was = viewer.aimedAtGeometry ? "geometry" : "blocks";
+    ribbon = { surface, was, first: null, face: null };
+    setPicking("blocks");
+    say(
+      (surface === null ? "ribbon" : `ribbon on surface ${surface}`) +
+        ": click an edge, then the edge across from it — Esc ends",
+    );
+  }
+
+  /** Light the edge a face is waiting on, and only that one. */
+  function lightRibbonEdge(edge: number | null) {
+    const sheet = edge === null ? null : kernel.sheet(edge);
+    const lit = sheet?.ok ? sheet.edges.filter((e) => e.id === edge) : [];
+    viewer.showSheet(lit);
+  }
+
+  function stopRibbon(why?: string) {
+    const was = ribbon?.was;
+    ribbon = undefined;
+    lightRibbonEdge(null);
+    if (was) setPicking(was);
+    if (why) say(why);
+  }
+
+  /** The face a reply says it laid. */
+  function laidFace(message: string): number | null {
+    const m = /face (\d+) laid/.exec(message);
+    return m ? Number(m[1]) : null;
+  }
+
+  /** One click of the ribbon: a face's first edge, its second, or the
+   *  edge the next face starts from. */
+  async function ribbonEdge(x: number, y: number) {
+    if (!ribbon) return;
+    const edge = viewer.pickEdge(x, y);
+    if (edge === null) {
+      say("no edge there — click one of the blocking's edges, Esc ends");
+      return;
+    }
+    const on = ribbon.surface === null ? {} : { surface: ribbon.surface };
+    if (ribbon.face !== null && ribbon.first === null) {
+      const reply = await send({
+        op: "add_face_along",
+        edge,
+        face: ribbon.face,
+        ...on,
+      });
+      if (!ribbon) return;
+      if (reply.ok) {
+        ribbon.face = laidFace(reply.message);
+        message = `${reply.message} — the next edge along, or Esc`;
+        await refresh();
+        return;
+      }
+      if (!/does not run on from a corner/.test(reply.message)) {
+        say(reply.message);
+        return;
+      }
+      // Not next to the last face: a new ribbon, from this edge.
+      ribbon.face = null;
+    }
+    if (ribbon.first === null || ribbon.first === edge) {
+      ribbon.first = edge;
+      lightRibbonEdge(edge);
+      say(`from edge ${edge} — click the edge across from it`);
+      return;
+    }
+    const reply = await send({
+      op: "add_face_between",
+      edges: [ribbon.first, edge],
+      ...on,
+    });
+    if (!ribbon) return;
+    if (!reply.ok) {
+      say(reply.message);
+      return;
+    }
+    ribbon.first = null;
+    ribbon.face = laidFace(reply.message);
+    lightRibbonEdge(null);
+    message = `${reply.message} — now the next edge along either side, or Esc`;
+    await refresh();
   }
 
   async function faceOnSurface() {
@@ -4558,6 +4695,7 @@ async function boot() {
       say(`internal faces ${prefs.faces.internal ? "shown" : "hidden"}`);
     },
     "lay-face": layFace,
+    ribbon: layRibbon,
     quad: () => {
       prefs.quad = !prefs.quad;
       showQuad();

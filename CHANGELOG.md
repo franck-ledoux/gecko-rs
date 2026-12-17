@@ -3,6 +3,14 @@
 Versions are what a reader can download, and this is what they get. Dates are
 the day a tag was cut.
 
+## Unreleased
+
+- **A ribbon of faces between edges.** `⇧W`: an edge, the edge across
+  from it, and a face is laid between them; after that one click a face —
+  the edge running on from the last face, the one across found. In a
+  script, `gecko.add_face_between(edge, edge)` and
+  `gecko.add_face_along(edge, face)`. Four clicks a face become one.
+
 ## 0.4.3
 
 - **Fitting by cutting spares the blocks next to a surface.** The surface

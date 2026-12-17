@@ -113,6 +113,34 @@ points instead, welded the same way; the sign of the thickness says which
 side the material is on. It has no key: four clicks say neither the side nor
 the thickness.
 
+## A ribbon of faces between edges
+
+`⇧W`, for a row of faces between edges already there — across a strip
+whose two long sides are cut already, say. Two edges are two sides of a
+face, so a face is laid from them alone:
+
+- **The first face: two clicks.** An edge, then the edge across from it.
+  The face goes on their four nodes, its other two sides joining their
+  ends the short way round, so that it is not twisted.
+- **Every face after: one click.** The edge that runs on from the last
+  face, along either side of the ribbon. The edge across from it is
+  found — the one running on the same way from the face's other corner,
+  on the same curve as the face's side there — and the face is laid
+  between the two, welded to the one before.
+- A click on an edge that does not touch the last face starts a new
+  ribbon from it; `Esc` ends.
+
+A surface picked when it starts is the surface the faces are on. In a
+script, the first face and each one after:
+
+```lua
+gecko.add_face_between(40704, 51200)   -- two edges across a strip
+gecko.add_face_along(40960, 28672)               -- the next one, beside face 28672
+```
+
+A face between two edges that meet at a node would be a triangle, and is
+refused; so is one on four nodes a face is on already.
+
 ## Blocking a surface along its cross field
 
 One quadrangle fits a surface with four corners. Most surfaces want

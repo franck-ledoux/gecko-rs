@@ -64,6 +64,7 @@ export const ACTIONS = [
   "surfaces",
   "quad",
   "lay-face",
+  "ribbon",
   "triad",
   "theme",
   "drawer",
@@ -264,6 +265,14 @@ export const SHORTCUTS: readonly Shortcut[] = [
     shift: true,
     action: "lay-face",
     does: "lay one on four points you click",
+    group: "Edit",
+  },
+  {
+    show: "⇧W",
+    key: "w",
+    shift: true,
+    action: "ribbon",
+    does: "lay a ribbon of faces between edges",
     group: "Edit",
   },
   {

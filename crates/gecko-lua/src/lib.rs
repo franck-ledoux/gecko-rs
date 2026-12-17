@@ -152,6 +152,32 @@ pub fn open(lua: &Lua, kernel: Rc<dyn Kernel>) -> mlua::Result<()> {
             &["on", "surface"],
         ))
     })?;
+    command(lua, &gecko, &kernel, "add_face_between", |lua, a| {
+        // Two edges, then which surface the face is on — optional.
+        let o = options(lua, &a, 2)?;
+        Ok(with(
+            json!({
+                "op": "add_face_between",
+                "edges": [at(lua, &a, 0)?, at(lua, &a, 1)?],
+            }),
+            &o,
+            &["surface"],
+        ))
+    })?;
+    command(lua, &gecko, &kernel, "add_face_along", |lua, a| {
+        // The edge the next face starts from, the face it goes beside, then
+        // which surface it is on — optional.
+        let o = options(lua, &a, 2)?;
+        Ok(with(
+            json!({
+                "op": "add_face_along",
+                "edge": at(lua, &a, 0)?,
+                "face": at(lua, &a, 1)?,
+            }),
+            &o,
+            &["surface"],
+        ))
+    })?;
     command(lua, &gecko, &kernel, "remove_face", |lua, a| {
         Ok(json!({ "op": "remove_face", "face": at(lua, &a, 0)? }))
     })?;

@@ -76,6 +76,18 @@ pub const HELP: &[Help] = &[
         "user-guide/faces/#laying-a-quadrangle-on-four-points",
     ),
     h(
+        "add_face_between",
+        "gecko.add_face_between(edge, edge, { surface = … })",
+        "One quadrangle between two edges already there, on their four nodes; edge after edge, a ribbon of faces.",
+        "user-guide/faces/#a-ribbon-of-faces-between-edges",
+    ),
+    h(
+        "add_face_along",
+        "gecko.add_face_along(edge, face, { surface = … })",
+        "The next face of a ribbon: beside `face`, from `edge`, which runs on from one of its corners, to the edge across from it.",
+        "user-guide/faces/#a-ribbon-of-faces-between-edges",
+    ),
+    h(
         "add_slab",
         "gecko.add_slab({ {x,y,z}, … }, { on = …, thickness = … })",
         "A thin block on four points, welded like a face; `thickness` signed, the other side for a negative one.",

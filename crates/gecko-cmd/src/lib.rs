@@ -720,6 +720,26 @@ pub enum Command {
         #[serde(default)]
         surface: Option<i32>,
     },
+    /// One quadrangular face between two edges already there: their four
+    /// nodes its corners, the two edges two of its sides, and the other two
+    /// sides joining their ends the short way round, so that the face is
+    /// not twisted. Laid face after face, edge after edge, it is a ribbon.
+    AddFaceBetween {
+        edges: [u32; 2],
+        /// The geometric surface the face is on, when one was picked; said
+        /// rather than worked out, as for [`Command::AddFace`].
+        #[serde(default)]
+        surface: Option<i32>,
+    },
+    /// The next face of a ribbon: beside `face`, from `edge`, which runs on
+    /// from one of its corners, to the edge across from it — the one that
+    /// runs on the same way from the corner across the face's side.
+    AddFaceAlong {
+        edge: u32,
+        face: u32,
+        #[serde(default)]
+        surface: Option<i32>,
+    },
     /// Lay a block of small thickness on four points.
     ///
     /// What `Q` does from a surface's own corners, done from four points
@@ -3450,6 +3470,180 @@ impl Session {
         }
     }
 
+    /// The two ends of an edge.
+    fn ends_of(&self, edge: CellId) -> Result<(CellId, CellId), SessionError> {
+        self.blocking
+            .edges()
+            .find(|(e, _, _, _)| *e == edge)
+            .map(|(_, a, b, _)| (a, b))
+            .ok_or_else(|| SessionError::BadCommand(format!("no edge {edge}")))
+    }
+
+    fn at(&self, node: CellId) -> Result<[f64; 3], SessionError> {
+        self.blocking
+            .position(node)
+            .ok_or_else(|| SessionError::BadCommand(format!("no node {node}")))
+    }
+
+    /// See [`Command::AddFaceBetween`].
+    fn face_between(
+        &mut self,
+        first: CellId,
+        second: CellId,
+        surface: Option<i32>,
+    ) -> Result<Outcome, SessionError> {
+        if first == second {
+            return Err(SessionError::BadCommand(format!(
+                "a face needs two edges, not edge {first} twice"
+            )));
+        }
+        let (a, b) = self.ends_of(first)?;
+        let (c, d) = self.ends_of(second)?;
+        if [a, b].iter().any(|n| *n == c || *n == d) {
+            return Err(SessionError::BadCommand(format!(
+                "edges {first} and {second} meet at a node: a face between them would be a triangle"
+            )));
+        }
+        let mut four = [a, b, c, d];
+        four.sort();
+        if self.blocking.faces().any(|(f, _)| {
+            self.blocking.face_cells(f).is_some_and(|(mut n, _)| {
+                n.sort();
+                n == four
+            })
+        }) {
+            return Err(SessionError::BadCommand(format!(
+                "there is a face on edges {first} and {second} already"
+            )));
+        }
+        let (pa, pb, pc, pd) = (self.at(a)?, self.at(b)?, self.at(c)?, self.at(d)?);
+        // Round from a to b, then across to the nearer end of the other
+        // edge: the two sides across are the short ones, and do not cross.
+        let (corners, nodes) = if apart(pb, pc) + apart(pd, pa) <= apart(pb, pd) + apart(pc, pa) {
+            ([pa, pb, pc, pd], [a, b, c, d])
+        } else {
+            ([pa, pb, pd, pc], [a, b, d, c])
+        };
+        let laid = self.blocking.lay_face(corners)?;
+        // Laid by position, it is welded to both edges, so its corners are
+        // their nodes; any other answer is a face beside them, which is not
+        // what was asked.
+        if laid.corners != nodes {
+            return Err(SessionError::BadCommand(format!(
+                "the face between edges {first} and {second} could not be laid on their nodes"
+            )));
+        }
+        if let Some(tag) = surface {
+            self.blocking
+                .set_face_class(laid.face, Some(On { dim: 2, tag }))?;
+        }
+        let on_surface = match surface {
+            Some(tag) => format!(" on surface {tag}"),
+            None => String::new(),
+        };
+        Ok(Outcome {
+            script: None,
+            message: format!(
+                "face {} laid{on_surface} between edges {first} and {second}, welded along {} sides — \
+                 {} nodes, {} edges, {} faces, {} patches",
+                laid.face,
+                laid.welded,
+                self.blocking.nb_nodes(),
+                self.blocking.nb_edges(),
+                self.blocking.nb_faces(),
+                self.blocking.nb_patches(),
+            ),
+            view_changed: true,
+        })
+    }
+
+    /// The edge across from `edge` for the next face of a ribbon beside
+    /// `face`. `edge` runs on from a corner of the face, along one side of
+    /// the ribbon; the face's side at that corner across the ribbon leads
+    /// to the corner on the other side, and the edge from there that runs
+    /// on the same way is the one — on the same curve as the face's side
+    /// along the ribbon there, or else the straightest on from it.
+    fn across_from(&self, edge: CellId, face: CellId) -> Result<CellId, SessionError> {
+        let (nodes, sides) = self
+            .blocking
+            .face_cells(face)
+            .ok_or_else(|| SessionError::BadCommand(format!("no face {face}")))?;
+        let (n, m) = self.ends_of(edge)?;
+        let corner = |x: CellId| nodes.iter().position(|y| *y == x);
+        let (k, onward) = match (corner(n), corner(m)) {
+            (Some(k), None) => (k, m),
+            (None, Some(k)) => (k, n),
+            _ => {
+                return Err(SessionError::BadCommand(format!(
+                    "edge {edge} does not run on from a corner of face {face}: \
+                     it should touch it at one corner"
+                )))
+            }
+        };
+        let unit = |p: [f64; 3], q: [f64; 3]| {
+            let d = [q[0] - p[0], q[1] - p[1], q[2] - p[2]];
+            let l = (d[0] * d[0] + d[1] * d[1] + d[2] * d[2])
+                .sqrt()
+                .max(f64::MIN_POSITIVE);
+            [d[0] / l, d[1] / l, d[2] / l]
+        };
+        let dot = |u: [f64; 3], v: [f64; 3]| u[0] * v[0] + u[1] * v[1] + u[2] * v[2];
+        let pk = self.at(nodes[k])?;
+        let out = unit(pk, self.at(onward)?);
+        // The face's two sides at the corner: edges[k] to k+1, edges[k-1]
+        // from k-1. The one along the ribbon is on the same curve as
+        // `edge`, or else the one `edge` runs straightest on from.
+        let (next, prev) = ((k + 1) % 4, (k + 3) % 4);
+        let straight =
+            |r: usize| -> Result<f64, SessionError> { Ok(dot(unit(self.at(nodes[r])?, pk), out)) };
+        let class = self.blocking.edge_class(edge);
+        let along_is_next = match (
+            class.is_some() && self.blocking.edge_class(sides[k]) == class,
+            class.is_some() && self.blocking.edge_class(sides[prev]) == class,
+        ) {
+            (true, false) => true,
+            (false, true) => false,
+            _ => straight(next)? > straight(prev)?,
+        };
+        // Across the face from the corner, and the side along the ribbon
+        // at that other corner.
+        let (other, along_there, before_there) = if along_is_next {
+            (prev, sides[(prev + 3) % 4], (prev + 3) % 4)
+        } else {
+            (next, sides[next], (next + 1) % 4)
+        };
+        let po = self.at(nodes[other])?;
+        let way = unit(self.at(nodes[before_there])?, po);
+        let there = self.blocking.edge_class(along_there);
+        let mut best: Option<(bool, f64, CellId)> = None;
+        for (e, a, b, on) in self.blocking.edges() {
+            if sides.contains(&e) || e == edge {
+                continue;
+            }
+            let far = if a == nodes[other] {
+                b
+            } else if b == nodes[other] {
+                a
+            } else {
+                continue;
+            };
+            if far == n || far == m {
+                continue;
+            }
+            let same = there.is_some() && on == there;
+            let score = (same, dot(way, unit(po, self.at(far)?)));
+            if best.is_none_or(|(s, d, _)| (score.0, score.1) > (s, d)) {
+                best = Some((score.0, score.1, e));
+            }
+        }
+        match best {
+            Some((same, d, e)) if same || d > 0.0 => Ok(e),
+            _ => Err(SessionError::BadCommand(format!(
+                "no edge runs on across from edge {edge} beside face {face}"
+            ))),
+        }
+    }
+
     fn run(&mut self, command: Command) -> Result<Outcome, SessionError> {
         match command {
             Command::AddBlock { corners } => self.add(corners),
@@ -3576,6 +3770,22 @@ impl Session {
                     ),
                     view_changed: true,
                 })
+            }
+            Command::AddFaceBetween { edges, surface } => {
+                let [first, second] = edges.map(CellId::from_raw);
+                let laid = self.face_between(first, second, surface)?;
+                Ok(laid)
+            }
+            Command::AddFaceAlong {
+                edge,
+                face,
+                surface,
+            } => {
+                let (edge, face) = (CellId::from_raw(edge), CellId::from_raw(face));
+                let across = self.across_from(edge, face)?;
+                let mut laid = self.face_between(edge, across, surface)?;
+                laid.message = format!("beside face {face}: {}", laid.message);
+                Ok(laid)
             }
             Command::AddSlab {
                 corners,

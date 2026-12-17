@@ -621,7 +621,9 @@ test("a section leaves out the blocks and the cells beyond its plane", async ({
   // The block kept is the one short of the plane.
   const kept = await page.evaluate(() => {
     const g = (window as any).__gecko;
-    return g.surface("faces").positions.filter((_: number, i: number) => i % 3 === 0);
+    return g
+      .surface("faces")
+      .positions.filter((_: number, i: number) => i % 3 === 0);
   });
   const center = await page.evaluate(() => (window as any).__gecko.center());
   expect(Math.max(...kept) + center[0]).toBeLessThan(0.5 + 1e-6);
@@ -632,7 +634,9 @@ test("a section leaves out the blocks and the cells beyond its plane", async ({
   expect(cut.skin).toBe(96);
   const other = await page.evaluate(() => {
     const g = (window as any).__gecko;
-    return g.surface("faces").positions.filter((_: number, i: number) => i % 3 === 0);
+    return g
+      .surface("faces")
+      .positions.filter((_: number, i: number) => i % 3 === 0);
   });
   expect(Math.min(...other) + center[0]).toBeGreaterThan(0.5 - 1e-6);
 
@@ -675,7 +679,9 @@ test("the section's plane is dragged by its ball, its arrow and itself", async (
     size: number;
   };
   const widget = () =>
-    page.evaluate(() => (window as any).__gecko.sectionWidget()) as Promise<Widget>;
+    page.evaluate(() =>
+      (window as any).__gecko.sectionWidget(),
+    ) as Promise<Widget>;
   const screen = (p: number[]) =>
     page.evaluate((q) => (window as any).__gecko.screenOf(q), p) as Promise<
       [number, number]
@@ -702,17 +708,23 @@ test("the section's plane is dragged by its ball, its arrow and itself", async (
   // The ball: the point moves, the normal does not.
   await drag(await screen(start.origin), [60, 0]);
   const moved = await widget();
-  expect(Math.hypot(...moved.origin.map((x, k) => x - start.origin[k]))).toBeGreaterThan(0.1);
+  expect(
+    Math.hypot(...moved.origin.map((x, k) => x - start.origin[k])),
+  ).toBeGreaterThan(0.1);
   expect(moved.normal).toEqual(start.normal);
   // What is cut is that plane, and the fields say so.
-  const plane = await page.evaluate(() => (window as any).__gecko.sectionPlane());
+  const plane = await page.evaluate(() =>
+    (window as any).__gecko.sectionPlane(),
+  );
   expect(plane.d).toBeCloseTo(dot(plane.normal, moved.origin), 9);
   await expect(page.locator("[data-test=cut-px]")).toHaveValue(
     String(Number(moved.origin[0].toPrecision(6))),
   );
   // The camera stood aside: the cube is where it was on the screen.
   const still = await screen([1, 1, 1]);
-  expect(Math.hypot(still[0] - corner[0], still[1] - corner[1])).toBeLessThan(0.5);
+  expect(Math.hypot(still[0] - corner[0], still[1] - corner[1])).toBeLessThan(
+    0.5,
+  );
 
   // The arrow's head: the normal turns, a unit still, about the same point.
   // Taken at its head, a little short of its point.
@@ -721,7 +733,9 @@ test("the section's plane is dragged by its ball, its arrow and itself", async (
   const turned = await widget();
   expect(turned.origin).toEqual(moved.origin);
   expect(Math.hypot(...turned.normal)).toBeCloseTo(1, 9);
-  expect(dot(turned.normal, moved.normal)).toBeLessThan(Math.cos((10 * Math.PI) / 180));
+  expect(dot(turned.normal, moved.normal)).toBeLessThan(
+    Math.cos((10 * Math.PI) / 180),
+  );
 
   // The sheet, away from the ball and the arrow: dragged the way the arrow
   // points on the screen, the plane slides along its normal and only so.
@@ -742,7 +756,9 @@ test("the section's plane is dragged by its ball, its arrow and itself", async (
   expect(slid.normal).toEqual(turned.normal);
   const by = slid.origin.map((x, k) => x - turned.origin[k]);
   expect(dot(by, n)).toBeGreaterThan(0.05);
-  expect(Math.hypot(...by.map((x, k) => x - dot(by, n) * n[k]))).toBeLessThan(1e-9);
+  expect(Math.hypot(...by.map((x, k) => x - dot(by, n) * n[k]))).toBeLessThan(
+    1e-9,
+  );
 
   // Off, and the widget goes with the cut.
   await page.locator("[data-test=cut-on]").uncheck();
@@ -5604,7 +5620,9 @@ test("a group of entities of the geometry hides them, and they cannot be picked"
   await page.locator("[data-test=group-new]").fill("aside");
   await page.locator("[data-test=group-make]").click();
   await expect(page.locator("[data-test=group-entities]")).toHaveText("3");
-  await expect(page.locator("#status")).toContainText("3 entities of the geometry");
+  await expect(page.locator("#status")).toContainText(
+    "3 entities of the geometry",
+  );
 
   // Hidden with the group: not drawn, and so not picked.
   await page.locator("[data-test=group-shown]").uncheck();
@@ -6184,7 +6202,10 @@ test("Tab completes in the console, and the function being typed says what it do
   await field.fill("gecko.show_sh");
   await field.press("Tab");
   await expect(field).toHaveValue("gecko.show_sheet");
-  await expect(hint.locator(".choices button")).toHaveText(["show_sheet", "show_sheets_of"]);
+  await expect(hint.locator(".choices button")).toHaveText([
+    "show_sheet",
+    "show_sheets_of",
+  ]);
   // The name typed is a function: its call and what it does, with its page.
   await expect(hint.locator(".call")).toHaveText(
     "gecko.show_sheet(edge, { mode, color, gradient, others, layer, alpha, add })",
@@ -6227,7 +6248,10 @@ test("the toolbar links to the documentation", async ({ page }) => {
   const errors = await boot(page);
   const docs = page.locator("[data-test=docs]");
   await expect(docs).toBeVisible();
-  await expect(docs).toHaveAttribute("href", "https://franck-ledoux.github.io/gecko-rs/");
+  await expect(docs).toHaveAttribute(
+    "href",
+    "https://franck-ledoux.github.io/gecko-rs/",
+  );
   await expect(docs).toHaveAttribute("target", "_blank");
   expect(errors).toEqual([]);
 });
@@ -6238,8 +6262,14 @@ test("the planes of symmetry are listed, shown, and mirror and symmetrize the bl
   // The half dome: a hemisphere on the plane y = 0 it was cut along, in a
   // far field cut likewise. Two mirrors, x = 0 and z = 0, and the cut.
   const errors = await boot(page);
-  const msh = await readFile("../crates/gecko-lua/tests/fixtures/dome.msh", "utf8");
-  await page.evaluate((m) => (window as any).__gecko.loadGeometry("dome.msh", m), msh);
+  const msh = await readFile(
+    "../crates/gecko-lua/tests/fixtures/dome.msh",
+    "utf8",
+  );
+  await page.evaluate(
+    (m) => (window as any).__gecko.loadGeometry("dome.msh", m),
+    msh,
+  );
   await page.evaluate(() => (window as any).__gecko.refresh());
   await openSection(page, "planes");
   const rows = page.locator("[data-test=plane]");
@@ -6249,40 +6279,70 @@ test("the planes of symmetry are listed, shown, and mirror and symmetrize the bl
   await expect(rows.nth(2)).toContainText("cut along surfaces 2, 3");
 
   // Shown, it is drawn with what is shown of sheets and chords.
-  const before = await page.evaluate(() => (window as any).__gecko.overlaysDrawn());
+  const before = await page.evaluate(() =>
+    (window as any).__gecko.overlaysDrawn(),
+  );
   await rows.nth(2).locator("[data-test=plane-shown]").check();
   await page.waitForFunction(
     (n) => (window as any).__gecko.overlaysDrawn() > n,
     before,
   );
-  expect(await page.evaluate(() => (window as any).__gecko.message())).toBe("1 plane shown");
+  expect(await page.evaluate(() => (window as any).__gecko.message())).toBe(
+    "1 plane shown",
+  );
   // Named on the model, in a pill of its color.
   await expect(page.locator("[data-test=plane-tag]")).toHaveText("3 · cut ⟂ y");
 
   // A box round the whole half: every node on one side of the cut.
   await page.evaluate(() => {
-    (window as any).__gecko.apply({ op: "box_geometry", surfaces: [], margin: 0 });
+    (window as any).__gecko.apply({
+      op: "box_geometry",
+      surfaces: [],
+      margin: 0,
+    });
   });
   await page.evaluate(() => (window as any).__gecko.refresh());
-  await page.locator("[data-test=plane]").nth(2).locator("[data-test=plane-mirror]").click();
-  await page.waitForFunction(() => (window as any).__gecko.stats().blocks === 2);
-  expect(await page.evaluate(() => (window as any).__gecko.message())).toContain(
-    "the images on nothing: the model stops at this plane",
+  await page
+    .locator("[data-test=plane]")
+    .nth(2)
+    .locator("[data-test=plane-mirror]")
+    .click();
+  await page.waitForFunction(
+    () => (window as any).__gecko.stats().blocks === 2,
   );
+  expect(
+    await page.evaluate(() => (window as any).__gecko.message()),
+  ).toContain("the images on nothing: the model stops at this plane");
 
   // Made symmetric again, the mesh with it, exactly.
   await page.locator("[data-test=planes-mesh]").check();
-  await page.locator("[data-test=plane]").nth(2).locator("[data-test=plane-symmetrize]").click();
+  await page
+    .locator("[data-test=plane]")
+    .nth(2)
+    .locator("[data-test=plane-symmetrize]")
+    .click();
   await page.waitForFunction(() =>
-    String((window as any).__gecko.message()).includes("the mesh made symmetric"),
+    String((window as any).__gecko.message()).includes(
+      "the mesh made symmetric",
+    ),
   );
-  expect(await page.evaluate(() => (window as any).__gecko.stats().mesh.nodes)).toBeGreaterThan(0);
+  expect(
+    await page.evaluate(() => (window as any).__gecko.stats().mesh.nodes),
+  ).toBeGreaterThan(0);
   // Across x = 0 the box is on both sides: refused, and said.
-  await page.locator("[data-test=plane]").nth(0).locator("[data-test=plane-mirror]").click();
+  await page
+    .locator("[data-test=plane]")
+    .nth(0)
+    .locator("[data-test=plane-mirror]")
+    .click();
   await page.waitForFunction(() =>
-    String((window as any).__gecko.message()).includes("on both sides of the plane"),
+    String((window as any).__gecko.message()).includes(
+      "on both sides of the plane",
+    ),
   );
-  expect(await page.evaluate(() => (window as any).__gecko.stats().blocks)).toBe(2);
+  expect(
+    await page.evaluate(() => (window as any).__gecko.stats().blocks),
+  ).toBe(2);
 
   // A plane typed in, by a point and a normal: shown with the found one,
   // in a color of its own.
@@ -6302,14 +6362,18 @@ test("the planes of symmetry are listed, shown, and mirror and symmetrize the bl
   await page.locator("[data-test=planes-mesh]").uncheck();
   await page.locator("[data-test=planes-within]").fill("0");
   await page.locator("[data-test=given-mirror]").click();
-  await page.waitForFunction(() => (window as any).__gecko.stats().blocks === 4);
-  expect(await page.evaluate(() => (window as any).__gecko.message())).toContain(
-    "0 nodes in the plane shared",
+  await page.waitForFunction(
+    () => (window as any).__gecko.stats().blocks === 4,
   );
+  expect(
+    await page.evaluate(() => (window as any).__gecko.message()),
+  ).toContain("0 nodes in the plane shared");
   // The words on the buttons fit in them.
   const cut = await page
     .locator("#sec-planes button")
-    .evaluateAll((all) => all.filter((b) => b.scrollWidth > b.clientWidth).length);
+    .evaluateAll(
+      (all) => all.filter((b) => b.scrollWidth > b.clientWidth).length,
+    );
   expect(cut).toBe(0);
   expect(errors).toEqual([]);
 });
@@ -7223,7 +7287,9 @@ test("Del takes away every face of a patch picked, in one step", async ({
     });
   }
   await page.evaluate(() => (window as any).__gecko.refresh());
-  const faces = await page.evaluate(() => (window as any).__gecko.stats().faces);
+  const faces = await page.evaluate(
+    () => (window as any).__gecko.stats().faces,
+  );
   expect(faces).toBeGreaterThan(2);
 
   // Two of them picked, as two clicks pick them.
@@ -7540,7 +7606,9 @@ test("a sheet and a chord shown from the console are drawn, and go with a cut", 
      end
      for _, pair in ipairs(both) do gecko.glue_faces(pair[1], pair[2]) end`,
   );
-  await page.waitForFunction(() => (window as any).__gecko.stats().blocks === 27);
+  await page.waitForFunction(
+    () => (window as any).__gecko.stats().blocks === 27,
+  );
   await lua(
     page,
     `local f
@@ -7552,15 +7620,21 @@ test("a sheet and a chord shown from the console are drawn, and go with a cut", 
   );
   // The dual sheet's surface and lines, the chord's blocks, their edges,
   // and its thread: something of each drawn.
-  await page.waitForFunction(() => (window as any).__gecko.overlaysDrawn() >= 4);
+  await page.waitForFunction(
+    () => (window as any).__gecko.overlaysDrawn() >= 4,
+  );
   await lua(page, "gecko.hide()");
-  await page.waitForFunction(() => (window as any).__gecko.overlaysDrawn() === 0);
+  await page.waitForFunction(
+    () => (window as any).__gecko.overlaysDrawn() === 0,
+  );
 
   // Shown again, then a cut: what was shown is something else now, and goes.
   await lua(page, `gecko.show_sheet(SHEET, { mode = "dual" })`);
   await page.waitForFunction(() => (window as any).__gecko.overlaysDrawn() > 0);
   await lua(page, "gecko.split_sheet(SHEET, 0.5)");
-  await page.waitForFunction(() => (window as any).__gecko.overlaysDrawn() === 0);
+  await page.waitForFunction(
+    () => (window as any).__gecko.overlaysDrawn() === 0,
+  );
   expect(errors).toEqual([]);
 });
 
@@ -7618,7 +7692,9 @@ test("the smoother picked in the panel is the one R runs", async ({ page }) => {
   await page.reload();
   await boot(page);
   await openParams(page);
-  await expect(page.locator("[data-test=smooth-method]")).toHaveValue("laplace");
+  await expect(page.locator("[data-test=smooth-method]")).toHaveValue(
+    "laplace",
+  );
   expect(errors).toEqual([]);
 });
 
@@ -9338,14 +9414,92 @@ test("⇧G shows a surface's cross field and ⇧F blocks it along it", async ({
   // Again, and it goes.
   await page.keyboard.press("Shift+G");
   await expect(page.locator("#status")).toContainText("no cross field shown");
-  await page.waitForFunction(() => (window as any).__gecko.overlaysDrawn() === 0);
+  await page.waitForFunction(
+    () => (window as any).__gecko.overlaysDrawn() === 0,
+  );
 
   await page.keyboard.press("Shift+F");
   await page.waitForFunction(() => (window as any).__gecko.stats().faces === 5);
-  await expect(page.locator("#status")).toContainText("blocked along its cross field");
+  await expect(page.locator("#status")).toContainText(
+    "blocked along its cross field",
+  );
   // One step of undo.
   await page.evaluate(() => (window as any).__gecko.apply({ op: "undo" }));
   await page.evaluate(() => (window as any).__gecko.refresh());
   await page.waitForFunction(() => (window as any).__gecko.stats().faces === 0);
+  expect(errors).toEqual([]);
+});
+
+test("⇧W lays a ribbon of faces: two edges, then one click a face", async ({
+  page,
+}) => {
+  // Two rows of three squares, a gap of one between them: the ribbon fills
+  // the gap, from the top sides of the one row to the bottom sides of the
+  // other.
+  const errors = await boot(page);
+  await page.evaluate(EDGE_NEAR);
+  await page.evaluate(() => {
+    const g = (window as any).__gecko;
+    for (const y of [0, 2]) {
+      for (const x of [0, 1, 2]) {
+        g.apply({
+          op: "add_face",
+          corners: [
+            [x, y, 0],
+            [x + 1, y, 0],
+            [x + 1, y + 1, 0],
+            [x, y + 1, 0],
+          ],
+        });
+      }
+    }
+  });
+  await page.evaluate(() => (window as any).__gecko.refresh());
+  await page.evaluate(() => (window as any).__gecko.snapTo("+z"));
+  await page.evaluate(() => (window as any).__gecko.run("recenter"));
+  await page.evaluate(() => (window as any).__gecko.settled());
+  const faces = () =>
+    page.evaluate(() => (window as any).__gecko.stats().faces as number);
+  expect(await faces()).toBe(6);
+
+  const box = (await page.locator("#view").boundingBox())!;
+  const click = async (want: [number, number, number]) => {
+    const edge = await page.evaluate((w) => (window as any).edgeNear(w), want);
+    const at = (await page.evaluate(
+      (e) => (window as any).__gecko.edgeScreen(e),
+      edge,
+    )) as [number, number];
+    await page.mouse.click(box.x + at[0], box.y + at[1]);
+  };
+
+  await page.evaluate(() => (window as any).__gecko.run("ribbon"));
+  await expect(page.locator("#status")).toContainText("click an edge");
+
+  // The first face: an edge, and the one across from it.
+  await click([0.5, 1, 0]);
+  await expect(page.locator("#status")).toContainText("across from it");
+  await click([0.5, 2, 0]);
+  await expect.poll(faces).toBe(7);
+
+  // Then one click a face, along either side.
+  await click([1.5, 1, 0]);
+  await expect.poll(faces).toBe(8);
+  await click([2.5, 2, 0]);
+  await expect.poll(faces).toBe(9);
+  await expect(page.locator("#status")).toContainText("beside face");
+
+  // Welded all along: one patch, and the ribbon's sides shared.
+  expect(
+    await page.evaluate(() => (window as any).__gecko.stats().patches),
+  ).toBe(1);
+  expect(
+    await page.evaluate(() => (window as any).__gecko.stats().edges),
+    // Each row of three is ten edges; the ribbon adds only its four
+    // sides across, the ones along it being the rows' own.
+  ).toBe(10 + 10 + 4);
+
+  // Esc ends it, and a click is a click again.
+  await page.keyboard.press("Escape");
+  await expect(page.locator("#status")).toContainText("ribbon done");
   expect(errors).toEqual([]);
 });
