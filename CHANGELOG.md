@@ -3,7 +3,7 @@
 Versions are what a reader can download, and this is what they get. Dates are
 the day a tag was cut.
 
-## Unreleased
+## 0.4.3
 
 - **Fitting by cutting spares the blocks next to a surface.** The surface
   being fitted gives way: its points along a curve it shares slide onto
