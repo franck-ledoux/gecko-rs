@@ -254,17 +254,22 @@ there. A line ending close to one is taken to it.
 **Fitting by cutting.** Where the field cannot fit — two lines sent in
 from opposite sides cross on the way, or a line comes to the middle of a
 side of theirs — the surface is blocked as if the blocks next to it were
-not there, and the two are cut to fit each other:
+not there, then bent and cut to fit them. The blocks already there are
+left alone as far as they can be: it is the new surface that gives way.
 
-- each point of theirs on the boundary its own faces have not cuts its
-  faces across, as a sheet is cut ([Cutting a patch](#cutting-a-patch)),
-  from there to the far side;
-- each point of its own they have not cuts theirs, through every face
-  joined to them, as far as the cut goes;
-- on each curve they share, the two sides' points are paired in order
-  along it, and a point of its own a quarter of the gap to the next one
-  from one of theirs slides onto it rather than a thin row being cut
-  between the two.
+- **Bent.** On each curve they share, between two points both sides
+  already have — the curve's ends, its corners — its own points and
+  theirs are paired in order along it, and its own slide onto theirs,
+  however far: a whole row of its faces widens or narrows to fit.
+- **Cut across.** Each point of theirs left over cuts its faces across,
+  as a sheet is cut ([Cutting a patch](#cutting-a-patch)), from there to
+  the far side.
+- **Theirs cut, only where it must.** Where it has more points on a
+  stretch than they do, a point of its own left over cuts the row of
+  theirs it lies along in two, through the middle — never where the
+  point is, which may be next to one of their sides and leave a sliver
+  — and the cut runs on through every face joined to them. The point
+  then slides onto the new node.
 
 Cut by cut, until both sides of every curve they share have the same
 points; then its faces are laid on theirs. The status line says how many
@@ -291,10 +296,13 @@ Bending lines to fit can leave a face a little out of square:
 
 What it does not do yet:
 
-- **The last surface of a closed body.** Every cut across the surface
-  that closes a body runs round it and comes back into the surface
-  somewhere else, and the cuts need not end: after 64 it is refused. The
-  last strip of a double ellipsoid is the case.
+- **The last surface of a closed body, sometimes.** A cut into the
+  blocks next to the surface that closes a body can run round it and come
+  back into the surface's other side, which then needs a cut of its own,
+  and so on: after 64 cuts it is refused, saying so. On the double
+  ellipsoid it depends on the triangles: on one mesh of it all eight
+  surfaces are blocked, one after the other; on a coarser one the last is
+  refused.
 
 - **Sharp corners on coarse triangles.** A corner sharper than 45° is
   the corner of one face, but only where a few triangles reach into it:

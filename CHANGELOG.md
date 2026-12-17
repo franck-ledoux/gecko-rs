@@ -5,14 +5,25 @@ the day a tag was cut.
 
 ## Unreleased
 
+- **Fitting by cutting spares the blocks next to a surface.** The surface
+  being fitted gives way: its points along a curve it shares slide onto
+  theirs, in order, however far, and their blocks are cut only where it
+  has more points than they do — through the middle of a row, not beside
+  one of their sides. Blocking the double ellipsoid's strips 2 and 7 cuts
+  their neighbours 3 times rather than 8, with no face thinner than 1:8
+  where there were slivers of 1:24; all eight of its surfaces can now be
+  blocked in turn. A surface whose cuts come back round a closed body is
+  refused saying so.
+
 - **Fitting by cutting leaves no seam.** A cut into the blocks next to a
   surface put its new node on the curve at a share of the straight side it
   cut. Along a curved side that could land it past the layout's next point,
   and the faces laid between the two crossed: laid beside the blocks
   rather than welded to them, a seam of open edges along the curve. The
-  flat base of a double ellipsoid, blocked last but one, left ten. The new
-  node now goes to the layout's point when it would cross, and a fit that
-  would still lay a side its neighbours do not have is refused, not laid.
+  flat base of a double ellipsoid, blocked last but one, left ten. The
+  layout's points now slide onto their nodes in order along the curve, so
+  they cannot cross, and a fit that would still lay a side its neighbours
+  do not have is refused, not laid.
 
 ## 0.4.2
 

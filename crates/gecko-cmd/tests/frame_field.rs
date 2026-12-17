@@ -459,6 +459,56 @@ fn a_surface_its_field_cannot_fit_is_fitted_by_cutting() {
     s.apply(Command::Mesh { segments: 4 }).unwrap();
 }
 
+/// How thin each face of the blocking on a surface is: its narrower width,
+/// between the middles of two opposite sides, over its wider.
+fn thinnest_on(s: &Session, surface: i32) -> f64 {
+    let b = s.blocking();
+    let at: std::collections::HashMap<_, _> = b.nodes().collect();
+    let mid = |p: [f64; 3], q: [f64; 3]| [0, 1, 2].map(|i| (p[i] + q[i]) / 2.0);
+    let apart =
+        |p: [f64; 3], q: [f64; 3]| (0..3).map(|i| (p[i] - q[i]).powi(2)).sum::<f64>().sqrt();
+    b.faces()
+        .filter(|(f, _)| b.face_class(*f).is_some_and(|o| o.tag == surface))
+        .map(|(f, _)| {
+            let p = b.face_cells(f).unwrap().0.map(|n| at[&n]);
+            let u = apart(mid(p[0], p[3]), mid(p[1], p[2]));
+            let v = apart(mid(p[0], p[1]), mid(p[3], p[2]));
+            u.min(v) / u.max(v)
+        })
+        .fold(1.0, f64::min)
+}
+
+/// Fitting by cutting bends the strip's layout onto the points already
+/// on its curves, however far, and cuts the blocks next to it only where
+/// it has more points than they do, through the middle of a row: they gain
+/// few faces, and none thinner than they had. Cutting them where the
+/// layout's points were made slivers of one in twenty and more.
+#[test]
+fn fitting_by_cutting_spares_the_blocks_next_to_it() {
+    let mut s = loaded("frame_double_ellipsoid.msh");
+    block_all(&mut s, &[3, 1, 5, 8]);
+    let (faces, thinnest) = (s.blocking().faces().count(), thinnest_on(&s, 8));
+    let said = block_all(&mut s, &[2, 7]);
+    for message in &said {
+        // '..., N cut(s) into the blocks next to it'
+        let into: usize = message
+            .split(" cut")
+            .collect::<Vec<_>>()
+            .iter()
+            .rev()
+            .nth(1)
+            .and_then(|m| m.rsplit(' ').next())
+            .and_then(|n| n.parse().ok())
+            .unwrap_or(usize::MAX);
+        assert!(into <= 2, "{message}");
+    }
+    assert!(s.blocking().faces().count() <= faces + 30);
+    assert!(thinnest_on(&s, 8) >= thinnest * 0.99);
+    for surface in [2, 7] {
+        assert!(thinnest_on(&s, surface) > 1.0 / 8.0, "surface {surface}");
+    }
+}
+
 /// The last surface of the double ellipsoid closes it, and every cut across
 /// it runs round the body and back into it somewhere else: refused, saying
 /// why both ways failed, and the blocks next to it left as they were.
