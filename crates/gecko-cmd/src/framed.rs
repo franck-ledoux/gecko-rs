@@ -351,20 +351,73 @@ impl Session {
                 })
                 .map_err(|e| e.to_string())?;
                 theirs += 1;
-                // The node the cut made is the layout's point: it was put
-                // on the curve, a little off the straight side it cut.
+                // The node the cut made is the layout's point. It is the one
+                // that was not there before: the nearest node of all can be
+                // an older one beside it. The cut puts it at a share of the
+                // straight side and then on the curve, so along a curved
+                // side it can land past the layout's next point. The layout's
+                // point taken there would cross that one, and the faces would
+                // be laid over a seam. In that case the node goes where the
+                // layout's point is.
+                let before: HashSet<CellId> = along.nodes.iter().copied().collect();
                 let after = self.laid_along(&curves);
-                if let Some(y) = after
-                    .at
-                    .iter()
-                    .min_by(|p, q| apart(**p, x).total_cmp(&apart(**q, x)))
-                {
-                    layout.points[k] = *y;
+                let nearest = |fresh: bool| {
+                    after
+                        .nodes
+                        .iter()
+                        .zip(&after.at)
+                        .filter(|(n, _)| !fresh || !before.contains(n))
+                        .min_by(|p, q| apart(*p.1, x).total_cmp(&apart(*q.1, x)))
+                        .map(|(n, y)| (*n, *y))
+                };
+                let crosses = |y: [f64; 3]| -> bool {
+                    let PointOn::Curve(c) = layout.on[k] else {
+                        return false;
+                    };
+                    let place = |p: [f64; 3]| field.patch.along_curve(c, p);
+                    let (Some(s), Some(t)) = (place(x), place(y)) else {
+                        return false;
+                    };
+                    let (lo, hi) = (s.min(t), s.max(t));
+                    (0..layout.points.len()).any(|j| {
+                        j != k
+                            && layout.on[j] == PointOn::Curve(c)
+                            && place(layout.points[j]).is_some_and(|u| lo < u && u < hi)
+                    })
+                };
+                match nearest(true).or_else(|| nearest(false)) {
+                    Some((node, y))
+                        if crosses(y) && self.blocking.set_position(node, x).is_ok() => {}
+                    Some((_, y)) => layout.points[k] = y,
+                    None => {}
                 }
                 continue;
             }
             for (k, n) in matched_mine {
                 layout.fixed[k] = Some(n);
+            }
+            // Every side of the layout along a curve they share, between
+            // two of their nodes, is one of their edges: otherwise its
+            // faces would be laid beside theirs, not on them, and leave a
+            // seam. Refused rather than laid so.
+            let joined: HashSet<(usize, usize)> = along
+                .joined
+                .iter()
+                .map(|&(i, j, _)| (i.min(j), i.max(j)))
+                .collect();
+            for (p, q, on) in layout.boundary_sides() {
+                if !on.iter().all(|c| shared.contains(c)) {
+                    continue;
+                }
+                if let (Some(i), Some(j)) = (layout.fixed[p], layout.fixed[q]) {
+                    if !joined.contains(&(i.min(j), i.max(j))) {
+                        return Err(format!(
+                            "fitting it by cutting left a side of its own from {:?} to {:?} \
+                             that is no side of the blocks next to it",
+                            along.at[i], along.at[j]
+                        ));
+                    }
+                }
             }
             return Ok((layout, along, own, theirs));
         }

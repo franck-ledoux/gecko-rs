@@ -3,6 +3,17 @@
 Versions are what a reader can download, and this is what they get. Dates are
 the day a tag was cut.
 
+## Unreleased
+
+- **Fitting by cutting leaves no seam.** A cut into the blocks next to a
+  surface put its new node on the curve at a share of the straight side it
+  cut. Along a curved side that could land it past the layout's next point,
+  and the faces laid between the two crossed: laid beside the blocks
+  rather than welded to them, a seam of open edges along the curve. The
+  flat base of a double ellipsoid, blocked last but one, left ten. The new
+  node now goes to the layout's point when it would cross, and a fit that
+  would still lay a side its neighbours do not have is refused, not laid.
+
 ## 0.4.2
 
 - **A surface whose cross field cannot fit the blocks next to it is
