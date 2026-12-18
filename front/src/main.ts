@@ -19,6 +19,7 @@ import type {
   Fidelity,
   Metric,
   Quality,
+  Reply,
   Stats,
   SymmetryPlane,
 } from "./kernel";
@@ -3228,8 +3229,21 @@ async function boot() {
       await refresh();
       return;
     }
-    smoothingMesh = true;
     say(`${reply.message} — Esc stops it`);
+    reply = await stepMeshSmoothing(reply);
+    // Said only when this is what ended it: another command ends it too,
+    // and that one has said its own piece.
+    if (reply.script) message = reply.message;
+    await refresh();
+  }
+
+  /**
+   * Run the mesh smoothing set up stepwise to its end, a slice a frame:
+   * for the key, and for a script's `gecko.smooth_mesh`, which waits on
+   * it. Answers the last slice's reply.
+   */
+  async function stepMeshSmoothing(reply: Reply): Promise<Reply> {
+    smoothingMesh = true;
     let budget = 200;
     let generation = kernel.stats().mesh.generation;
     try {
@@ -3261,10 +3275,7 @@ async function boot() {
     } finally {
       smoothingMesh = false;
     }
-    // Said only when this is what ended it: another command ends it too,
-    // and that one has said its own piece.
-    if (reply.script) message = reply.message;
-    await refresh();
+    return reply;
   }
 
   /** Stop the smoothing of the mesh under way, at the end of its round. */
@@ -4103,7 +4114,20 @@ async function boot() {
     typed.push(source);
     walking = typed.length;
     echo("said", source);
-    const answer: Answer = lua.run(source);
+    let answer: Answer = lua.run(source);
+    // A script that smooths the mesh waits while the page runs the
+    // smoothing a slice at a time, drawing as it goes, and then goes on.
+    while (answer.ok && answer.pending === "smooth_mesh") {
+      if (answer.out) echo("was", answer.out.replace(/\n$/, ""));
+      await refresh();
+      say("the script smooths the mesh — Esc stops it");
+      const reply = await stepMeshSmoothing({
+        ok: true,
+        message: "the script smooths the mesh",
+        viewChanged: true,
+      });
+      answer = lua.goOn(reply.message ?? "");
+    }
     if (answer.out) echo("was", answer.out.replace(/\n$/, ""));
     if (answer.ok) {
       if (answer.value !== undefined) echo("was", answer.value);

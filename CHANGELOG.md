@@ -3,6 +3,15 @@
 Versions are what a reader can download, and this is what they get. Dates are
 the day a tag was cut.
 
+## Unreleased
+
+- **A script smoothing the mesh no longer freezes the page.** In the
+  console, `gecko.smooth_mesh` ran in one go on the page's own thread: on
+  a mesh of three million cells that was minutes with nothing drawn. The
+  script now waits while the page smooths a slice at a time, as the key
+  does — the readout says how far it has got, `Esc` stops it at the end of
+  the round, and the script goes on after it.
+
 ## 0.4.5
 
 0.4.4 was tagged but never released: its help card ran past the bottom

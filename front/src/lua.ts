@@ -23,6 +23,9 @@ export interface Answer {
   /** The value the chunk came to, if it came to one. */
   value?: string;
   error?: string;
+  /** Set when the chunk waits on something the page is to run first —
+   *  a mesh smoothing, a slice at a time — and then `goOn` with. */
+  pending?: "smooth_mesh";
 }
 
 /** Files, as the page can offer them. */
@@ -65,8 +68,18 @@ export class Interpreter {
 
   /** Run a chunk. Never throws: what went wrong is part of the answer. */
   run(source: string): Answer {
+    return this.call("lua_run", source);
+  }
+
+  /** Go on with a chunk that is `pending`, `said` being what the thing it
+   *  waited on came to. */
+  goOn(said: string): Answer {
+    return this.call("lua_go_on", said);
+  }
+
+  private call(f: string, text: string): Answer {
     try {
-      const raw = this.module.ccall("lua_run", "string", ["string"], [source]);
+      const raw = this.module.ccall(f, "string", ["string"], [text]);
       return JSON.parse(raw) as Answer;
     } catch (e) {
       return { ok: false, out: "", error: String(e) };

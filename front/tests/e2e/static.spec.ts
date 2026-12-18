@@ -6190,6 +6190,64 @@ test("the console runs Lua, and the scene catches up", async ({ page }) => {
   expect(errors).toEqual([]);
 });
 
+test("a script smoothing the mesh waits on it, and the page goes on drawing", async ({
+  page,
+}) => {
+  // The complaint this answers: a script ending in gecko.smooth_mesh on a
+  // mesh of three million cells held the page for minutes with nothing
+  // drawn, and looked frozen. The script waits on the smoothing now, which
+  // the page runs a slice at a time — so the readout says how far it has
+  // got while it runs, Esc ends it, and the script goes on after it.
+  const errors = await boot(page);
+  await openConsole(page);
+  await lua(
+    page,
+    `gecko.create_cube()
+     for _, n in ipairs(gecko.nodes()) do
+       if n.pos[1] > 0.5 and n.pos[2] > 0.5 and n.pos[3] > 0.5 then
+         gecko.move_node(n.id, {0.3, 0.3, 0.3})
+       end
+     end
+     gecko.mesh{ segments = 20 }
+     print("smoothed:", gecko.smooth_mesh{ rounds = 500 })
+     print("and " .. "after it")`,
+  );
+  // Running, and the page drawing as it runs: a page held by the script
+  // would show nothing until it ended.
+  await expect(page.locator("#status")).toContainText("Esc stops it", {
+    timeout: 30_000,
+  });
+  await expect(page.locator("[data-test=console-out]")).not.toContainText(
+    "and after it",
+  );
+  // Another line meanwhile is refused, rather than run in the middle.
+  await lua(page, 'print("too " .. "soon")');
+  await expect(page.locator("[data-test=console-out]")).toContainText(
+    "a script is still running",
+  );
+  await expect(page.locator("[data-test=console-out]")).not.toContainText(
+    "too soon",
+  );
+
+  // Esc ends the smoothing at the end of its round, and the script goes
+  // on with what the smoothing said.
+  await page.evaluate(() => (document.activeElement as HTMLElement)?.blur());
+  await page.keyboard.press("Escape");
+  await expect(page.locator("[data-test=console-out]")).toContainText(
+    "and after it",
+    { timeout: 30_000 },
+  );
+  await expect(page.locator("[data-test=console-out]")).toContainText(
+    /smoothed:\t.*smoothed/,
+  );
+  // And it ran fewer rounds than it was asked for.
+  const said = (await page
+    .locator("[data-test=console-out]")
+    .textContent())!.match(/smoothed:\t(.*)/)![1];
+  expect(said).not.toContain("500 times");
+  expect(errors).toEqual([]);
+});
+
 test("Tab completes in the console, and the function being typed says what it does", async ({
   page,
 }) => {

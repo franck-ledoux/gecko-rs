@@ -43,7 +43,7 @@ mkdir -p "$out"
 # module Vite will load: an ES module, for the web, that grows its heap.
 RUSTFLAGS="\
 -Clink-arg=--js-library=$here/crates/gecko-lua-wasm/host.js \
--Clink-arg=-sEXPORTED_FUNCTIONS=_lua_run,_malloc,_free,_main \
+-Clink-arg=-sEXPORTED_FUNCTIONS=_lua_run,_lua_go_on,_malloc,_free,_main \
 -Clink-arg=-sEXPORTED_RUNTIME_METHODS=UTF8ToString,stringToUTF8,lengthBytesUTF8,ccall \
 -Clink-arg=-sMODULARIZE=1 \
 -Clink-arg=-sEXPORT_ES6=1 \

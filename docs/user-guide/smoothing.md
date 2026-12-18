@@ -213,8 +213,14 @@ nodes at a time:
 
 A smoothing stopped is written in the script as the rounds it ran, so the
 script replays to the same mesh — which is why it stops at the end of a
-round and not in the middle of one. The terminal and `gecko.smooth_mesh`
-run it in one go, and end where the page does.
+round and not in the middle of one.
+
+A script run in the page's console — typed, or opened as a `.lua` — does
+the same: at `gecko.smooth_mesh` it waits while the page runs the
+smoothing a slice at a time, and goes on with the next line once it ends,
+whether it ran all its rounds or `Esc` stopped it. Meanwhile the console
+takes no other line. The terminal's `gecko run` smooths in one go, and
+ends where the page does.
 
 A cell made bad by the blocking — a block folded over, a corner on the
 wrong entity — is mended there, not here.

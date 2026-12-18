@@ -15,6 +15,7 @@ mod page {
     use std::ffi::{c_char, CStr, CString};
     use std::rc::Rc;
 
+    use gecko_lua::Kernel as _;
     use mlua::Lua;
 
     // Answered in JavaScript; see `host.js`. Each returns a string this side
@@ -103,6 +104,32 @@ mod page {
     }
 
     thread_local! {
+        /// A chunk paused on a mesh smoothing, for the page to step and then
+        /// resume: see [`lua_go_on`].
+        static PAUSED: RefCell<Option<mlua::Thread>> = const { RefCell::new(None) };
+    }
+
+    /// What a paused chunk asks the page to do before it goes on.
+    const SMOOTHING: &str = "smooth_mesh";
+
+    /// `gecko.smooth_mesh` in the page. A script runs as a coroutine, and
+    /// smoothing a mesh of millions of cells in one call held the page for
+    /// minutes with nothing drawn: here the smoothing is set up stepwise and
+    /// the script waits, while the page runs it a slice at a time — drawing
+    /// between slices, Esc ending it at the end of its round, as the key
+    /// does — and comes back with what it said. Called where it cannot
+    /// wait, it runs whole, as in the terminal.
+    const SMOOTH_MESH: &str = r#"
+local whole, begin = gecko.smooth_mesh, gecko.begin_smooth_mesh
+gecko.begin_smooth_mesh = nil
+gecko.smooth_mesh = function(options)
+  if not coroutine.isyieldable() then return whole(options) end
+  begin(options)
+  return coroutine.yield("smooth_mesh")
+end
+"#;
+
+    thread_local! {
         /// What `print` wrote while the last chunk ran.
         static PRINTED: RefCell<String> = const { RefCell::new(String::new()) };
     }
@@ -135,20 +162,91 @@ mod page {
                 Ok(())
             })?;
             lua.globals().set("print", print)?;
+            // The smoothing set up and not run, for `SMOOTH_MESH` to wait on.
+            let begin = lua.create_function(|_, options: Option<mlua::Table>| {
+                let mut command = serde_json::json!({ "op": "smooth_mesh", "stepwise": true });
+                if let Some(options) = options {
+                    for pair in options.pairs::<String, mlua::Value>() {
+                        let (key, value) = pair?;
+                        let value = match (key.as_str(), value) {
+                            ("rounds", mlua::Value::Integer(n)) => serde_json::json!(n),
+                            ("share", mlua::Value::Number(x)) => serde_json::json!(x),
+                            ("share", mlua::Value::Integer(n)) => serde_json::json!(n),
+                            ("rounds" | "share", other) => {
+                                return Err(mlua::Error::external(format!(
+                                    "{key} of smooth_mesh is a number, not {}",
+                                    other.type_name()
+                                )))
+                            }
+                            _ => {
+                                return Err(mlua::Error::external(format!(
+                                    "\"{key}\" is not an option of smooth_mesh: its options \
+                                     are rounds, share"
+                                )))
+                            }
+                        };
+                        command[key] = value;
+                    }
+                }
+                let reply: serde_json::Value =
+                    serde_json::from_str(&Web.apply(&command.to_string()))
+                        .map_err(mlua::Error::external)?;
+                if reply["ok"].as_bool() != Some(true) {
+                    return Err(mlua::Error::external(
+                        reply["error"].as_str().unwrap_or("refused").to_string(),
+                    ));
+                }
+                Ok(())
+            })?;
+            let gecko: mlua::Table = lua.globals().get("gecko")?;
+            gecko.set("begin_smooth_mesh", begin)?;
+            lua.load(SMOOTH_MESH).exec()?;
             *cell.borrow_mut() = Some(lua);
             Ok(())
         })
     }
 
-    /// Run a chunk, and say what happened as JSON.
+    /// Run a chunk, and say what happened as JSON: what it came to, what
+    /// went wrong, or — `"pending": "smooth_mesh"` — that it waits on a
+    /// mesh smoothing the page is to step and then [`lua_go_on`] it.
     ///
     /// # Safety
     /// `code` is a NUL-terminated string. The answer is this caller's to free.
     #[no_mangle]
     pub unsafe extern "C" fn lua_run(code: *const c_char) -> *mut c_char {
         let source = CStr::from_ptr(code).to_string_lossy().into_owned();
-        let answer = match run(&source) {
-            Ok(value) => serde_json::json!({ "ok": true, "value": value, "out": taken() }),
+        reply(run(&source))
+    }
+
+    /// Go on with the chunk paused on a mesh smoothing, `said` being what
+    /// the smoothing came to — what `gecko.smooth_mesh` gives back.
+    ///
+    /// # Safety
+    /// `said` is a NUL-terminated string. The answer is this caller's to free.
+    #[no_mangle]
+    pub unsafe extern "C" fn lua_go_on(said: *const c_char) -> *mut c_char {
+        let said = CStr::from_ptr(said).to_string_lossy().into_owned();
+        let answer = match PAUSED.with(|p| p.borrow_mut().take()) {
+            Some(thread) => step(thread, mlua::MultiValue::new(), Some(said)),
+            None => Err(mlua::Error::external("there is no script waiting")),
+        };
+        reply(answer)
+    }
+
+    /// What a chunk came to, for the page.
+    enum Ran {
+        Done(Option<String>),
+        Waiting,
+    }
+
+    fn reply(ran: mlua::Result<Ran>) -> *mut c_char {
+        let answer = match ran {
+            Ok(Ran::Done(value)) => {
+                serde_json::json!({ "ok": true, "value": value, "out": taken() })
+            }
+            Ok(Ran::Waiting) => {
+                serde_json::json!({ "ok": true, "pending": SMOOTHING, "out": taken() })
+            }
             Err(e) => serde_json::json!({ "ok": false, "error": e.to_string(), "out": taken() }),
         };
         CString::new(answer.to_string())
@@ -165,19 +263,45 @@ mod page {
     /// Tried as an expression first, so that typing `gecko.stats()` shows the
     /// answer rather than nothing — the thing every console does and nobody
     /// thinks about until it is missing.
-    fn run(source: &str) -> mlua::Result<Option<String>> {
+    fn run(source: &str) -> mlua::Result<Ran> {
         interpreter()?;
+        if PAUSED.with(|p| p.borrow().is_some()) {
+            return Err(mlua::Error::external(
+                "a script is still running — it waits on a mesh smoothing, which Esc ends",
+            ));
+        }
         LUA.with(|cell| {
             let borrowed = cell.borrow();
             let lua = borrowed.as_ref().expect("an interpreter");
-            let value: mlua::Value = match lua.load(format!("return {source}")).eval() {
-                Ok(value) => value,
-                Err(_) => lua.load(source).eval()?,
+            let chunk = match lua.load(format!("return {source}")).into_function() {
+                Ok(f) => f,
+                Err(_) => lua.load(source).into_function()?,
             };
-            Ok(match value {
+            step(lua.create_thread(chunk)?, mlua::MultiValue::new(), None)
+        })
+    }
+
+    /// Run a chunk's coroutine on, until it ends or waits again.
+    fn step(
+        thread: mlua::Thread,
+        args: mlua::MultiValue,
+        said: Option<String>,
+    ) -> mlua::Result<Ran> {
+        let value: mlua::Value = match said {
+            Some(said) => thread.resume(said)?,
+            None => thread.resume(args)?,
+        };
+        if thread.status() == mlua::thread::ThreadStatus::Resumable {
+            PAUSED.with(|p| *p.borrow_mut() = Some(thread));
+            return Ok(Ran::Waiting);
+        }
+        LUA.with(|cell| {
+            let borrowed = cell.borrow();
+            let lua = borrowed.as_ref().expect("an interpreter");
+            Ok(Ran::Done(match value {
                 mlua::Value::Nil => None,
                 other => Some(show(lua, &other, 0)),
-            })
+            }))
         })
     }
 
