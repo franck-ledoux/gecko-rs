@@ -3,7 +3,11 @@
 Versions are what a reader can download, and this is what they get. Dates are
 the day a tag was cut.
 
-## Unreleased
+## 0.4.5
+
+0.4.4 was tagged but never released: its help card ran past the bottom
+of a 900 × 700 window on another machine's fonts. Everything it had is
+here.
 
 - **A curved edge no longer loops after the blocking is smoothed.** A
   bend was kept as a fixed offset from the cell's straight shape, and a
@@ -14,7 +18,9 @@ the day a tag was cut.
   as they have been since; the same script leaves every edge within 5%
   of its chord, as it was right after `gecko.aero_block`.
 
-## 0.4.4
+- **The help card fits a 900 × 700 window again**, with the ribbon's
+  `⇧W` on it: shorter lines, and `⇧X`, `⇧Y`, `⇧Z` said in the row for
+  `X`, `Y`, `Z`.
 
 - **Putting a point on a finely meshed surface is fast.** The nearest
   triangle was found by looking at every one, and a far field of 618,000
