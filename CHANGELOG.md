@@ -3,6 +3,17 @@
 Versions are what a reader can download, and this is what they get. Dates are
 the day a tag was cut.
 
+## Unreleased
+
+- **A curved edge no longer loops after the blocking is smoothed.** A
+  bend was kept as a fixed offset from the cell's straight shape, and a
+  smoothing that turned or shortened the cell left the offset as it was:
+  after an aero blocking and 27 smoothings, 23 edges came out more than
+  30% longer than their chords at degree 2, one twice as long, looping. A
+  bend now keeps where its cell's corners were, and is turned and scaled
+  as they have been since; the same script leaves every edge within 5%
+  of its chord, as it was right after `gecko.aero_block`.
+
 ## 0.4.4
 
 - **Putting a point on a finely meshed surface is fast.** The nearest

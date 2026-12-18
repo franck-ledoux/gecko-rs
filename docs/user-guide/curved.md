@@ -61,8 +61,15 @@ volume.
 A cell on nothing has a default shape — an edge its chord, a face the
 Coons patch of its edges, a block the volume of its faces — and can be
 made something else: by a cut, a pillow, a smoothing, or a hand on a
-control point. What is kept is the **difference** from the default, so a
-bent edge keeps its bend when a corner of it is dragged, and follows. A
+control point. What is kept is the **difference** from the default,
+with where the cell's corners were when it was taken. When the corners
+move, the difference is turned and scaled by the rotation and scale that
+best carry them from there to where they are, so a bent edge whose corner
+is dragged keeps its bend, turned and stretched with its chord. A cell
+only moved keeps its difference as it was. A smoothing, which moves
+nodes a lot, never leaves a cell with a bend made for another place: an
+edge turned square to how it was bent does not bulge sideways into a
+loop. A
 cell on the geometry is the geometry's, and putting a cell on it forgets
 what it was made; an edge on a surface is the exception, since the
 surface does not decide which curve on it the edge is, and it keeps a

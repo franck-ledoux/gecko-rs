@@ -129,7 +129,7 @@ fn a_control_point_moved_bends_its_cell_and_nothing_else() {
 }
 
 #[test]
-fn a_bent_edge_keeps_its_bend_when_a_corner_of_it_moves() {
+fn a_bent_edge_turns_and_stretches_with_its_corners() {
     let mut s = cube(3);
     let edge = &edges(&s)[0];
     let name = edge["edge"].as_u64().unwrap();
@@ -140,34 +140,51 @@ fn a_bent_edge_keeps_its_bend_when_a_corner_of_it_moves() {
         &mut s,
         json!({ "op": "move_control", "cell": "edge", "id": name, "index": [1], "to": to }),
     );
-    // The edge's first end, moved; the other end stays.
     let nodes: Vec<Value> = serde_json::from_str(&s.nodes_json()).unwrap();
-    let first = nodes
-        .iter()
-        .find(|n| apart(point(&n["pos"]), c[0]) < 1e-12)
-        .unwrap()["id"]
-        .as_u64()
-        .unwrap();
+    let node_at = |p: [f64; 3]| {
+        nodes
+            .iter()
+            .find(|n| apart(point(&n["pos"]), p) < 1e-12)
+            .unwrap()["id"]
+            .as_u64()
+            .unwrap()
+    };
+    let (first, last) = (node_at(c[0]), node_at(c[3]));
+    let sub = |a: [f64; 3], b: [f64; 3]| [0, 1, 2].map(|k| a[k] - b[k]);
+    let dot = |a: [f64; 3], b: [f64; 3]| (0..3).map(|k| a[k] * b[k]).sum::<f64>();
+    let off = |now: &[[f64; 3]], k: usize, t: f64| sub(now[k], lerp(now[0], now[3], t));
+
+    // One end moved: the chord turns and stretches, and the bend with it —
+    // as far off it, for its length, and at the same slant to it.
     let there = [c[0][0] - 0.3, c[0][1] + 0.1, c[0][2] - 0.2];
     apply(
         &mut s,
         json!({ "op": "move_node", "node": first, "to": there }),
     );
     let now = points(&named(&edges(&s), "edge", name)["control"]);
-    // Its chord moved with the corner, and the bend rode along: the second
-    // control point is off the new chord by the same push, the third on it.
-    let (a, b) = (now[0], now[3]);
-    assert!(apart(a, there) < 1e-12);
-    let off = |k: usize, t: f64| -> [f64; 3] {
-        let on = lerp(a, b, t);
-        [0, 1, 2].map(|d| now[k][d] - on[d])
-    };
-    assert!(
-        apart(off(1, 1.0 / 3.0), push) < 1e-12,
-        "{:?}",
-        off(1, 1.0 / 3.0)
+    assert!(apart(now[0], there) < 1e-12);
+    let (was_chord, chord) = (sub(c[3], c[0]), sub(now[3], now[0]));
+    let ratio = (dot(chord, chord) / dot(was_chord, was_chord)).sqrt();
+    let bend = off(&now, 1, 1.0 / 3.0);
+    assert!((dot(bend, bend).sqrt() - ratio * dot(push, push).sqrt()).abs() < 1e-12);
+    let slant = |v: [f64; 3], w: [f64; 3]| dot(v, w) / (dot(v, v) * dot(w, w)).sqrt();
+    assert!((slant(bend, chord) - slant(push, was_chord)).abs() < 1e-12);
+    assert!(apart(off(&now, 2, 2.0 / 3.0), [0.0; 3]) < 1e-12);
+
+    // The other end moved as far the same way: the edge has only moved
+    // from where it was bent, and the bend is the push again.
+    let shift = sub(there, c[0]);
+    let other = [0, 1, 2].map(|k| c[3][k] + shift[k]);
+    apply(
+        &mut s,
+        json!({ "op": "move_node", "node": last, "to": other }),
     );
-    assert!(apart(off(2, 2.0 / 3.0), [0.0; 3]) < 1e-12);
+    let now = points(&named(&edges(&s), "edge", name)["control"]);
+    assert!(
+        apart(off(&now, 1, 1.0 / 3.0), push) < 1e-12,
+        "{:?}",
+        off(&now, 1, 1.0 / 3.0)
+    );
 }
 
 #[test]

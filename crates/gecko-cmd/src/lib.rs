@@ -2052,6 +2052,41 @@ impl Session {
             table.remove(&name);
         } else {
             table.insert(name, delta);
+            let frame = self.frame_of(cell, name);
+            self.frames(cell).insert(name, frame);
+        }
+    }
+
+    /// Where a cell's corners are now: what its difference, taken now,
+    /// is turned and scaled from as they move.
+    fn frame_of(&self, cell: CellKind, name: CellId) -> shaped::Frame {
+        let corners: Vec<CellId> = match cell {
+            CellKind::Edge => self
+                .blocking
+                .edge_ends(name)
+                .map(|(p, q)| vec![p, q])
+                .unwrap_or_default(),
+            CellKind::Face => self
+                .blocking
+                .face_cells(name)
+                .map(|(c, _)| c.to_vec())
+                .unwrap_or_default(),
+            CellKind::Block => self
+                .blocking
+                .hexes()
+                .into_iter()
+                .find(|h| h.block == name)
+                .map(|h| h.corners.to_vec())
+                .unwrap_or_default(),
+        };
+        shaped::frame_of(&self.blocking, &corners)
+    }
+
+    fn frames(&mut self, cell: CellKind) -> &mut BTreeMap<CellId, shaped::Frame> {
+        match cell {
+            CellKind::Edge => &mut self.shapes.edges_at,
+            CellKind::Face => &mut self.shapes.faces_at,
+            CellKind::Block => &mut self.shapes.blocks_at,
         }
     }
 
@@ -2116,16 +2151,25 @@ impl Session {
             let on = self.blocking.edge_class(name);
             self.shapes.edges_on.insert(name, on);
         }
-        let table = match cell {
-            CellKind::Edge => &mut self.shapes.edges,
-            CellKind::Face => &mut self.shapes.faces,
-            CellKind::Block => &mut self.shapes.blocks,
+        // What the cell has now, turned as its corners have been: the move
+        // is added to that, and both are kept from where the corners are.
+        let had = match cell {
+            CellKind::Edge => self.shapes.edge(name, &self.blocking),
+            CellKind::Face => self.shapes.face(name, &self.blocking),
+            CellKind::Block => self.shapes.block(name, &self.blocking),
         };
-        let delta = match table.get(&name).and_then(|d| shaped::at_most(d, degree)) {
+        let delta = match had.and_then(|d| shaped::at_most(&d, degree)) {
             Some(d) => shaped::shaped(&d, &bump).ok_or_else(|| {
                 SessionError::BadCommand(format!("the {word}'s shape would not take the move"))
             })?,
             None => bump,
+        };
+        let frame = self.frame_of(cell, name);
+        self.frames(cell).insert(name, frame);
+        let table = match cell {
+            CellKind::Edge => &mut self.shapes.edges,
+            CellKind::Face => &mut self.shapes.faces,
+            CellKind::Block => &mut self.shapes.blocks,
         };
         table.insert(name, delta);
         Ok(Outcome {

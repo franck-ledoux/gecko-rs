@@ -126,9 +126,8 @@ pub fn edge_curves(
         // the surface does not decide. An edge on a curve is the curve.
         if on.is_none_or(|on| on.dim == SURFACE) {
             let made = shapes
-                .edges
-                .get(&edge)
-                .and_then(|d| shaped::at_most(d, degree))
+                .edge(edge, blocking)
+                .and_then(|d| shaped::at_most(&d, degree))
                 .and_then(|d| shaped::shaped(&curve.homogeneous(), &d))
                 .and_then(|s| s.to_curve().ok());
             if let Some(c) = made {
@@ -634,9 +633,8 @@ pub fn face_patches_of(
                 // A face on nothing, made something other than its Coons
                 // patch.
                 let made = shapes
-                    .faces
-                    .get(&face)
-                    .and_then(|d| shaped::at_most(d, degree))
+                    .face(face, blocking)
+                    .and_then(|d| shaped::at_most(&d, degree))
                     .and_then(|d| shaped::shaped(&surface.homogeneous(), &d))
                     .and_then(|s| s.to_surface().ok());
                 if let Some(made) = made {
@@ -781,9 +779,8 @@ pub fn block_volumes(
         if let Ok(mut v) = built {
             // A block made something other than the volume of its faces.
             let made = shapes
-                .blocks
-                .get(&hex.block)
-                .and_then(|d| shaped::at_most(d, degree))
+                .block(hex.block, blocking)
+                .and_then(|d| shaped::at_most(&d, degree))
                 .and_then(|d| shaped::shaped(&v.homogeneous(), &d))
                 .and_then(|s| s.to_volume().ok());
             if let Some(made) = made {
