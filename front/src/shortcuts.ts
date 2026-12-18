@@ -113,7 +113,7 @@ export const SHORTCUTS: readonly Shortcut[] = [
     show: "O",
     key: "o",
     action: "open",
-    does: "open a .msh or a .gcad, or replay a .lua",
+    does: "open a .msh or .gcad, or run a .lua",
     group: "Edit",
   },
   {
@@ -141,7 +141,7 @@ export const SHORTCUTS: readonly Shortcut[] = [
     show: "Del",
     key: "delete",
     action: "remove",
-    does: "remove the selected blocks, or the lit sheet",
+    does: "remove the selection or lit sheet",
     group: "Edit",
   },
   { show: "⌫", key: "backspace", action: "remove", does: "", group: "Edit" },
@@ -171,7 +171,7 @@ export const SHORTCUTS: readonly Shortcut[] = [
     key: "r",
     shift: true,
     action: "smooth-mesh",
-    does: "smooth the mesh, leaving the blocks as they are",
+    does: "smooth the mesh, not the blocks",
     group: "Mesh",
   },
   {
@@ -195,7 +195,7 @@ export const SHORTCUTS: readonly Shortcut[] = [
     key: "c",
     shift: true,
     action: "collapse-chord",
-    does: "collapse a chord between two opposite corners",
+    does: "collapse a chord at two corners",
     group: "Edit",
   },
   {
@@ -210,7 +210,7 @@ export const SHORTCUTS: readonly Shortcut[] = [
     show: "K",
     key: "k",
     action: "classify",
-    does: "put the whole blocking on the geometry — picking geometry, merge the picked curves or surfaces",
+    does: "fit to the geometry, or merge picks",
     group: "Geometry",
   },
   {
@@ -294,7 +294,7 @@ export const SHORTCUTS: readonly Shortcut[] = [
     key: "z",
     mod: true,
     action: "undo",
-    does: "take back the last change (ctrl Z on a PC)",
+    does: "undo (ctrl Z on a PC)",
     group: "Edit",
   },
   {
@@ -374,21 +374,21 @@ export const SHORTCUTS: readonly Shortcut[] = [
     show: "X",
     key: "x",
     action: "axis-x",
-    does: "look down X, Y or Z",
+    does: "look down X, Y or Z — with ⇧, back",
     group: "View",
   },
   { show: "Y", key: "y", action: "axis-y", does: "", group: "View" },
   { show: "Z", key: "z", action: "axis-z", does: "", group: "View" },
   {
-    show: "⇧X",
+    show: "",
     key: "x",
     shift: true,
     action: "axis--x",
-    does: "look down −X, −Y or −Z",
+    does: "",
     group: "View",
   },
   {
-    show: "⇧Y",
+    show: "",
     key: "y",
     shift: true,
     action: "axis--y",
@@ -396,7 +396,7 @@ export const SHORTCUTS: readonly Shortcut[] = [
     group: "View",
   },
   {
-    show: "⇧Z",
+    show: "",
     key: "z",
     shift: true,
     action: "axis--z",
@@ -407,7 +407,7 @@ export const SHORTCUTS: readonly Shortcut[] = [
     show: "V",
     key: "v",
     action: "quad",
-    does: "split the window into 3D, X, Y and Z",
+    does: "split the window into four views",
     group: "View",
   },
   {
@@ -565,7 +565,8 @@ function isTyping(target: KeyPress["target"]): boolean {
 }
 
 /** The table, grouped, for the help card to print. Rows with nothing to say
- *  are folded onto the one above them. */
+ *  are folded onto the one above them, and those with no cap either are in
+ *  its words alone. */
 export function helpRows(): {
   group: Shortcut["group"];
   keys: string[];
@@ -574,7 +575,9 @@ export function helpRows(): {
   const rows: { group: Shortcut["group"]; keys: string[]; does: string }[] = [];
   for (const shortcut of SHORTCUTS) {
     if (!shortcut.does && rows.length) {
-      rows[rows.length - 1].keys.push(shortcut.show);
+      // A key the row above already says in words — ⇧ with an axis —
+      // shows no cap of its own.
+      if (shortcut.show) rows[rows.length - 1].keys.push(shortcut.show);
       continue;
     }
     rows.push({

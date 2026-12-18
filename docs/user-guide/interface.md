@@ -101,7 +101,7 @@ cannot disagree with the release it was built from.
 | `←` `→`                  | step to the layer next door                                                   |
 | `P`                      | pillow the selected faces, or a fun sheet along the selected surfaces         |
 | `R`                      | smooth the blocking, as far as the geometry allows                            |
-| `⇧R`                     | smooth the mesh, leaving the blocks as they are                               |
+| `⇧R`                     | smooth the mesh, not the blocks                                               |
 | `⇧P`                     | o-grid all along that chord                                                   |
 | `⇧C`                     | collapse the chord between the two selected nodes, opposite corners of a face |
 | `E`                      | mesh every block, or take the mesh away                                       |

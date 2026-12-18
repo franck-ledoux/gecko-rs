@@ -4582,9 +4582,9 @@ async function boot() {
       // thing to balance.
       legend() +
       `</div>` +
-      `<p id="help-hint">Click a node, an edge or a face to pick it;` +
-      ` hold <kbd>W</kbd> and drag to catch every handle in a band;` +
-      ` <kbd>M</kbd> aims at the geometry instead. Any key closes this.</p>`;
+      `<p id="help-hint">Click a node, edge or face to pick it;` +
+      ` <kbd>W</kbd> and drag to catch a band;` +
+      ` <kbd>M</kbd> aims at the geometry. Any key closes this.</p>`;
   }
 
   /**
