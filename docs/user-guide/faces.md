@@ -399,6 +399,25 @@ gecko.show_medial_axis(12, { tolerance = 0.5, size = 4 })
 away, and `0` leaves every branch. `size` is the length of a piece, a tenth
 of the surface's own length when not given.
 
+**The quadrangles it gives.** `quads` shows, in place of the grey lines, the
+quadrangles the axis cuts the surface into, with sides about so long:
+
+```lua
+gecko.show_medial_axis(12, { quads = 4 })
+```
+
+A template is laid on each piece, by its colour, and each side of it is then
+given a whole number of sides of the mesh, so that the quadrangles meet side
+to side. The message says how many there are and how many points are
+irregular. Corners turning out have one quadrangle and every ring of the
+boundary is kept, however long the sides asked for; where the quadrangles
+could not be that long, they are made shorter and the message says what
+they are.
+
+They are not placed well yet: they have not been smoothed, a long side cuts
+across the curve it stands for, and a corner turning in may have no point on
+it.
+
 A surface further off its mean plane than 0.01% of its length is refused,
 and one whose boundary touches or crosses itself; both are said.
 

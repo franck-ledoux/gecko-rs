@@ -803,6 +803,9 @@ pub enum Command {
         tolerance: Option<f64>,
         #[serde(default)]
         size: Option<f64>,
+        /// Show the quadrangles it gives instead, with sides about so long.
+        #[serde(default)]
+        quads: Option<f64>,
     },
     /// An axis-aligned cube, `origin` being its lowest corner.
     CreateCube {
@@ -1697,7 +1700,8 @@ impl Session {
                 surface,
                 tolerance,
                 size,
-            } => return self.show_medial_axis(surface, tolerance, size),
+                quads,
+            } => return self.show_medial_axis(surface, tolerance, size, quads),
             _ => {}
         }
         let seen = self.topology();

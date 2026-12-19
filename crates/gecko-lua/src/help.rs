@@ -71,8 +71,8 @@ pub const HELP: &[Help] = &[
     ),
     h(
         "show_medial_axis",
-        "gecko.show_medial_axis(tag, { tolerance = …, size = … })",
-        "Show the medial axis of a planar surface, simplified by moving its boundary by at most the tolerance and cut into pieces of about the size: green where quadrangles run along it, red along their diagonals, blue at corners, purple at rounded ends.",
+        "gecko.show_medial_axis(tag, { tolerance = …, size = …, quads = … })",
+        "Show the medial axis of a planar surface, simplified by moving its boundary by at most the tolerance and cut into pieces of about the size: green where quadrangles run along it, red along their diagonals, blue at corners, purple at rounded ends. With quads, the quadrangles it gives, with sides about so long.",
         "user-guide/faces/#the-medial-axis-of-a-planar-surface",
     ),
     h(

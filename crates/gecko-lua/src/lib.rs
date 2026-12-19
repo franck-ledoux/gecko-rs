@@ -134,11 +134,11 @@ pub fn open(lua: &Lua, kernel: Rc<dyn Kernel>) -> mlua::Result<()> {
     command(lua, &gecko, &kernel, "show_medial_axis", |lua, a| {
         // `gecko.show_medial_axis(12, { tolerance = 0.1, size = 2 })`.
         let o = options(lua, &a, 1)?;
-        only("show_medial_axis", &o, &["tolerance", "size"])?;
+        only("show_medial_axis", &o, &["tolerance", "size", "quads"])?;
         Ok(with(
             json!({ "op": "show_medial_axis", "surface": at(lua, &a, 0)? }),
             &o,
-            &["tolerance", "size"],
+            &["tolerance", "size", "quads"],
         ))
     })?;
     command(lua, &gecko, &kernel, "hide_medial_axis", |_, _| {

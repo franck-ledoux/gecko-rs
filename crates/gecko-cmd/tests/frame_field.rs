@@ -536,6 +536,7 @@ fn the_medial_axis_is_shown_and_hidden_and_not_in_the_script() {
         surface,
         tolerance: None,
         size: None,
+        quads: None,
     };
     let out = s.apply(show(Some(1))).unwrap();
     assert!(
@@ -554,6 +555,19 @@ fn the_medial_axis_is_shown_and_hidden_and_not_in_the_script() {
     let axis = drawn(&s).expect("the axis drawn");
     assert!(!axis["threads"].as_array().unwrap().is_empty());
     assert!(!axis["lines"].as_array().unwrap().is_empty());
+    assert_eq!(s.script(), before);
+
+    // The quadrangles it gives, instead of the sides of its pieces.
+    let out = s
+        .apply(Command::ShowMedialAxis {
+            surface: Some(1),
+            tolerance: None,
+            size: None,
+            quads: Some(0.2),
+        })
+        .unwrap();
+    assert!(out.message.contains(" quadrangles with sides about "));
+    assert_eq!(json(s.faces_json()).as_array().unwrap().len(), 0);
     assert_eq!(s.script(), before);
 
     // Over the cross field, not instead of it.

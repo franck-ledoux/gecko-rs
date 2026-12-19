@@ -8,7 +8,8 @@ the day a tag was cut.
 - **The medial axis of a planar surface, shown.**
   `gecko.show_medial_axis(tag)` draws it simplified, cut into pieces and
   coloured by its medial angle, with where each piece goes on the
-  boundary. No block is made from it yet.
+  boundary. With `quads`, it shows the quadrangles the axis gives,
+  meeting side to side. No block is made from it yet.
 
 - **A script smoothing the mesh no longer freezes the page.** In the
   console, `gecko.smooth_mesh` ran in one go on the page's own thread: on

@@ -80,12 +80,37 @@ pub enum Kind {
     Round,
 }
 
+/// Where a piece of the axis starts or stops.
+#[derive(Clone, Debug)]
+pub enum Joint {
+    /// At a vertex of [`MedialAxis::vertices`], with the radius on the left
+    /// of the piece and the one on its right, of [`MedialAxis::radii`].
+    At {
+        vertex: usize,
+        left: usize,
+        right: usize,
+    },
+    /// At an end of the axis: the corner of the boundary there, or the
+    /// middle of the rounded end.
+    End([f64; 3]),
+}
+
+/// From a vertex of the axis to the boundary: shared by the two pieces
+/// either side of it.
+#[derive(Clone, Debug)]
+pub struct Radius {
+    pub vertex: usize,
+    pub foot: [f64; 3],
+}
+
 /// A piece of the axis and its two quadrangles.
 #[derive(Clone, Debug)]
 pub struct Piece {
     pub kind: Kind,
     /// Its line, through the medial points between its two ends.
     pub path: Vec<[f64; 3]>,
+    /// What is at its two ends.
+    pub joints: [Joint; 2],
     /// Where its two ends go on the boundary, on its left and on its
     /// right: the sides of its quadrangles.
     pub feet: [[[f64; 3]; 2]; 2],
@@ -102,6 +127,9 @@ pub struct MedialAxis {
     pub tolerance: f64,
     pub size: f64,
     pub pieces: Vec<Piece>,
+    /// Where its pieces meet, and the radii there.
+    pub vertices: Vec<[f64; 3]>,
+    pub radii: Vec<Radius>,
     /// Where it ends, and whether in a corner or in a rounded end.
     pub ends: Vec<([f64; 3], Kind)>,
     /// Where three branches or more meet.
@@ -593,10 +621,58 @@ impl Dual {
 /// corner on its left and on its right, and the cosine of its angle.
 struct Step {
     to: usize,
+    /// The side it leaves by, and the same of the polygon it comes to.
+    side: usize,
+    back: usize,
     left: usize,
     right: usize,
     length: f64,
     cosine: f64,
+}
+
+/// What a polygon has of the boundary between two of its sides along the
+/// axis.
+struct Gap {
+    /// Where its centre goes first and last.
+    from: P,
+    to: P,
+    /// The one place for both: its sharp corner, if it has one, or the
+    /// middle of it.
+    middle: P,
+}
+
+impl Dual {
+    /// `run` starts each side on the boundary, from `first` to `last`.
+    fn gap(
+        &self,
+        cell: usize,
+        first: usize,
+        run: &[usize],
+        last: usize,
+        feet: &HashMap<(usize, usize), P>,
+    ) -> Gap {
+        let (from, to) = (feet[&(cell, first)], feet[&(cell, last)]);
+        let mut line: Vec<usize> = run.to_vec();
+        line.push(last);
+        let inner = &line[1.min(line.len() - 1)..line.len() - 1];
+        let sharp = inner.iter().find(|v| self.sharp[**v]);
+        let middle = match (sharp, inner) {
+            (Some(v), _) | (None, [v]) => self.points[*v],
+            _ if run.is_empty() => from,
+            _ => {
+                let at = |k: usize| self.points[line[k]];
+                let long = |k: usize| dist(at(k), at(k + 1));
+                let mut left = 0.5 * (0..run.len()).map(long).sum::<f64>();
+                let mut k = 0;
+                while k + 1 < run.len() && left > long(k) {
+                    left -= long(k);
+                    k += 1;
+                }
+                between(at(k), at(k + 1), (left / long(k)).min(1.0))
+            }
+        };
+        Gap { from, to, middle }
+    }
 }
 
 impl MedialAxis {
@@ -819,8 +895,15 @@ fn traced(
                     let (right, left) = (cell.corners[i], cell.corners[(i + 1) % n]);
                     let m = between(cell.centre, dual.cells[to].centre, 0.5);
                     let (a, b) = (sub(dual.points[left], m), sub(dual.points[right], m));
+                    let other = &dual.cells[to];
+                    let m = other.corners.len();
+                    let back = (0..m).find(|&j| {
+                        other.corners[j] == left && other.corners[(j + 1) % m] == right
+                    })?;
                     Some(Step {
                         to,
+                        side: i,
+                        back,
                         left,
                         right,
                         length: dist(cell.centre, dual.cells[to].centre),
@@ -831,14 +914,61 @@ fn traced(
         })
         .collect();
     let end_kind = |c: usize| {
-        if dual.cells[c].corners.len() == 3 {
+        let cell = &dual.cells[c];
+        let n = cell.corners.len();
+        // Between two sides on the boundary, and sharp.
+        let sharp = (0..n).any(|i| {
+            let free = cell.across[i].is_none() && cell.across[(i + n - 1) % n].is_none();
+            free && dual.sharp[cell.corners[i]]
+        });
+        if n == 3 || sharp {
             Kind::Corner
         } else {
             Kind::Round
         }
     };
 
-    let mut pieces = Vec::new();
+    // Round each polygon, after each of its sides along the axis: where on
+    // the boundary its centre goes before the next.
+    let gaps: Vec<Vec<Gap>> = dual
+        .cells
+        .iter()
+        .enumerate()
+        .map(|(c, cell)| {
+            let n = cell.corners.len();
+            steps[c]
+                .iter()
+                .map(|s| {
+                    let run: Vec<usize> = (1..=n)
+                        .map(|d| (s.side + d) % n)
+                        .take_while(|i| cell.across[*i].is_none())
+                        .map(|i| cell.corners[i])
+                        .collect();
+                    let first = cell.corners[(s.side + 1) % n];
+                    let last = cell.corners[(s.side + 1 + run.len()) % n];
+                    dual.gap(c, first, &run, last, &feet)
+                })
+                .collect()
+        })
+        .collect();
+
+    let mut axis = MedialAxis {
+        surface: patch.surface,
+        span: patch.span,
+        tolerance,
+        size,
+        pieces: Vec::new(),
+        vertices: Vec::new(),
+        radii: Vec::new(),
+        ends: Vec::new(),
+        branchings: Vec::new(),
+        branches: 0,
+        boundary: Vec::new(),
+        moved: 0.0,
+        ends_before,
+    };
+    let mut vertex_of: HashMap<usize, usize> = HashMap::new();
+    let mut first_radius: HashMap<usize, usize> = HashMap::new();
     let mut branches = 0;
     let mut seen = vec![false; dual.cells.len()];
     let mut walk = |start: usize, first: usize, seen: &mut Vec<bool>| {
@@ -877,24 +1007,102 @@ fn traced(
         } else {
             (usize::from(at_start) + usize::from(at_last)).max(1)
         };
+        // Places along it, in half steps: an even one is a polygon, an odd
+        // one half way to the next, cut at only for want of polygons.
+        let every = if last < least { 1 } else { 2 };
         let n = ((total / size).round().clamp(0.0, 1e5) as usize)
             .max(least)
-            .min(last);
+            .min(2 * last / every);
+        let length_to = |half: usize| 0.5 * (along[half / 2] + along[half.div_ceil(2)]);
         let mut cuts = vec![0];
         for i in 1..n {
             let want = total * i as f64 / n as f64;
-            let at = along.partition_point(|x| *x < want);
-            let at = if at > 0 && want - along[at - 1] < along[at] - want {
-                at - 1
-            } else {
-                at
-            };
             // One after the last, and one left for each piece to come.
-            cuts.push(at.clamp(cuts[i - 1] + 1, last - (n - i)));
+            let (low, high) = (cuts[i - 1] + every, 2 * last - every * (n - i));
+            let near = (low..=high).step_by(every).min_by(|a, b| {
+                let off = |h: usize| (length_to(h) - want).abs();
+                off(*a).total_cmp(&off(*b))
+            });
+            cuts.push(near.expect("places enough"));
         }
-        cuts.push(last);
+        cuts.push(2 * last);
+        let place = |half: usize| {
+            let (a, b) = (cells[half / 2], cells[half.div_ceil(2)]);
+            plane.lift(between(dual.cells[a].centre, dual.cells[b].centre, 0.5))
+        };
+        // The vertex at each cut, and its radii on the left and the right of
+        // the piece that comes to it, and of the one that goes on.
+        let mut joints: Vec<[Joint; 2]> = Vec::new();
+        for &half in &cuts {
+            let k = half / 2;
+            if half % 2 == 1 {
+                // Between two polygons: straight to the two points the step
+                // runs between.
+                let vertex = axis.vertices.len();
+                axis.vertices.push(place(half));
+                for v in [taken[k].left, taken[k].right] {
+                    axis.radii.push(Radius {
+                        vertex,
+                        foot: plane.lift(dual.points[v]),
+                    });
+                }
+                let right = axis.radii.len() - 1;
+                let j = Joint::At {
+                    vertex,
+                    left: right - 1,
+                    right,
+                };
+                joints.push([j.clone(), j]);
+                continue;
+            }
+            let c = cells[k];
+            if steps[c].len() == 1 {
+                let end = Joint::End(plane.lift(gaps[c][0].middle));
+                joints.push([end.clone(), end]);
+                continue;
+            }
+            let vertex = *vertex_of.entry(c).or_insert_with(|| {
+                let vertex = axis.vertices.len();
+                axis.vertices.push(plane.lift(dual.cells[c].centre));
+                axis.radii.extend(gaps[c].iter().map(|g| Radius {
+                    vertex,
+                    foot: plane.lift(g.middle),
+                }));
+                first_radius.insert(c, axis.radii.len() - gaps[c].len());
+                vertex
+            });
+            let first = first_radius[&c];
+            let m = gaps[c].len();
+            // The radius after each side of the polygon along the axis, in
+            // the order of its steps.
+            let by_side = |side: usize| {
+                steps[c]
+                    .iter()
+                    .position(|s| s.side == side)
+                    .expect("a side along the axis")
+            };
+            let coming = (k > 0).then(|| {
+                let from = by_side(taken[k - 1].back);
+                Joint::At {
+                    vertex,
+                    left: first + (from + m - 1) % m,
+                    right: first + from,
+                }
+            });
+            let going = (k < last).then(|| {
+                let to = by_side(taken[k].side);
+                Joint::At {
+                    vertex,
+                    left: first + to,
+                    right: first + (to + m - 1) % m,
+                }
+            });
+            let one = coming.clone().or(going.clone()).expect("a step there");
+            joints.push([coming.unwrap_or(one.clone()), going.unwrap_or(one)]);
+        }
         for (i, w) in cuts.windows(2).enumerate() {
-            let part = &taken[w[0]..w[1]];
+            // The steps it is made of, whole or in part.
+            let part = &taken[w[0] / 2..w[1].div_ceil(2)];
             let length: f64 = part.iter().map(|s| s.length).sum();
             let cosine = if length > 0.0 {
                 part.iter().map(|s| s.cosine * s.length).sum::<f64>() / length
@@ -910,19 +1118,27 @@ fn traced(
             } else {
                 Kind::Diagonal
             };
-            let (a, b) = (cells[w[0]], cells[w[1]]);
-            let (f, l) = (part[0], part[part.len() - 1]);
-            let foot = |c: usize, v: usize| plane.lift(feet[&(c, v)]);
-            pieces.push(Piece {
+            let mut path = vec![place(w[0])];
+            path.extend((w[0] / 2 + 1..w[1].div_ceil(2)).map(|k| place(2 * k)));
+            path.push(place(w[1]));
+            let joints = [joints[i][1].clone(), joints[i + 1][0].clone()];
+            let foot = |end: usize, left: bool| match &joints[end] {
+                Joint::At {
+                    left: l, right: r, ..
+                } => axis.radii[if left { *l } else { *r }].foot,
+                Joint::End(_) => {
+                    let gap = &gaps[cells[if end == 0 { 0 } else { last }]][0];
+                    // Along the boundary, an end goes from the left of the
+                    // piece leaving it to its right.
+                    plane.lift(if left == (end == 0) { gap.from } else { gap.to })
+                }
+            };
+            let feet = [true, false].map(|left| [foot(0, left), foot(1, left)]);
+            axis.pieces.push(Piece {
                 kind,
-                path: cells[w[0]..=w[1]]
-                    .iter()
-                    .map(|c| plane.lift(dual.cells[*c].centre))
-                    .collect(),
-                feet: [
-                    [foot(a, f.left), foot(b, l.left)],
-                    [foot(a, f.right), foot(b, l.right)],
-                ],
+                path,
+                joints,
+                feet,
                 cosine,
             });
         }
@@ -962,26 +1178,19 @@ fn traced(
             boundary.push(ring);
         }
     }
-    MedialAxis {
-        surface: patch.surface,
-        span: patch.span,
-        tolerance,
-        size,
-        pieces,
-        ends: centres(|d| d <= 1)
-            .map(|(i, c)| (plane.lift(c.centre), end_kind(i)))
-            .collect(),
-        branchings: centres(|d| d > 2)
-            .map(|(_, c)| plane.lift(c.centre))
-            .collect(),
-        branches,
-        boundary,
-        moved: dual
-            .points
-            .iter()
-            .zip(&dual.from)
-            .map(|(p, q)| dist(*p, *q))
-            .fold(0.0, f64::max),
-        ends_before,
-    }
+    axis.ends = centres(|d| d <= 1)
+        .map(|(i, c)| (plane.lift(c.centre), end_kind(i)))
+        .collect();
+    axis.branchings = centres(|d| d > 2)
+        .map(|(_, c)| plane.lift(c.centre))
+        .collect();
+    axis.branches = branches;
+    axis.boundary = boundary;
+    axis.moved = dual
+        .points
+        .iter()
+        .zip(&dual.from)
+        .map(|(p, q)| dist(*p, *q))
+        .fold(0.0, f64::max);
+    axis
 }

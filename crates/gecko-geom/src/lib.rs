@@ -35,6 +35,7 @@ pub mod msh;
 pub mod quad;
 mod reconstruction;
 pub mod symmetry;
+pub mod tmesh;
 pub mod where_on;
 
 pub use bounds::BoundsError;
