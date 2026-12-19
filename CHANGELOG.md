@@ -3,7 +3,7 @@
 Versions are what a reader can download, and this is what they get. Dates are
 the day a tag was cut.
 
-## Unreleased
+## 0.4.6
 
 - **The medial axis of a planar surface, shown.**
   `gecko.show_medial_axis(tag)` draws it simplified, cut into pieces and
