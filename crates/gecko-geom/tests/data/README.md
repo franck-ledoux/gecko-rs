@@ -13,5 +13,8 @@ uv run scripts/make_gcad_fixtures.py ~/path/to/manbo-leg
   distributed under the Apache License 2.0:
   https://gitlab.com/franck.ledoux/mambo.
 
+Two more parts of it are here as triangulations, read by the tests of the
+medial axis blocking: `mambo_S4.msh` and `mambo_B21.msh`.
+
 The same OpenCascade and the same input give the same bytes: run the script
 again and `git diff` shows nothing unless something changed.

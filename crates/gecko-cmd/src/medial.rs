@@ -1,8 +1,10 @@
 //! The medial axis of a planar surface, shown: see [`gecko_geom::medial`].
 
+use std::collections::BTreeSet;
+
 use gecko_geom::frame::Patch;
 use gecko_geom::medial::{Kind, MedialAxis};
-use gecko_geom::medial_blocks::MedialBlocks;
+use gecko_geom::medial_blocks::{together, MedialBlocks};
 use gecko_geom::tmesh::TMesh;
 use gecko_geom::{Composites, SURFACE};
 
@@ -145,6 +147,120 @@ impl Session {
         }
         if !blocks.good {
             message += "; some are badly shaped: try a size of its own";
+        }
+        Ok(Outcome {
+            script: None,
+            message,
+            view_changed: true,
+        })
+    }
+
+    /// See [`Command::MedialAxisBlockings`](crate::Command::MedialAxisBlockings).
+    pub(crate) fn medial_axis_blockings(
+        &mut self,
+        surfaces: &[i32],
+        size: Option<f64>,
+        tolerance: Option<f64>,
+    ) -> Result<Outcome, SessionError> {
+        let geometry = self.geometry.as_deref().ok_or(SessionError::NoGeometry)?;
+        let bad = |e: String| SessionError::BadCommand(e);
+        let blocked: BTreeSet<i32> = self
+            .blocking
+            .face_names()
+            .iter()
+            .filter_map(|f| self.blocking.face_class(*f))
+            .filter(|on| on.dim == SURFACE)
+            .map(|on| on.tag)
+            .collect();
+        let all = surfaces.is_empty();
+        let mut named: Vec<i32> = if all {
+            geometry.surfaces().iter().map(|s| s.tag).collect()
+        } else {
+            surfaces.to_vec()
+        };
+        // A surface merged into another is blocked as the whole of it.
+        for tag in &mut named {
+            *tag = self.composites.image(SURFACE, *tag).1;
+        }
+        let mut seen = BTreeSet::new();
+        named.retain(|tag| seen.insert(*tag));
+
+        // Those next to blocks already there are fitted to them, after.
+        let (mut patches, mut after) = (Vec::new(), Vec::new());
+        for tag in named {
+            if blocked.contains(&tag) {
+                if all {
+                    continue;
+                }
+                return Err(bad(format!("surface {tag} has blocks on it already")));
+            }
+            let patch = Patch::of_surfaces(geometry, tag, &self.members_of(tag)?);
+            let patch = match patch.map_err(|e| e.to_string()).and_then(|p| {
+                let flat = MedialAxis::is_for(&p).map_err(|e| e.to_string());
+                flat.map(|()| p)
+            }) {
+                Ok(patch) => patch,
+                Err(_) if all => continue,
+                Err(e) => return Err(bad(e)),
+            };
+            if self.laid_along(&patch.curves()).side().is_some() {
+                after.push(tag);
+            } else {
+                patches.push(patch);
+            }
+        }
+        if patches.is_empty() && after.is_empty() {
+            return Err(bad("no planar surface without blocks on it".to_string()));
+        }
+        let found = together(&patches, size, tolerance).map_err(|e| bad(e.to_string()))?;
+        after.extend(found.left.iter().map(|k| patches[*k].surface));
+
+        let (mut faces, mut poor) = (0, Vec::new());
+        let at_once = found.blocks.len();
+        for (k, mut blocks) in found.blocks {
+            let patch = &patches[k];
+            // Their shared points are in the same places, and already nodes
+            // when the other is laid.
+            let along = self.laid_along(&patch.curves());
+            blocks.layout.fixed = along.same_as(&blocks.layout, 1e-9 * patch.span);
+            self.lay(&blocks.layout, &along)?;
+            faces += blocks.layout.quads.len();
+            if !blocks.good {
+                poor.push(patch.surface);
+            }
+        }
+        let (mut fitted, mut refused, mut why) = (0, Vec::new(), None);
+        for tag in after {
+            let before = self.capture()?;
+            match self.medial_axis_blocking(tag, size, tolerance) {
+                Ok(_) => fitted += 1,
+                Err(e) => {
+                    self.restore(before);
+                    refused.push(tag);
+                    why = why.or(Some(e));
+                }
+            }
+        }
+        if at_once + fitted == 0 {
+            return Err(why.unwrap_or_else(|| bad("no surface could be blocked".to_string())));
+        }
+        let list = |tags: &[i32]| {
+            let tags: Vec<String> = tags.iter().map(i32::to_string).collect();
+            tags.join(", ")
+        };
+        let mut message = format!(
+            "{} blocked together along their medial axes: {}",
+            many(at_once, "surface", "surfaces"),
+            many(faces, "face", "faces"),
+        );
+        if fitted > 0 {
+            message += &format!("; {fitted} more fitted to the blocks next to them");
+        }
+        if !poor.is_empty() {
+            message += &format!("; some are badly shaped on {}", list(&poor));
+        }
+        if let Some(why) = why {
+            message += &format!("; not blocked: {} ({why})", list(&refused));
         }
         Ok(Outcome {
             script: None,

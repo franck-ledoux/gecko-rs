@@ -39,3 +39,15 @@ gecko.render("../user-guide/img/medial-blocks-beside.png", {
   height = 720,
   show = { "mesh", "blocks" },
 })
+
+-- Every planar surface of a part, at once.
+gecko.reset()
+gecko.load_geometry(data .. "mambo_S4.msh")
+gecko.medial_axis_blocking()
+gecko.mesh{ segments = 4 }
+gecko.render("../user-guide/img/medial-blocks-together.png", {
+  view = "iso",
+  width = 900,
+  height = 720,
+  show = { "mesh", "blocks" },
+})

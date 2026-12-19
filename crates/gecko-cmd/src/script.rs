@@ -71,19 +71,18 @@ pub fn line(command: &Command) -> String {
             surface,
             size,
             tolerance,
+        } => medial_axis_blocking(surface.to_string(), *size, *tolerance),
+        Command::MedialAxisBlockings {
+            surfaces,
+            size,
+            tolerance,
         } => {
-            let options: Vec<String> = [("size", size), ("tolerance", tolerance)]
-                .into_iter()
-                .filter_map(|(name, x)| x.map(|x| format!("{name} = {x}")))
-                .collect();
-            if options.is_empty() {
-                format!("gecko.medial_axis_blocking({surface})")
+            let of = if surfaces.is_empty() && size.is_none() && tolerance.is_none() {
+                String::new()
             } else {
-                format!(
-                    "gecko.medial_axis_blocking({surface}, {{ {} }})",
-                    options.join(", ")
-                )
-            }
+                numbers(surfaces)
+            };
+            medial_axis_blocking(of, *size, *tolerance)
         }
         Command::RemoveFace { face } => format!("gecko.remove_face({face})"),
         Command::RemoveFaces { faces } => format!("gecko.remove_faces({})", numbers(faces)),
@@ -559,5 +558,20 @@ fn braces(inner: String) -> String {
         String::new()
     } else {
         format!("{{ {inner} }}")
+    }
+}
+
+fn medial_axis_blocking(of: String, size: Option<f64>, tolerance: Option<f64>) -> String {
+    let options: Vec<String> = [("size", size), ("tolerance", tolerance)]
+        .into_iter()
+        .filter_map(|(name, x)| x.map(|x| format!("{name} = {x}")))
+        .collect();
+    if options.is_empty() {
+        format!("gecko.medial_axis_blocking({of})")
+    } else {
+        format!(
+            "gecko.medial_axis_blocking({of}, {{ {} }})",
+            options.join(", ")
+        )
     }
 }

@@ -708,6 +708,11 @@ impl Dual {
 }
 
 impl MedialAxis {
+    /// Whether a surface is one it can be made of: in a plane.
+    pub fn is_for(patch: &Patch) -> Result<(), MedialError> {
+        Plane::of(patch).map(|_| ())
+    }
+
     /// The medial axis of a surface of the model, or of `members` taken as
     /// one. `tolerance` is how far the boundary may be moved to simplify
     /// it, and `size` the length of its pieces: a share of the surface's

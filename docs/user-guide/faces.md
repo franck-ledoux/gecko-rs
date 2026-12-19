@@ -452,6 +452,27 @@ is for planar surfaces only, and needs no triangulation finer than the
 boundary: the axis comes from the boundary alone. On a surface with many
 holes it gives more blocks than a blocking made by hand would have.
 
+**Several at once.** Give a list of surfaces, or none for every planar one
+with no blocks on it yet:
+
+```lua
+gecko.medial_axis_blocking()                   -- every planar surface
+gecko.medial_axis_blocking({ 1, 2, 5 })        -- these
+gecko.medial_axis_blocking({}, { size = 4 })   -- every one, sides about so long
+```
+
+![Every planar surface of a bracket, blocked at once.](img/medial-blocks-together.png){ width="60%" }
+
+How many blocks go along each curve is chosen for both its surfaces before
+any is laid, so they meet node to node and nothing is cut to fit. **Do this
+first when several surfaces meet**: one after the other, each is fitted to
+the last by cuts that run on through the others, and on whole parts that
+leaves about a third more blocks, some of them very thin. Every corner of
+the model gets a node, even one a boundary goes straight on through. A
+surface that cannot be done with the rest, or that has blocks next to it
+already, is fitted to them afterwards; the message names any that could not
+be. A part with many thin shapes can take some seconds.
+
 **Next to blocks already there.** The surface is fitted to them, so that the
 two meet node to node. Several layouts are tried, with sides from half as
 long as theirs to nearly three times, and the one kept leaves the
@@ -467,7 +488,7 @@ there were each way.
 - **It can be refused.** A cut into the blocks next to it runs on through
   theirs, and may come back into the surface somewhere else, so that the two
   never match. Nothing is changed then. Blocking the surfaces in another
-  order, or giving a `size`, may do.
+  order, or giving a `size`, may do — or all at once, as above.
 - **A cut may turn cells over in the other blocks.** The edge it makes is
   straight, and across a block with a curved side it may cross the curve.
   `gecko.set_degree(3)` bends it and often puts that right;

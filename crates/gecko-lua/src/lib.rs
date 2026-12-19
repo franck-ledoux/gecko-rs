@@ -132,14 +132,28 @@ pub fn open(lua: &Lua, kernel: Rc<dyn Kernel>) -> mlua::Result<()> {
         Ok(json!({ "op": "show_cross_field" }))
     })?;
     command(lua, &gecko, &kernel, "medial_axis_blocking", |lua, a| {
-        // `gecko.medial_axis_blocking(12)`, or with `{ size = 4 }`.
+        // `gecko.medial_axis_blocking(12)`, or with `{ size = 4 }`;
+        // `gecko.medial_axis_blocking({ 12, 13 })` for several at once, and
+        // with nothing, or `{}`, for every planar one.
         let o = options(lua, &a, 1)?;
         only("medial_axis_blocking", &o, &["size", "tolerance"])?;
-        Ok(with(
-            json!({ "op": "medial_axis_blocking", "surface": at(lua, &a, 0)? }),
-            &o,
-            &["size", "tolerance"],
-        ))
+        let op = match a.first() {
+            None | Some(Value::Nil) => {
+                json!({ "op": "medial_axis_blockings", "surfaces": [] })
+            }
+            Some(Value::Table(t)) => {
+                let tags: Vec<i64> = t.sequence_values().collect::<Result<_, _>>()?;
+                if tags.is_empty() && t.pairs::<Value, Value>().next().is_some() {
+                    return Err(mlua::Error::runtime(
+                        "medial_axis_blocking: the surfaces come first, as { 12, 13 }, or {} \
+                         for every planar one; then the options",
+                    ));
+                }
+                json!({ "op": "medial_axis_blockings", "surfaces": tags })
+            }
+            _ => json!({ "op": "medial_axis_blocking", "surface": at(lua, &a, 0)? }),
+        };
+        Ok(with(op, &o, &["size", "tolerance"]))
     })?;
     command(lua, &gecko, &kernel, "show_medial_axis", |lua, a| {
         // `gecko.show_medial_axis(12, { tolerance = 0.1, size = 2 })`.

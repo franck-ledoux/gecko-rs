@@ -17,6 +17,14 @@ the day a tag was cut.
   boundary turns at. Next to blocks already there, the layout that
   leaves the fewest blocks in all is fitted to them, node to node.
 
+- **Planar surfaces blocked all at once.**
+  `gecko.medial_axis_blocking()` does every planar surface of the model,
+  and `gecko.medial_axis_blocking({ 1, 2 })` these: how many blocks go
+  along each curve is chosen for both its surfaces together, so that
+  nothing is cut to fit. On whole parts that is about a quarter fewer
+  blocks than one surface after another, without the thin ones the cuts
+  left.
+
 - **Cuts into the blocks next to a surface are evenly spaced.** Where a
   side of theirs needed two new nodes or more, each cut went through the
   middle of what was left, the nodes ending up at a half and three

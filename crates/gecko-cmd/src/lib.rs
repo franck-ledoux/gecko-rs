@@ -795,6 +795,18 @@ pub enum Command {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         tolerance: Option<f64>,
     },
+    /// Block several planar surfaces along their medial axes at once, with
+    /// as many sides along a curve on both surfaces it bounds: nothing is
+    /// cut to fit them. Every planar surface with no blocks on it, when none
+    /// is given. See [`gecko_geom::medial_blocks::together`].
+    MedialAxisBlockings {
+        #[serde(default)]
+        surfaces: Vec<i32>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        size: Option<f64>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        tolerance: Option<f64>,
+    },
     /// Show the cross field of a geometric surface — its crosses, its
     /// singularities, and the lines it would be blocked along — or, with
     /// none, show none. Not a change to the model: no step of undo,
@@ -5151,6 +5163,11 @@ impl Session {
                 size,
                 tolerance,
             } => self.medial_axis_blocking(surface, size, tolerance),
+            Command::MedialAxisBlockings {
+                surfaces,
+                size,
+                tolerance,
+            } => self.medial_axis_blockings(&surfaces, size, tolerance),
             Command::Mirror { plane, tolerance } => self.mirror(plane, tolerance),
             Command::Symmetrize { plane } => self.symmetrize(plane),
             Command::SymmetrizeMesh { plane } => self.symmetrize_mesh(plane),

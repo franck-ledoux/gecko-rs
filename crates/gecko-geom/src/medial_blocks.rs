@@ -25,6 +25,9 @@ use crate::frame::{Layout, Patch, PointOn, SideOn};
 use crate::medial::{between, det, dist, dot, sub, through, MedialAxis, MedialError, Plane};
 use crate::tmesh::{QuadMesh, TMesh, TMeshError};
 
+mod together;
+pub use together::{together, Together};
+
 /// How square the worst corner must be, as the sine of its angle over that
 /// of the best it could have, to stop asking for shorter sides.
 const GOOD: f64 = 0.3;
@@ -274,6 +277,8 @@ struct Placing {
     /// How far along its ring each point of the boundary is.
     at: Vec<f64>,
     quads: Vec<[usize; 4]>,
+    /// What each point was first numbered, kept as lines are taken out.
+    name: Vec<usize>,
 }
 
 /// The points of a quadrangle in `n` cells each way, `n + 1` to a line.
@@ -296,11 +301,31 @@ fn corners_of(cells: &Cells) -> impl Iterator<Item = (Option<usize>, [P; 3])> + 
     })
 }
 
-/// What does not change while the points are moved.
+/// What is round each point while they are moved, which does not change,
+/// and how far each is tried next, which does.
 struct Smoothing<'a> {
     rings: &'a [Ring],
     on: Vec<[Option<usize>; 4]>,
     area: f64,
+    round: Vec<Vec<usize>>,
+    /// Along the boundary: the next point after each, and the one before.
+    next: BTreeMap<usize, usize>,
+    before: HashMap<usize, usize>,
+    step: Vec<f64>,
+}
+
+impl Smoothing<'_> {
+    /// Longer steps where one served, and shorter where none did.
+    fn stepped(&mut self, i: usize, moved: bool) -> bool {
+        self.step[i] *= if moved { 1.3 } else { 0.5 };
+        moved
+    }
+}
+
+/// How much is taken off the end of the energy, sweep by sweep.
+const SOFTEST: f64 = 1e-4;
+fn softened(sweep: usize) -> f64 {
+    (0.5 * 0.7_f64.powi(sweep as i32)).max(SOFTEST)
 }
 
 /// The least share one side of a quadrangle is of the one across from it.
@@ -388,37 +413,40 @@ impl Placing {
             return None;
         }
         let quad = self.quads[q];
-        let mut bends = false;
+        // The sides that bend, and how far each goes along its ring.
+        let along = [0, 1, 2, 3].map(|k| {
+            let (a, b) = (quad[k], quad[(k + 1) % 4]);
+            let ring = &rings[on[k]?];
+            let far = (self.at[b] - self.at[a]).rem_euclid(ring.long());
+            let straight = dist(self.points[a], self.points[b]);
+            (far > straight * (1.0 + 1e-4)).then_some((ring, far))
+        });
+        if along.iter().all(Option::is_none) {
+            return None;
+        }
         let share = |i: usize| i as f64 / n as f64;
-        let sides = [0, 1, 2, 3].map(|k| {
+        // Side after side, `n + 1` points to each.
+        let mut sides: Vec<P> = Vec::with_capacity(4 * (n + 1));
+        for (k, along) in along.iter().enumerate() {
             let (a, b) = (quad[k], quad[(k + 1) % 4]);
             let (p, q) = (self.points[a], self.points[b]);
-            let along = on[k].map(|r| {
-                let far = (self.at[b] - self.at[a]).rem_euclid(rings[r].long());
-                (&rings[r], far)
-            });
-            let along = along.filter(|(_, far)| *far > dist(p, q) * (1.0 + 1e-4));
-            bends |= along.is_some();
-            let place = |i: usize| {
+            sides.extend((0..=n).map(|i| {
                 let x = between(p, q, share(i));
                 match along {
                     // Its ends are the points themselves.
-                    Some((ring, far)) if i > 0 && i < n => ring.nearest_on(x, self.at[a], far),
+                    Some((ring, far)) if i > 0 && i < n => ring.nearest_on(x, self.at[a], *far),
                     _ => x,
                 }
-            };
-            (0..=n).map(place).collect::<Vec<P>>()
-        });
-        if !bends {
-            return None;
+            }));
         }
+        let side = |k: usize, i: usize| sides[k * (n + 1) + i];
         let p = quad.map(|i| self.points[i]);
         let mut points = Vec::with_capacity((n + 1) * (n + 1));
         for i in 0..=n {
             for j in 0..=n {
                 let (u, v) = (share(i), share(j));
-                let along = between(sides[0][i], sides[2][n - i], v);
-                let across = between(sides[3][n - j], sides[1][j], u);
+                let along = between(side(0, i), side(2, n - i), v);
+                let across = between(side(3, n - j), side(1, j), u);
                 let corner = between(between(p[0], p[1], u), between(p[3], p[2], u), v);
                 points.push([0, 1].map(|k| along[k] + across[k] - corner[k]));
             }
@@ -456,86 +484,110 @@ impl Placing {
     /// Every point that can move moved, one at a time, to where the corners
     /// of the quadrangles round it are the squarest.
     fn smooth(&mut self, rings: &[Ring], sweeps: usize) {
-        let round = self.round();
-        let next = self.next();
-        let before: HashMap<usize, usize> = next.iter().map(|(a, b)| (*b, *a)).collect();
-        let area = self.area();
-        let by = Smoothing {
-            rings,
-            on: self.sides_on(),
-            area,
-        };
-        let mut step = vec![0.3 * area.sqrt(); self.points.len()];
+        let mut by = self.smoothing(rings);
         for sweep in 0..sweeps {
-            let soft = (0.5 * 0.7_f64.powi(sweep as i32)).max(1e-4);
+            let soft = softened(sweep);
             let mut moved = false;
             for i in 0..self.points.len() {
-                let (was, along) = (self.points[i], self.at[i]);
-                let mut best = self.energy(&round[i], &by, soft);
-                let (mut to, mut to_along) = (was, along);
-                let mut first = best;
-                match self.free[i] {
-                    Free::Fixed(_) => continue,
-                    Free::Inside => {
-                        for (x, y) in [
-                            (1.0, 0.0),
-                            (0.7, 0.7),
-                            (0.0, 1.0),
-                            (-0.7, 0.7),
-                            (-1.0, 0.0),
-                            (-0.7, -0.7),
-                            (0.0, -1.0),
-                            (0.7, -0.7),
-                        ] {
-                            let p = [was[0] + step[i] * x, was[1] + step[i] * y];
-                            self.points[i] = p;
-                            let e = self.energy(&round[i], &by, soft);
-                            if e < best {
-                                (best, to) = (e, p);
-                            }
-                        }
-                    }
-                    Free::Along(r) => {
-                        let ring = &rings[r];
-                        let long = ring.long();
-                        // Never past its neighbours, nor quite to them.
-                        let ahead = (self.at[next[&i]] - along).rem_euclid(long);
-                        let behind = (along - self.at[before[&i]]).rem_euclid(long);
-                        // And neither side next to it standing for much
-                        // more of the curve than it is long.
-                        let ends = [before[&i], next[&i]].map(|j| (self.points[j], self.at[j]));
-                        let bent = |p: P, s: f64| {
-                            let [(b, sb), (a, sa)] = ends;
-                            let over = |curve: f64, side: f64| {
-                                let more = curve.rem_euclid(long) / side.max(1e-12) - 1.0;
-                                60.0 * more * more
-                            };
-                            over(s - sb, dist(p, b)) + over(sa - s, dist(p, a))
-                        };
-                        best += bent(was, along);
-                        first = best;
-                        for slide in [step[i].min(0.5 * ahead), -step[i].min(0.5 * behind)] {
-                            let s = (along + slide).rem_euclid(long);
-                            self.points[i] = ring.point(s);
-                            let e = self.energy(&round[i], &by, soft) + bent(self.points[i], s);
-                            if e < best {
-                                (best, to, to_along) = (e, self.points[i], s);
-                            }
-                        }
-                    }
-                }
-                (self.points[i], self.at[i]) = (to, to_along);
-                if best < first * (1.0 - 1e-6) {
-                    moved = true;
-                    step[i] *= 1.3;
-                } else {
-                    step[i] *= 0.5;
-                }
+                moved |= match self.free[i] {
+                    Free::Fixed(_) => false,
+                    Free::Inside => self.move_inside(i, &mut by, soft),
+                    Free::Along(_) => self.slide(i, &mut by, soft),
+                };
             }
-            if !moved && soft <= 1e-4 {
+            if !moved && soft <= SOFTEST {
                 break;
             }
         }
+    }
+
+    fn smoothing<'a>(&self, rings: &'a [Ring]) -> Smoothing<'a> {
+        let next = self.next();
+        let area = self.area();
+        Smoothing {
+            rings,
+            on: self.sides_on(),
+            area,
+            round: self.round(),
+            before: next.iter().map(|(a, b)| (*b, *a)).collect(),
+            next,
+            step: vec![0.3 * area.sqrt(); self.points.len()],
+        }
+    }
+
+    /// A point inside moved a step, if one of the ways there is better.
+    fn move_inside(&mut self, i: usize, by: &mut Smoothing, soft: f64) -> bool {
+        let was = self.points[i];
+        let first = self.energy(&by.round[i], by, soft);
+        let (mut best, mut to) = (first, was);
+        for (x, y) in [
+            (1.0, 0.0),
+            (0.7, 0.7),
+            (0.0, 1.0),
+            (-0.7, 0.7),
+            (-1.0, 0.0),
+            (-0.7, -0.7),
+            (0.0, -1.0),
+            (0.7, -0.7),
+        ] {
+            let p = [was[0] + by.step[i] * x, was[1] + by.step[i] * y];
+            self.points[i] = p;
+            let e = self.energy(&by.round[i], by, soft);
+            if e < best {
+                (best, to) = (e, p);
+            }
+        }
+        self.points[i] = to;
+        by.stepped(i, best < first * (1.0 - 1e-6))
+    }
+
+    /// How far a point can slide on, and back: never past its neighbours,
+    /// nor quite to them.
+    fn slides(&self, i: usize, by: &Smoothing, ring: &Ring) -> [f64; 2] {
+        let long = ring.long();
+        let ahead = (self.at[by.next[&i]] - self.at[i]).rem_euclid(long);
+        let behind = (self.at[i] - self.at[by.before[&i]]).rem_euclid(long);
+        [by.step[i].min(0.5 * ahead), -by.step[i].min(0.5 * behind)]
+    }
+
+    /// A point of the boundary put `s` along its ring, and the energy of
+    /// what is round it there: with neither side next to it standing for
+    /// much more of the curve than it is long.
+    fn slid(&mut self, i: usize, s: f64, by: &Smoothing, soft: f64) -> f64 {
+        let Some(r) = self.ring(i) else {
+            return f64::INFINITY;
+        };
+        let ring = &by.rings[r];
+        let long = ring.long();
+        (self.at[i], self.points[i]) = (s.rem_euclid(long), ring.point(s));
+        let (b, a, p) = (by.before[&i], by.next[&i], self.points[i]);
+        let over = |curve: f64, side: f64| {
+            let more = curve.rem_euclid(long) / side.max(1e-12) - 1.0;
+            60.0 * more * more
+        };
+        self.energy(&by.round[i], by, soft)
+            + over(s - self.at[b], dist(p, self.points[b]))
+            + over(self.at[a] - s, dist(p, self.points[a]))
+    }
+
+    /// A point of the boundary slid a step along it, if that is better.
+    fn slide(&mut self, i: usize, by: &mut Smoothing, soft: f64) -> bool {
+        let Some(r) = self.ring(i) else {
+            return false;
+        };
+        let along = self.at[i];
+        let slides = self.slides(i, by, &by.rings[r]);
+        let first = self.slid(i, along, by, soft);
+        let (mut best, mut to) = (first, along);
+        for slide in slides {
+            let e = self.slid(i, along + slide, by, soft);
+            if e < best {
+                (best, to) = (e, along + slide);
+            }
+        }
+        self.at[i] = to.rem_euclid(by.rings[r].long());
+        self.points[i] = by.rings[r].point(to);
+        by.stepped(i, best < first * (1.0 - 1e-6))
     }
 
     /// The worst corner of all, as [`MedialBlocks::worst`] has it, and the
@@ -635,26 +687,28 @@ impl Placing {
         }
     }
 
+    /// The one point joined to `at` in no quadrangle with `from`, if there
+    /// is just one.
+    fn straight_on(&self, from: usize, at: usize, round: &[Vec<usize>]) -> Option<usize> {
+        let mut joined = BTreeSet::new();
+        let mut beside = BTreeSet::new();
+        for q in &round[at] {
+            let q = &self.quads[*q];
+            let k = q.iter().position(|p| *p == at)?;
+            let (x, y) = (q[(k + 1) % 4], q[(k + 3) % 4]);
+            joined.extend([x, y]);
+            if x == from || y == from {
+                beside.extend([x, y]);
+            }
+        }
+        let mut left = joined.difference(&beside);
+        let one = left.next().copied();
+        one.filter(|_| left.next().is_none())
+    }
+
     /// The line of sides on from each end of one, straight through regular
     /// points, to the boundary or round: none if it meets anything else.
     fn line(&self, a: usize, b: usize, round: &[Vec<usize>]) -> Option<Vec<(usize, usize)>> {
-        let on_from = |from: usize, at: usize| -> Option<usize> {
-            // The one point joined to `at` in no quadrangle with `from`.
-            let mut joined = BTreeSet::new();
-            let mut beside = BTreeSet::new();
-            for q in &round[at] {
-                let q = &self.quads[*q];
-                let k = q.iter().position(|p| *p == at)?;
-                let (x, y) = (q[(k + 1) % 4], q[(k + 3) % 4]);
-                joined.extend([x, y]);
-                if x == from || y == from {
-                    beside.extend([x, y]);
-                }
-            }
-            let mut left = joined.difference(&beside);
-            let one = left.next().copied();
-            one.filter(|_| left.next().is_none())
-        };
         let mut line = vec![(a, b)];
         for turn in [false, true] {
             let (mut from, mut at) = if turn { (b, a) } else { (a, b) };
@@ -665,7 +719,7 @@ impl Placing {
                     Free::Inside if round[at].len() == 4 => {}
                     _ => return None,
                 }
-                let to = on_from(from, at)?;
+                let to = self.straight_on(from, at, round)?;
                 if (at, to) == (a, b) {
                     return Some(line);
                 }
@@ -727,6 +781,7 @@ impl Placing {
             points: kept.iter().map(|p| self.points[*p]).collect(),
             free: kept.iter().map(|p| self.free[*p]).collect(),
             at: kept.iter().map(|p| self.at[*p]).collect(),
+            name: kept.iter().map(|p| self.name[*p]).collect(),
             quads: quads.into_iter().map(|q| q.map(|p| number[&p])).collect(),
         };
         // Two sides between the same two points, one over the other, are no
@@ -826,6 +881,7 @@ fn placed(mesh: &QuadMesh, turning: &[(usize, f64)], rings: &[Ring], plane: &Pla
         free: vec![Free::Inside; points.len()],
         at: vec![0.0; points.len()],
         quads: mesh.quads.clone(),
+        name: (0..points.len()).collect(),
         points,
     };
     let mut fixed: HashMap<usize, (usize, f64)> = HashMap::new();
@@ -1046,20 +1102,8 @@ impl MedialBlocks {
             worst = smoother.worst(rings);
             placing = smoother;
         }
-        // The corners the boundary turns at with no point on them.
-        let mut missed = Vec::new();
-        for (r, ring) in rings.iter().enumerate() {
-            let on = |c: &Corner| {
-                (0..placing.points.len()).any(|i| {
-                    let d = (placing.at[i] - c.at).rem_euclid(ring.long());
-                    placing.ring(i) == Some(r) && d.min(ring.long() - d) < 1e-9 * ring.long()
-                })
-            };
-            let turning = ring.corners.iter().filter(|c| c.turns);
-            missed.extend(turning.filter(|c| !on(c)).map(|c| c.tag));
-        }
         Ok(MedialBlocks {
-            missed,
+            missed: placing.missed(rings),
             layout: placing.layout(patch, rings, &plane),
             size: used,
             worst: worst.corner,
@@ -1099,6 +1143,7 @@ impl MedialBlocks {
             }
         }
         let placing = Placing {
+            name: (0..points.len()).collect(),
             points,
             at,
             free,
@@ -1187,6 +1232,22 @@ fn turning_in(tmesh: &mut TMesh, rings: &[Ring], plane: &Plane) -> Vec<(usize, f
 }
 
 impl Placing {
+    /// The corners the boundary turns at with no point on them.
+    fn missed(&self, rings: &[Ring]) -> Vec<i32> {
+        let mut missed = Vec::new();
+        for (r, ring) in rings.iter().enumerate() {
+            let on = |c: &Corner| {
+                (0..self.points.len()).any(|i| {
+                    let d = (self.at[i] - c.at).rem_euclid(ring.long());
+                    self.ring(i) == Some(r) && d.min(ring.long() - d) < 1e-9 * ring.long()
+                })
+            };
+            let turning = ring.corners.iter().filter(|c| c.turns);
+            missed.extend(turning.filter(|c| !on(c)).map(|c| c.tag));
+        }
+        missed
+    }
+
     fn layout(&self, patch: &Patch, rings: &[Ring], plane: &Plane) -> Layout {
         let next = self.next();
         let on = |i: usize| match self.free[i] {

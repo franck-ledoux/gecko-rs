@@ -73,6 +73,18 @@ impl Along {
             .sum();
         (!self.joined.is_empty()).then(|| total / self.joined.len() as f64)
     }
+
+    /// The node each point of a layout along the boundary is, if it is
+    /// where one is.
+    pub(crate) fn same_as(&self, layout: &Layout, near: f64) -> Vec<Option<usize>> {
+        let points = layout.points.iter().zip(&layout.on);
+        points
+            .map(|(x, on)| match on {
+                PointOn::Surface => None,
+                _ => self.at.iter().position(|y| apart(*x, *y) <= near),
+            })
+            .collect()
+    }
 }
 
 impl Session {

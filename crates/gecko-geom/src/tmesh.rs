@@ -462,6 +462,99 @@ impl TMesh {
         }
     }
 
+    /// A point put on an edge of the boundary that `from` is an end of: the
+    /// point, the edge from there to it, and the one after.
+    pub(crate) fn split(&mut self, edge: usize, from: usize, at: V) -> (usize, usize, usize) {
+        let p = self.points.len();
+        self.points.push(at);
+        let [a, b] = self.edges[edge].ends;
+        let boundary = self.edges[edge].boundary;
+        let new = self.edges.len();
+        self.edges[edge].ends = [a, p];
+        self.edges.push(Edge {
+            ends: [p, b],
+            boundary,
+        });
+        for side in self.faces.iter_mut().flatten() {
+            if let Some(k) = side.iter().position(|(e, _)| *e == edge) {
+                let along = side[k].1;
+                side.insert(if along { k + 1 } else { k }, (new, along));
+            }
+        }
+        for least in self.least.iter_mut().chain(&mut self.better) {
+            if least.edges.contains(&edge) {
+                least.edges.push(new);
+            }
+        }
+        if from == a {
+            (p, edge, new)
+        } else {
+            (p, new, edge)
+        }
+    }
+
+    /// The points told apart, in the order they were given.
+    pub(crate) fn marks(&self) -> &[usize] {
+        &self.marks
+    }
+
+    /// Tell one more apart, where it is.
+    pub(crate) fn mark(&mut self, point: usize) {
+        self.marks.push(point);
+    }
+
+    /// At least one side of the mesh along these edges, whatever the rest.
+    pub(crate) fn never_nothing(&mut self, edges: Vec<usize>) {
+        self.least.push(Least {
+            edges,
+            by: 1,
+            what: "the boundary between two corners",
+        });
+    }
+
+    /// The edges of several as one, numbered on from each to the next, to
+    /// be given whole numbers together: each link is the same stretch of
+    /// boundary seen from two of them, with as many along it on both sides.
+    /// That is what a quadrangle is, its two other sides being nothing long.
+    pub(crate) fn linked(parts: &[&TMesh], links: &[[Vec<usize>; 2]]) -> TMesh {
+        let mut out = TMesh {
+            surface: 0,
+            points: Vec::new(),
+            corners: Vec::new(),
+            edges: Vec::new(),
+            faces: Vec::new(),
+            kinds: Vec::new(),
+            rings: 0,
+            least: Vec::new(),
+            better: Vec::new(),
+            marks: Vec::new(),
+        };
+        for part in parts {
+            let (first, point) = (out.edges.len(), out.points.len());
+            let moved = |l: &Least| Least {
+                edges: l.edges.iter().map(|e| e + first).collect(),
+                ..l.clone()
+            };
+            out.points.extend(&part.points);
+            out.edges.extend(part.edges.iter().map(|e| Edge {
+                ends: e.ends.map(|p| p + point),
+                boundary: e.boundary,
+            }));
+            let sides = part.faces.iter();
+            out.faces.extend(sides.map(|f| {
+                let on = |k: usize| f[k].iter().map(|(e, along)| (e + first, *along)).collect();
+                [on(0), on(1), on(2), on(3)]
+            }));
+            out.least.extend(part.least.iter().map(moved));
+            out.better.extend(part.better.iter().map(moved));
+        }
+        for [a, b] in links {
+            let side = |edges: &[usize]| edges.iter().map(|e| (*e, true)).collect();
+            out.faces.push([side(a), Vec::new(), side(b), Vec::new()]);
+        }
+        out
+    }
+
     /// The boundary, ring by ring, the surface on its left: each point of it
     /// and the edge from there to the next.
     pub fn boundary(&self) -> Vec<Vec<(usize, usize)>> {
@@ -527,19 +620,42 @@ impl TMesh {
             .iter()
             .map(|e| dist(self.points[e.ends[0]], self.points[e.ends[1]]) / size)
             .collect();
+        self.nearest_to(want)
+            .map_err(|(_, what)| TMeshError::NoStrip {
+                surface: self.surface,
+                what,
+            })
+    }
+
+    /// How many go along each edge, as near to `want` as can be; or an edge
+    /// of what no strip makes long enough, and what that is.
+    pub(crate) fn nearest_to(&self, want: Vec<f64>) -> Result<Vec<i64>, (usize, &'static str)> {
         let mut q = Quantizing::of(self, want);
-        for (c, least) in self.least.iter().enumerate() {
-            while q.long(c) < least.by {
-                if !q.lengthen(c) {
-                    return Err(TMeshError::NoStrip {
-                        surface: self.surface,
-                        what: least.what,
-                    });
-                }
+        // Over several surfaces that close up, a strip can run into another
+        // that goes round for ever: what is left then is made long enough by
+        // taking from what has more, once there is some.
+        let mut left: Vec<usize> = (0..self.least.len()).collect();
+        while !left.is_empty() {
+            let before = left.len();
+            left.retain(|&c| {
+                let by = self.least[c].by;
+                while q.long(c) < by && q.lengthen(c, true) {}
+                q.long(c) < by
+            });
+            if left.len() == before {
+                left.retain(|&c| {
+                    let by = self.least[c].by;
+                    while q.long(c) < by && q.lengthen(c, false) {}
+                    q.long(c) < by
+                });
+            }
+            if left.len() == before {
+                let least = &self.least[left[0]];
+                return Err((least.edges[0], least.what));
             }
         }
         for c in self.least.len()..self.least.len() + self.better.len() {
-            while q.long(c) < q.least[c].by && q.lengthen(c) {}
+            while q.long(c) < q.least[c].by && q.lengthen(c, true) {}
         }
         q.improve();
         Ok(q.x)
@@ -789,7 +905,7 @@ impl QuadMesh {
     /// sides in a row there, so one of them is flat or turned in wherever
     /// the point is: they are made one. Two red pieces whose larger circles
     /// are the same give one.
-    fn without_doublets(mut self) -> QuadMesh {
+    pub(crate) fn without_doublets(mut self) -> QuadMesh {
         loop {
             let mut round = vec![Vec::new(); self.points.len()];
             for (q, quad) in self.quads.iter().enumerate() {
@@ -1018,11 +1134,15 @@ impl<'a> Quantizing<'a> {
                 continue;
             };
             let sides = &self.mesh.faces[f];
-            let over = sides[(k + 2) % 4].iter().map(|(e, _)| (*e, s.more));
-            let beside = sides[k].iter().map(|(e, _)| (*e, !s.more));
-            let beside = beside.filter(|(e, _)| *e != s.edge);
-            for (e, more) in over.chain(beside) {
-                if e == start.edge {
+            let far = (k + 2) % 4;
+            let over = sides[far].iter().map(|(e, _)| (*e, s.more, far));
+            let beside = sides[k].iter().map(|(e, _)| (*e, !s.more, k));
+            let beside = beside.filter(|(e, _, _)| *e != s.edge);
+            for (e, more, side) in over.chain(beside) {
+                // Back where it began by the side it left from is not once
+                // round: it goes through, and crosses it twice.
+                let back = self.on[e].get(start.into) == Some(&(f, side));
+                if e == start.edge && !(back && more == start.more) {
                     // Round to where it began, from its other side.
                     if more == start.more && done.as_ref().is_none_or(|b| d < b.0) {
                         done = Some((d, at, None));
@@ -1033,9 +1153,7 @@ impl<'a> Quantizing<'a> {
                     continue;
                 }
                 // Into the face on its other side.
-                let into = self.on[e]
-                    .iter()
-                    .position(|o| *o != (f, way_side(sides, e)));
+                let into = self.on[e].iter().position(|o| *o != (f, side));
                 let d = d + self.cost(e, more).max(1e-3);
                 match into {
                     None => {
@@ -1123,12 +1241,12 @@ impl<'a> Quantizing<'a> {
     }
 
     /// One more along what is too short, by the strip that costs least.
-    fn lengthen(&mut self, c: usize) -> bool {
+    fn lengthen(&mut self, c: usize, only_more: bool) -> bool {
         let before = self.long(c);
         let mut strips: Vec<(f64, Vec<(usize, bool)>)> = self.least[c]
             .edges
             .iter()
-            .filter_map(|e| self.strip(*e, true, true))
+            .filter_map(|e| self.strip(*e, true, only_more))
             .map(|s| (s.iter().map(|(e, m)| self.cost(*e, *m)).sum(), s))
             .collect();
         strips.sort_by(|a, b| a.0.total_cmp(&b.0));
@@ -1161,11 +1279,4 @@ impl<'a> Quantizing<'a> {
             }
         }
     }
-}
-
-/// Which side of a face an edge is on.
-fn way_side(sides: &[Vec<(usize, bool)>; 4], e: usize) -> usize {
-    (0..4)
-        .find(|k| sides[*k].iter().any(|(o, _)| *o == e))
-        .expect("a side of its face")
 }

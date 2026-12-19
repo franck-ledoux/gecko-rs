@@ -634,6 +634,62 @@ fn a_fine_mesh_of_a_coarse_planar_surface_is_not_folded() {
     }
 }
 
+/// Two planar surfaces side by side, blocked along their medial axes at
+/// once: node to node where they meet, with no cut.
+#[test]
+fn planar_surfaces_are_blocked_together() {
+    let all = |surfaces: &[i32]| Command::MedialAxisBlockings {
+        surfaces: surfaces.to_vec(),
+        size: None,
+        tolerance: None,
+    };
+    let n = |list: String| json(list).as_array().unwrap().len() as i64;
+    let one_sheet = |s: &Session, what: &str| {
+        let (nodes, edges, faces) = (n(s.nodes_json()), n(s.edges_json()), n(s.faces_json()));
+        assert_eq!(nodes - edges + faces, 1, "{what}");
+    };
+    let mut s = loaded("frame_ell_square.msh");
+    let out = s.apply(all(&[])).unwrap();
+    assert!(
+        out.message.contains("2 surfaces blocked together"),
+        "{}",
+        out.message
+    );
+    assert!(
+        s.script().contains("gecko.medial_axis_blocking()"),
+        "{}",
+        s.script()
+    );
+    one_sheet(&s, &out.message);
+    s.apply(Command::Mesh { segments: 5 }).unwrap();
+    let q = json(s.quality_json_named("scaled_jacobian,quads"));
+    assert_eq!(q["inverted"], 0, "{q}");
+
+    // Nothing is left to do, and one blocked is not done again.
+    let e = s.apply(all(&[])).unwrap_err();
+    assert!(e.to_string().contains("no planar surface"), "{e}");
+    let e = s.apply(all(&[1, 2])).unwrap_err();
+    assert!(e.to_string().contains("has blocks on it already"), "{e}");
+    while n(s.faces_json()) > 0 {
+        s.apply(Command::Undo).unwrap();
+    }
+
+    // One with blocks next to it already is fitted to them.
+    s.apply(all(&[1])).unwrap();
+    assert!(s.script().contains("gecko.medial_axis_blocking({1})"));
+    let out = s.apply(all(&[])).unwrap();
+    assert!(
+        out.message.contains("1 more fitted to the blocks"),
+        "{}",
+        out.message
+    );
+    one_sheet(&s, &out.message);
+
+    let mut bent = loaded("frame_octant.msh");
+    let e = bent.apply(all(&[1])).unwrap_err();
+    assert!(e.to_string().contains("not planar"), "{e}");
+}
+
 /// Two planar surfaces side by side, blocked along their medial axes one
 /// after the other, whichever is first: node to node where they meet.
 #[test]

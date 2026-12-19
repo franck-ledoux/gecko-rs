@@ -71,8 +71,8 @@ pub const HELP: &[Help] = &[
     ),
     h(
         "medial_axis_blocking",
-        "gecko.medial_axis_blocking(tag, { size = …, tolerance = … })",
-        "A planar surface of the geometry cut into quadrangles along its medial axis, each laid as a face: as few as will do, or with sides about the size given. Fitted to the blocks already next to it, cutting them where it must.",
+        "gecko.medial_axis_blocking(tag or { tags }, { size = …, tolerance = … })",
+        "A planar surface of the geometry cut into quadrangles along its medial axis, each laid as a face: as few as will do, or with sides about the size given. Fitted to the blocks already next to it, cutting them where it must. With several, or with none for every planar one, they are done together and nothing is cut.",
         "user-guide/faces/#blocking-a-planar-surface-along-its-medial-axis",
     ),
     h(

@@ -4,7 +4,7 @@ use std::collections::{BTreeSet, HashMap};
 
 use gecko_geom::frame::{Patch, PointOn, SideOn};
 use gecko_geom::medial::MedialAxis;
-use gecko_geom::medial_blocks::{BlocksError, MedialBlocks};
+use gecko_geom::medial_blocks::{together, BlocksError, MedialBlocks};
 use gecko_geom::Geometry;
 
 fn patch(name: &str) -> Patch {
@@ -107,5 +107,54 @@ fn a_size_gives_more_of_them() {
             MedialBlocks::of(&p, &axis, Some(size)),
             Err(BlocksError::Mesh(_))
         ));
+    }
+}
+
+/// The planar surfaces of a body, done at once: on every curve two of them
+/// share, the same points, to the last digit, and none folded.
+#[test]
+fn surfaces_done_together_have_the_same_points_where_they_meet() {
+    // Strips go round the whole of S4, some back to where they began by the
+    // side they left from; on B21 one surface cannot be done with the rest.
+    for (name, size, left) in [("mambo_S4.msh", Some(30.0), 0), ("mambo_B21.msh", None, 1)] {
+        let path = format!("{}/tests/data/{name}", env!("CARGO_MANIFEST_DIR"));
+        let g = Geometry::read(&std::fs::read_to_string(path).unwrap()).unwrap();
+        let patches: Vec<Patch> = g
+            .surfaces()
+            .iter()
+            .filter_map(|s| Patch::of(&g, s.tag).ok())
+            .filter(|p| MedialAxis::is_for(p).is_ok())
+            .collect();
+        let found = together(&patches, size, None).unwrap();
+        assert_eq!(found.left.len(), left, "{name}: {:?}", found.left);
+        assert_eq!(found.blocks.len() + left, patches.len(), "{name}");
+
+        // The sides along each curve, as the two places each joins.
+        let mut on: HashMap<i32, Vec<BTreeSet<[[u64; 3]; 2]>>> = HashMap::new();
+        for (k, b) in &found.blocks {
+            assert!(b.worst > 0.0, "{name} {}", patches[*k].surface);
+            let l = &b.layout;
+            let mut here: HashMap<i32, BTreeSet<[[u64; 3]; 2]>> = HashMap::new();
+            for (q, sides) in l.quads.iter().zip(&l.sides) {
+                for k in 0..4 {
+                    if let SideOn::Curves(c) = &sides[k] {
+                        // A node on every corner: no side is on two.
+                        assert_eq!(c.len(), 1, "{name}: {c:?}");
+                        let mut ends =
+                            [q[k], q[(k + 1) % 4]].map(|i| l.points[i].map(f64::to_bits));
+                        ends.sort_unstable();
+                        here.entry(c[0]).or_default().insert(ends);
+                    }
+                }
+            }
+            for (c, sides) in here {
+                on.entry(c).or_default().push(sides);
+            }
+        }
+        let shared: Vec<_> = on.iter().filter(|(_, s)| s.len() == 2).collect();
+        assert!(shared.len() >= 10, "{name}: {}", shared.len());
+        for (c, sides) in shared {
+            assert_eq!(sides[0], sides[1], "{name}: curve {c}");
+        }
     }
 }
