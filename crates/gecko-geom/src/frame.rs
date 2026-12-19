@@ -286,11 +286,11 @@ pub struct Patch {
     node_frames: Vec<Frame>,
     /// The boundary, as loops of nodes in the triangles' winding, the
     /// surface on their left.
-    loops: Vec<Vec<usize>>,
+    pub(crate) loops: Vec<Vec<usize>>,
     /// The curve each boundary side runs along, by its two nodes in order.
     curve_of: HashMap<(usize, usize), i32>,
     /// The geometric corners, by node.
-    corner_of: HashMap<usize, i32>,
+    pub(crate) corner_of: HashMap<usize, i32>,
     /// Those of them a curve off the surface meets: where another surface's
     /// boundary comes to this one's, and blocks of its will end.
     junctions: HashSet<usize>,

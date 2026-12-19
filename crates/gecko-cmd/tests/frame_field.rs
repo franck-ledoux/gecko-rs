@@ -527,3 +527,41 @@ fn a_surface_cutting_cannot_fit_leaves_its_neighbours_as_they_were() {
         before
     );
 }
+
+#[test]
+fn the_medial_axis_is_shown_and_hidden_and_not_in_the_script() {
+    let mut s = loaded("frame_ell.msh");
+    let before = s.script();
+    let show = |surface| Command::ShowMedialAxis {
+        surface,
+        tolerance: None,
+        size: None,
+    };
+    let out = s.apply(show(Some(1))).unwrap();
+    assert!(
+        out.message.contains("7 branches, 5 ends and 3 branchings"),
+        "{}",
+        out.message
+    );
+    let drawn = |s: &Session| {
+        json(s.overlays_json())["overlays"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|o| o["id"] == "medial-axis-1")
+            .cloned()
+    };
+    let axis = drawn(&s).expect("the axis drawn");
+    assert!(!axis["threads"].as_array().unwrap().is_empty());
+    assert!(!axis["lines"].as_array().unwrap().is_empty());
+    assert_eq!(s.script(), before);
+
+    // Over the cross field, not instead of it.
+    s.apply(Command::ShowCrossField { surface: Some(1) })
+        .unwrap();
+    assert!(drawn(&s).is_some());
+    s.apply(show(None)).unwrap();
+    assert!(drawn(&s).is_none());
+    let e = s.apply(show(Some(9))).unwrap_err();
+    assert!(e.to_string().contains("no surface is tagged 9"), "{e}");
+}

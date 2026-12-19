@@ -70,6 +70,18 @@ pub const HELP: &[Help] = &[
         "user-guide/faces/#blocking-a-surface-along-its-cross-field",
     ),
     h(
+        "show_medial_axis",
+        "gecko.show_medial_axis(tag, { tolerance = …, size = … })",
+        "Show the medial axis of a planar surface, simplified by moving its boundary by at most the tolerance and cut into pieces of about the size: green where quadrangles run along it, red along their diagonals, blue at corners, purple at rounded ends.",
+        "user-guide/faces/#the-medial-axis-of-a-planar-surface",
+    ),
+    h(
+        "hide_medial_axis",
+        "gecko.hide_medial_axis()",
+        "Stop showing the medial axis.",
+        "user-guide/faces/#the-medial-axis-of-a-planar-surface",
+    ),
+    h(
         "add_face",
         "gecko.add_face({ {x,y,z}, … }, { on = …, surface = … })",
         "One quadrangle on four points, welded to the faces it is laid against; `on` says what each corner follows, `surface` what the face is on.",

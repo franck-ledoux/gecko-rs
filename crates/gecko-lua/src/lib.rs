@@ -131,6 +131,19 @@ pub fn open(lua: &Lua, kernel: Rc<dyn Kernel>) -> mlua::Result<()> {
     command(lua, &gecko, &kernel, "hide_cross_field", |_, _| {
         Ok(json!({ "op": "show_cross_field" }))
     })?;
+    command(lua, &gecko, &kernel, "show_medial_axis", |lua, a| {
+        // `gecko.show_medial_axis(12, { tolerance = 0.1, size = 2 })`.
+        let o = options(lua, &a, 1)?;
+        only("show_medial_axis", &o, &["tolerance", "size"])?;
+        Ok(with(
+            json!({ "op": "show_medial_axis", "surface": at(lua, &a, 0)? }),
+            &o,
+            &["tolerance", "size"],
+        ))
+    })?;
+    command(lua, &gecko, &kernel, "hide_medial_axis", |_, _| {
+        Ok(json!({ "op": "show_medial_axis" }))
+    })?;
     command(lua, &gecko, &kernel, "add_slab", |lua, a| {
         // The four points, then what each is lying on and how thick — both
         // optional, and `false` for a point that follows nothing.

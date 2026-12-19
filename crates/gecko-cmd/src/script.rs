@@ -429,7 +429,8 @@ pub fn line(command: &Command) -> String {
         | Command::ShowAllChords { .. }
         | Command::Hide { .. }
         | Command::ShowPlanes { .. }
-        | Command::ShowCrossField { .. } => String::new(),
+        | Command::ShowCrossField { .. }
+        | Command::ShowMedialAxis { .. } => String::new(),
         Command::Mirror { plane, tolerance } => format!(
             "gecko.mirror{{ plane = {}{} }}",
             given(plane),

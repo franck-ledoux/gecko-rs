@@ -18,6 +18,7 @@ pub mod fun;
 pub mod groups;
 pub mod inherit;
 pub mod inspect;
+pub mod medial;
 pub mod mirrored;
 pub mod net;
 pub mod overlays;
@@ -790,6 +791,19 @@ pub enum Command {
         #[serde(default)]
         surface: Option<i32>,
     },
+    /// Show the medial axis of a planar surface of the geometry, coloured
+    /// by its medial angle, and the quadrangles it cuts the surface into —
+    /// or, with none, show none. `tolerance` is how far the boundary may be
+    /// moved to simplify it, `size` the length of its pieces. Not a change
+    /// to the model. See [`gecko_geom::medial`].
+    ShowMedialAxis {
+        #[serde(default)]
+        surface: Option<i32>,
+        #[serde(default)]
+        tolerance: Option<f64>,
+        #[serde(default)]
+        size: Option<f64>,
+    },
     /// An axis-aligned cube, `origin` being its lowest corner.
     CreateCube {
         origin: [f64; 3],
@@ -1492,6 +1506,7 @@ pub struct Session {
     planes_shown: Vec<GivenPlane>,
     /// The cross field shown, drawn: not state either.
     cross_field: Option<framed::FieldShown>,
+    medial_axis: Option<framed::FieldShown>,
     /// The section the page looks through, `{nx, ny, nz, d}` in model
     /// coordinates: the cells whose middle is beyond `n · x = d` on the
     /// side `n` points to are left out of the mesh buffer, as
@@ -1598,6 +1613,7 @@ impl Session {
             fields: None,
             planes_shown: Vec::new(),
             cross_field: None,
+            medial_axis: None,
             section: None,
             planes_found: std::cell::RefCell::new(None),
             tolerance: SNAP_SHARE,
@@ -1677,6 +1693,11 @@ impl Session {
             | Command::Hide { .. } => return self.show(command),
             Command::ShowPlanes { planes } => return self.show_planes(planes),
             Command::ShowCrossField { surface } => return self.show_cross_field(surface),
+            Command::ShowMedialAxis {
+                surface,
+                tolerance,
+                size,
+            } => return self.show_medial_axis(surface, tolerance, size),
             _ => {}
         }
         let seen = self.topology();
@@ -5086,7 +5107,8 @@ impl Session {
             | Command::ShowAllChords { .. }
             | Command::Hide { .. }
             | Command::ShowPlanes { .. }
-            | Command::ShowCrossField { .. } => Err(SessionError::BadCommand(
+            | Command::ShowCrossField { .. }
+            | Command::ShowMedialAxis { .. } => Err(SessionError::BadCommand(
                 "showing and hiding are handled before this".to_string(),
             )),
             Command::FrameFieldBlocking { surface } => self.frame_field_blocking(surface),
@@ -7621,8 +7643,8 @@ impl Session {
         let drawn: Vec<overlays::Drawn> = shown.into_iter().map(|(_, d)| d).collect();
         let mut planes: Vec<overlays::Drawn> =
             self.plane_drawings().into_iter().map(|p| p.drawn).collect();
-        if let Some(field) = self.cross_field_drawn() {
-            planes.push(field.drawn.clone());
+        for (_, shown) in self.drawn_on_surfaces() {
+            planes.push(shown.drawn.clone());
         }
         let scene = render::Scene {
             blocking: &self.blocking,
@@ -7764,14 +7786,14 @@ impl Session {
         }
         // The cross field shown: its strokes as lines, its singularities
         // as sheets with their rims drawn over, and the lines of the
-        // layout over everything.
-        if let Some(field) = self.cross_field_drawn() {
+        // layout over everything. The medial axis likewise.
+        for (what, field) in self.drawn_on_surfaces() {
             let d = &field.drawn;
             let tris: Vec<[f64; 3]> = d.triangles.iter().flat_map(|t| t.iter().copied()).collect();
             let lines: Vec<[f64; 3]> = d.lines.iter().flat_map(|l| l.iter().copied()).collect();
             let threads: Vec<[f64; 3]> = d.threads.iter().flat_map(|l| l.iter().copied()).collect();
             list.push(serde_json::json!({
-                "id": format!("cross-field-{}", field.surface),
+                "id": format!("{what}-{}", field.surface),
                 "alpha": 1.0,
                 "others": overlays::Others::Shown,
                 "triangles": flat(&tris),

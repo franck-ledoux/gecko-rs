@@ -356,6 +356,52 @@ What it does not do yet:
   line is followed to its end, so a singularity's line cuts the surface all
   the way across, and a surface with many can come out as many thin faces.
 
+## The medial axis of a planar surface
+
+The **medial axis** of a surface is where the circles that fit inside it and
+touch its boundary at two places or more have their centres: its skeleton.
+`gecko.show_medial_axis(tag)` shows it for a surface lying in a plane, from
+the [console](scripting.md), and `gecko.hide_medial_axis()` stops.
+
+![Of an L: an end in each corner turning out, and bent round the one turning in.](img/medial-ell.png){ width="49%" }
+![Of a ring: one branch, all the way round.](img/medial-ring.png){ width="49%" }
+
+![Of a thin triangle.](img/medial-sharp.png){ width="49%" }
+![Of a rounded shape: three rounded ends.](img/medial-round.png){ width="49%" }
+
+It is **only shown**: no block is made from it yet. It is a first step
+towards blocking a planar surface along its medial axis, and showing it
+changes nothing — it is not a step of undo, and not in the script.
+
+It is cut into pieces, joined to the boundary by the grey lines, and each
+piece is coloured by the angle its two touching points are seen at from it:
+
+| colour | where                          | what quadrangles would do there |
+| ------ | ------------------------------ | ------------------------------- |
+| green  | that angle is 135° or more     | run along it, one each side     |
+| red    | it is less                     | have it along their diagonals   |
+| blue   | the axis ends in a corner      | one, in the corner              |
+| purple | the axis ends in a rounded end | three, round the end            |
+
+**Simplified.** Any bump on a boundary gives the axis a branch, and so does
+each side of a circle meshed in straight ones. Rather than cutting branches
+off, the boundary is moved until it has none — drawn dark grey — and no
+point of it further than a **tolerance**: 1% of the surface's own length,
+the square root of its area, or what the mesh's own straight sides are off
+their curves where that is more. The message says how far it did move.
+A corner turning 45° or more is never moved.
+
+```lua
+gecko.show_medial_axis(12, { tolerance = 0.5, size = 4 })
+```
+
+`tolerance` sets it, in the model's units: more takes more of the detail
+away, and `0` leaves every branch. `size` is the length of a piece, a tenth
+of the surface's own length when not given.
+
+A surface further off its mean plane than 0.01% of its length is refused,
+and one whose boundary touches or crosses itself; both are said.
+
 ## Taking one away
 
 Pick a face and press `Del` — or `gecko.remove_face(id)`. A face of a

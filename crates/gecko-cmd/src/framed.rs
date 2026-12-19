@@ -41,7 +41,6 @@ pub(crate) struct FieldShown {
     pub surface: i32,
     pub generation: u32,
     pub drawn: overlays::Drawn,
-    pub singular: (usize, usize),
 }
 
 fn plural(n: usize) -> &'static str {
@@ -631,12 +630,11 @@ impl Session {
             surface,
             generation: self.geometry_generation,
             drawn,
-            singular: (threes, singular.len() - threes),
         };
         let message = format!(
             "the cross field of surface {surface} shown: {threes} singularit{} of three and {} of five{}",
             if threes == 1 { "y" } else { "ies" },
-            shown.singular.1,
+            singular.len() - threes,
             match &cut {
                 Ok(l) => format!(
                     "; its lines cut it into {} quadrangle{}",
@@ -654,10 +652,16 @@ impl Session {
         })
     }
 
-    /// The cross field shown, drawn, if it is still of the geometry loaded.
-    pub(crate) fn cross_field_drawn(&self) -> Option<&FieldShown> {
-        self.cross_field
-            .as_ref()
-            .filter(|f| f.generation == self.geometry_generation)
+    /// The cross field and the medial axis shown, drawn, by name: those
+    /// still of the geometry loaded.
+    pub(crate) fn drawn_on_surfaces(&self) -> Vec<(&'static str, &FieldShown)> {
+        [
+            ("cross-field", &self.cross_field),
+            ("medial-axis", &self.medial_axis),
+        ]
+        .into_iter()
+        .filter_map(|(what, shown)| Some((what, shown.as_ref()?)))
+        .filter(|(_, f)| f.generation == self.geometry_generation)
+        .collect()
     }
 }

@@ -23,11 +23,13 @@
 pub mod bounds;
 pub mod cad;
 pub mod composite;
+mod delaunay;
 pub mod describe;
 pub mod field;
 pub mod frame;
 pub mod gcad;
 mod index;
+pub mod medial;
 pub mod model;
 pub mod msh;
 pub mod quad;
