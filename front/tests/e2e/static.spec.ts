@@ -766,6 +766,22 @@ test("the section's plane is dragged by its ball, its arrow and itself", async (
   expect(errors).toEqual([]);
 });
 
+/** The camera, once two looks a fifth of a second apart find it where it was. */
+async function stillCamera(page: import("@playwright/test").Page) {
+  const look = () => page.evaluate(() => (window as any).__gecko.camera());
+  let last = await look();
+  for (let i = 0; i < 100; i++) {
+    await page.waitForTimeout(200);
+    const now = await look();
+    const apart = Math.hypot(
+      ...[0, 1, 2].map((k) => now.target[k] - last.target[k]),
+    );
+    if (apart <= 1e-9 * Math.max(1, now.radius)) return now;
+    last = now;
+  }
+  return last;
+}
+
 test("a drag slides the model with the pointer, however big it is", async ({
   page,
 }) => {
@@ -798,9 +814,11 @@ test("a drag slides the model with the pointer, however big it is", async ({
       await page.mouse.move(box.x + box.width / 2 - 100 + i * 20, y);
     }
     await page.mouse.up({ button: "right" });
-    // Let the inertia run out.
-    await page.waitForTimeout(1500);
-    const after = await page.evaluate(() => (window as any).__gecko.camera());
+    // Let the inertia run out: until the camera stops, not for a while.
+    // The inertia decays a frame at a time, and on the runner measuring
+    // coverage the frames are slow enough that a second and a half left
+    // the last tenth of the slide still to come — 0.87 of it, every time.
+    const after = await stillCamera(page);
     const moved = Math.hypot(
       ...[0, 1, 2].map((k) => after.target[k] - before.target[k]),
     );
