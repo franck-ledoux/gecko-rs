@@ -14,13 +14,6 @@ ______________________________________________________________________
 
 **Nothing to install to try it:** the application runs in a browser at
 <https://franck-ledoux.github.io/gecko-rs/app/>.
-
-The binaries below are the same application with a filesystem attached: they
-serve the page and open it, and a script can then read and write real files.
-Pick the one for your machine, make it executable, and run it. macOS keeps a
-downloaded binary quarantined until you say otherwise —
-`xattr -d com.apple.quarantine gecko-macos-arm64` does that. `gecko-web.zip`
-is the static page, for hosting it yourself.
 """
 
 
