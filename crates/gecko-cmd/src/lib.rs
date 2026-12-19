@@ -785,7 +785,8 @@ pub enum Command {
     },
     /// Block a planar surface of the geometry along its medial axis, each
     /// quadrangle laid as a face: sides about `size` long, or as few
-    /// quadrangles as will do. `tolerance` is how far the boundary may be
+    /// quadrangles as will do. Fitted to the blocks already next to it, which
+    /// are cut where they have too few nodes. `tolerance` is how far the boundary may be
     /// moved to simplify the axis. See [`gecko_geom::medial_blocks`].
     MedialAxisBlocking {
         surface: i32,

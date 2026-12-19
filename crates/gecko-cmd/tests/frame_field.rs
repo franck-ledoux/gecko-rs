@@ -596,9 +596,9 @@ fn a_planar_surface_is_blocked_along_its_medial_axis_and_meshed() {
     let q = json(s.quality_json_named("scaled_jacobian,quads"));
     assert_eq!(q["inverted"], 0, "{q}");
 
-    // Not over blocks that are there, which it cannot be fitted to yet.
+    // Not over blocks that are there.
     let e = s.apply(block(None)).unwrap_err();
-    assert!(e.to_string().contains("not fitted to them yet"), "{e}");
+    assert!(e.to_string().contains("has blocks on it already"), "{e}");
     assert_eq!(json(s.faces_json()).as_array().unwrap().len(), faces);
 
     s.apply(Command::Undo).unwrap();
@@ -630,6 +630,36 @@ fn a_fine_mesh_of_a_coarse_planar_surface_is_not_folded() {
             s.apply(Command::Mesh { segments }).unwrap();
             let q = json(s.quality_json_named("scaled_jacobian,quads"));
             assert_eq!(q["inverted"], 0, "{name} in {segments}: {q}");
+        }
+    }
+}
+
+/// Two planar surfaces side by side, blocked along their medial axes one
+/// after the other, whichever is first: node to node where they meet.
+#[test]
+fn a_planar_surface_is_fitted_to_the_blocks_next_to_it() {
+    for (first, then) in [(1, 2), (2, 1)] {
+        // Coarse next to fine, and fine next to coarse.
+        for size in [None, Some(0.3)] {
+            let mut s = loaded("frame_ell_square.msh");
+            let block = |surface, size| Command::MedialAxisBlocking {
+                surface,
+                size,
+                tolerance: None,
+            };
+            s.apply(block(first, size)).unwrap();
+            let out = s.apply(block(then, None)).unwrap();
+            let what = format!("{first} then {then}, {size:?}: {}", out.message);
+            assert!(out.message.contains("shared with the blocks"), "{what}");
+            s.apply(Command::Mesh { segments: 5 }).unwrap();
+            let q = json(s.quality_json_named("scaled_jacobian,quads"));
+            assert_eq!(q["inverted"], 0, "{what}: {q}");
+
+            // One sheet with no hole in it: a seam between the two, where
+            // they did not share a node or an edge, would be one.
+            let n = |list: String| json(list).as_array().unwrap().len() as i64;
+            let (nodes, edges, faces) = (n(s.nodes_json()), n(s.edges_json()), n(s.faces_json()));
+            assert_eq!(nodes - edges + faces, 1, "{what}");
         }
     }
 }

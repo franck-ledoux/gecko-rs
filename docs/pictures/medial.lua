@@ -26,3 +26,16 @@ for name, file in pairs{
     show = { "mesh", "blocks" },
   })
 end
+
+-- Two surfaces side by side: the second is fitted to the blocks of the first.
+gecko.reset()
+gecko.load_geometry(data .. "frame_ell_square.msh")
+gecko.medial_axis_blocking(2)
+gecko.medial_axis_blocking(1)
+gecko.mesh{ segments = 6 }
+gecko.render("../user-guide/img/medial-blocks-beside.png", {
+  view = gecko.geometry().surfaces[1].normal,
+  width = 900,
+  height = 720,
+  show = { "mesh", "blocks" },
+})

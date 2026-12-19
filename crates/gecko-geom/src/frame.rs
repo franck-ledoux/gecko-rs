@@ -1912,12 +1912,11 @@ impl Layout {
     /// point at `at` and the one at the far end, by their numbers.
     pub fn cut(
         &mut self,
-        field: &CrossField,
+        p: &Patch,
         a: usize,
         b: usize,
         at: V,
     ) -> Result<(usize, usize), FrameError> {
-        let p = &field.patch;
         let refused = |why: &str| FrameError::Unmatched {
             surface: p.surface,
             detail: why.to_string(),

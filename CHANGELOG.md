@@ -14,7 +14,14 @@ the day a tag was cut.
 - **A planar surface blocked along its medial axis.**
   `gecko.medial_axis_blocking(tag)` cuts it into as few quadrangles as
   will do, or with sides about a `size`, with a node on every corner the
-  boundary turns at. Not fitted to blocks already next to it yet.
+  boundary turns at. Next to blocks already there, the layout that
+  leaves the fewest blocks in all is fitted to them, node to node.
+
+- **Cuts into the blocks next to a surface are evenly spaced.** Where a
+  side of theirs needed two new nodes or more, each cut went through the
+  middle of what was left, the nodes ending up at a half and three
+  quarters. They are now at a third and two thirds, whichever way the
+  surface is blocked.
 
 - **A fine mesh of a coarse planar surface is no longer folded at its
   boundary.** Where a curve is in few sides, the points of the mesh

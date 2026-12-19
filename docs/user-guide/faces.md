@@ -452,8 +452,27 @@ is for planar surfaces only, and needs no triangulation finer than the
 boundary: the axis comes from the boundary alone. On a surface with many
 holes it gives more blocks than a blocking made by hand would have.
 
-- **One surface at a time.** A surface with blocks along its boundary
-  already is refused: its own are not fitted to them yet.
+**Next to blocks already there.** The surface is fitted to them, so that the
+two meet node to node. Several layouts are tried, with sides from half as
+long as theirs to nearly three times, and the one kept leaves the
+fewest blocks in all, those next to it counted as they end up cut, unless it
+is badly shaped and another is not three times as fine. Its nodes slide along the
+shared curves onto theirs. A node of theirs left over cuts the layout
+across; one of the layout's left over cuts their row, evenly. What is inside
+is then smoothed round the nodes they share. The message says how many cuts
+there were each way.
+
+![An L, blocked after the square on its left.](img/medial-blocks-beside.png){ width="60%" }
+
+- **It can be refused.** A cut into the blocks next to it runs on through
+  theirs, and may come back into the surface somewhere else, so that the two
+  never match. Nothing is changed then. Blocking the surfaces in another
+  order, or giving a `size`, may do.
+- **A cut may turn cells over in the other blocks.** The edge it makes is
+  straight, and across a block with a curved side it may cross the curve.
+  `gecko.set_degree(3)` bends it and often puts that right;
+  `gecko.smooth()` does not. Otherwise, block the one with the curved side
+  last.
 - **A cusp has flat cells.** Where two curves meet with no angle between
   them, or nearly, the cells in the tip are flat whatever the blocks, and a
   fine mesh may turn a few over there. Look at the

@@ -63,6 +63,18 @@ pub(crate) struct Along {
     edges: HashSet<CellId>,
 }
 
+impl Along {
+    /// The mean length of their sides, if there are any.
+    pub(crate) fn side(&self) -> Option<f64> {
+        let total: f64 = self
+            .joined
+            .iter()
+            .map(|(i, j, _)| apart(self.at[*i], self.at[*j]))
+            .sum();
+        (!self.joined.is_empty()).then(|| total / self.joined.len() as f64)
+    }
+}
+
 impl Session {
     pub(crate) fn laid_along(&self, curves: &[i32]) -> Along {
         let mut along = Along {
@@ -136,22 +148,21 @@ impl Session {
         (layout, along)
     }
 
-    /// The layout of a surface its field cannot fit to the blocks already
-    /// along it: its own, as if they were not there, bent and cut to match
-    /// them. Its points along a curve they share slide onto theirs, in
+    /// A layout of a surface made as if the blocks already along it were not
+    /// there, bent and cut to match them. Its points along a curve they share slide onto theirs, in
     /// order, however far; each point of theirs left over cuts the layout
     /// across, as a sheet is cut, from there to the far side; each of its
     /// own left over cuts the row of theirs it lies along through the
     /// middle, the cut carried on through whatever is joined to them. Cut
     /// by cut, until the two have the same points: the layout, the blocks
     /// along it then, and how many cuts each way.
-    fn fitted_by_cutting(
+    pub(crate) fn fitted_by_cutting(
         &mut self,
-        field: &CrossField,
+        patch: &gecko_geom::frame::Patch,
+        mut layout: Layout,
     ) -> Result<(Layout, Along, usize, usize), String> {
-        let curves = field.patch.curves();
-        let mut layout = Layout::from_field(field).map_err(|e| e.to_string())?;
-        let near = 1e-6 * field.patch.span;
+        let curves = patch.curves();
+        let near = 1e-6 * patch.span;
         let (mut own, mut theirs) = (0, 0);
         let mut came_back = false;
         loop {
@@ -212,11 +223,11 @@ impl Session {
             // cuts the row of theirs it lies along in two, through the
             // middle, not where the point is, which may be close to one of
             // their sides and leave a sliver.
-            let mut spare: Option<(i32, usize)> = None;
+            let mut spare: Vec<(i32, usize)> = Vec::new();
             let mut shared_sorted: Vec<i32> = shared.iter().copied().collect();
             shared_sorted.sort_unstable();
             for &c in &shared_sorted {
-                let place = |x: [f64; 3]| field.patch.along_curve(c, x);
+                let place = |x: [f64; 3]| patch.along_curve(c, x);
                 let Some(theirs_here) = nodes_on.get(&c) else {
                     continue;
                 };
@@ -281,9 +292,9 @@ impl Session {
                         j -= 1;
                     }
                     if flip {
-                        if let Some(&l) = left.iter().min() {
-                            spare.get_or_insert((c, many[l].1));
-                        }
+                        let mut left: Vec<usize> = left.into_iter().collect();
+                        left.sort_unstable();
+                        spare.extend(left.into_iter().map(|l| (c, many[l].1)));
                     }
                 }
             }
@@ -315,35 +326,37 @@ impl Session {
                     })
                     .ok_or("no side of its layout runs along the blocks next to it")?;
                 layout
-                    .cut(field, side.0, side.1, x)
+                    .cut(patch, side.0, side.1, x)
                     .map_err(|e| e.to_string())?;
                 own += 1;
                 continue;
             }
             // A point of the layout's left over, theirs having fewer there:
-            // the side of theirs it lies along cut through the middle, and
-            // the cut carried on through their blocks. The point slides
-            // onto the new node, or another, next time round.
-            if let Some((c, k)) = spare {
-                let x = layout.points[k];
-                let e = edges_on
-                    .get(&c)
-                    .into_iter()
-                    .flatten()
-                    .copied()
-                    .min_by(|&p, &q| {
-                        let side = |e: usize| {
-                            let (i, j, _) = along.joined[e];
-                            detour(x, along.at[i], along.at[j])
-                        };
-                        side(p).total_cmp(&side(q))
-                    })
-                    .ok_or("no side of the blocks next to it to cut")?;
+            // the side of theirs it lies along cut, and the cut carried on
+            // through their blocks: through the middle, or at a third if two
+            // are left over along it, and so on, so that the blocks it ends
+            // up in are as wide as each other. The point slides onto the
+            // new node, or another, next time round.
+            if let Some(&(c, k)) = spare.first() {
+                let nearest = |k: usize| {
+                    let side = |e: usize| {
+                        let (i, j, _) = along.joined[e];
+                        detour(layout.points[k], along.at[i], along.at[j])
+                    };
+                    let edges = edges_on.get(&c).into_iter().flatten().copied();
+                    edges.min_by(|&p, &q| side(p).total_cmp(&side(q)))
+                };
+                let e = nearest(k).ok_or("no side of the blocks next to it to cut")?;
+                let on_it = |x: &&(i32, usize)| x.0 == c && nearest(x.1) == Some(e);
+                let pieces = spare.iter().filter(on_it).count() + 1;
                 let raw = along.edge_of[e]
                     .get()
                     .ok_or("the side to cut has no name")?;
-                self.run(Command::SplitSheet { edge: raw, at: 0.5 })
-                    .map_err(|e| e.to_string())?;
+                self.run(Command::SplitSheet {
+                    edge: raw,
+                    at: 1.0 / pieces as f64,
+                })
+                .map_err(|e| e.to_string())?;
                 theirs += 1;
                 // More than one new node along it: the cut ran on round
                 // the body and came back into it.
@@ -546,7 +559,10 @@ impl Session {
         let (layout, along, cuts) = match layout {
             Ok(layout) => (layout, along, None),
             Err(why) if along.joined.is_empty() => return Err(SessionError::BadCommand(why)),
-            Err(why) => match self.fitted_by_cutting(&field) {
+            Err(why) => match Layout::from_field(&field)
+                .map_err(|e| e.to_string())
+                .and_then(|own| self.fitted_by_cutting(&field.patch, own))
+            {
                 Ok((layout, along, own, theirs)) => (layout, along, Some((own, theirs))),
                 Err(also) => {
                     return Err(SessionError::BadCommand(format!(

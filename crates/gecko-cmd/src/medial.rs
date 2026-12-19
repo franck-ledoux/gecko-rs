@@ -6,8 +6,8 @@ use gecko_geom::medial_blocks::MedialBlocks;
 use gecko_geom::tmesh::TMesh;
 use gecko_geom::{Composites, SURFACE};
 
-use crate::framed::FieldShown;
-use crate::{overlays, Outcome, Session, SessionError};
+use crate::framed::{Along, FieldShown};
+use crate::{overlays, On, Outcome, Session, SessionError, State};
 
 /// The paper's four colours.
 fn color(kind: Kind) -> [u8; 3] {
@@ -28,6 +28,35 @@ const QUADS: [u8; 3] = [60, 60, 60];
 
 fn many(n: usize, one: &str, more: &str) -> String {
     format!("{n} {}", if n == 1 { one } else { more })
+}
+
+/// The sizes tried next to blocks, as shares of the mean side of theirs.
+const NEXT_TO: [f64; 6] = [2.8, 2.0, 1.4, 1.0, 0.7, 0.5];
+
+/// Blocks fitted to those next to them, and how many cuts it took: across
+/// them, and into the others.
+struct Fit {
+    blocks: MedialBlocks,
+    along: Along,
+    own: usize,
+    into: usize,
+    /// How many faces there are then: its own, and the others as cut.
+    faces: usize,
+}
+
+impl Fit {
+    /// The fewest faces in all, a layout that is not well shaped counting
+    /// for three times as many, and one with a block turned over for ten: a
+    /// poor corner is better than blocks twenty times smaller. A finer one
+    /// needs fewer cuts into the others, but makes the next surface finer.
+    fn key(&self) -> (usize, usize) {
+        let times = match (self.blocks.good, self.blocks.worst > 0.0) {
+            (true, _) => 1,
+            (false, true) => 3,
+            (false, false) => 10,
+        };
+        (times * self.faces, self.into)
+    }
 }
 
 impl Session {
@@ -56,16 +85,48 @@ impl Session {
         let bad = |e: String| SessionError::BadCommand(e);
         let patch = Patch::of_surfaces(geometry, surface, &self.members_of(surface)?)
             .map_err(|e| bad(e.to_string()))?;
-        let along = self.laid_along(&patch.curves());
-        if !along.joined.is_empty() {
-            return Err(bad(format!(
-                "surface {surface} has blocks along its boundary already, and a blocking along \
-                 the medial axis is not fitted to them yet"
-            )));
+        let here = On {
+            dim: SURFACE,
+            tag: surface,
+        };
+        let names = self.blocking.face_names();
+        if names
+            .iter()
+            .any(|f| self.blocking.face_class(*f) == Some(here))
+        {
+            return Err(bad(format!("surface {surface} has blocks on it already")));
         }
+        let along = self.laid_along(&patch.curves());
         let axis = MedialAxis::on(&patch, tolerance, None).map_err(|e| bad(e.to_string()))?;
         let blocks = MedialBlocks::of(&patch, &axis, size).map_err(|e| bad(e.to_string()))?;
-        let (nodes, _, along_curves) = self.lay(&blocks.layout, &along)?;
+        let mut fitted = String::new();
+        let (blocks, along) = match along.side() {
+            None => (blocks, along),
+            Some(side) => {
+                // With no size asked for, a few more, round the size of
+                // the blocks next to it: the nearer they are to having as
+                // many points, the less there is to cut.
+                let mut tried = vec![blocks];
+                if size.is_none() {
+                    let more = NEXT_TO.iter().filter_map(|share| {
+                        MedialBlocks::of(&patch, &axis, Some(share * side)).ok()
+                    });
+                    tried.extend(more);
+                }
+                let fit = self.best_fitted(&patch, tried).map_err(|e| {
+                    bad(format!(
+                        "surface {surface} could not be fitted to the blocks next to it: {e}"
+                    ))
+                })?;
+                fitted = format!(
+                    "; fitted to the blocks next to it: {} across it, {} into them",
+                    many(fit.own, "cut", "cuts"),
+                    many(fit.into, "cut", "cuts"),
+                );
+                (fit.blocks, fit.along)
+            }
+        };
+        let (nodes, shared, along_curves) = self.lay(&blocks.layout, &along)?;
         let (threes, fives) = blocks.layout.singular;
         let mut message = format!(
             "surface {surface} blocked along its medial axis: {}, {}; {threes} inside with three \
@@ -74,6 +135,10 @@ impl Session {
             many(nodes, "node", "nodes"),
             many(along_curves, "side", "sides"),
         );
+        if shared > 0 {
+            message += &format!(", {shared} of them shared with the blocks already next to it");
+        }
+        message += &fitted;
         if !blocks.missed.is_empty() {
             let tags: Vec<String> = blocks.missed.iter().map(i32::to_string).collect();
             message += &format!("; no node on corner {}", tags.join(", "));
@@ -86,6 +151,46 @@ impl Session {
             message,
             view_changed: true,
         })
+    }
+
+    /// The one of `tried` that fits the blocks along the surface best once it
+    /// is fitted to them: the fewest faces in all, for shapes as good. They are left cut as it needs.
+    fn best_fitted(&mut self, patch: &Patch, tried: Vec<MedialBlocks>) -> Result<Fit, String> {
+        let mut best: Option<(Fit, State)> = None;
+        let mut why = None;
+        for blocks in tried {
+            let before = self.capture().map_err(|e| e.to_string())?;
+            let layout = blocks.layout.clone();
+            let found =
+                self.fitted_by_cutting(patch, layout)
+                    .and_then(|(layout, along, own, into)| {
+                        let blocks = blocks.fitted(patch, layout).map_err(|e| e.to_string())?;
+                        let faces = self.blocking.face_names().len() + blocks.layout.quads.len();
+                        Ok(Fit {
+                            faces,
+                            blocks,
+                            along,
+                            own,
+                            into,
+                        })
+                    });
+            match found {
+                Ok(fit) if best.as_ref().is_none_or(|(b, _)| fit.key() < b.key()) => {
+                    let after = self.capture().map_err(|e| e.to_string())?;
+                    best = Some((fit, after));
+                }
+                Ok(_) => {}
+                Err(e) => why = why.or(Some(e)),
+            }
+            self.restore(before);
+        }
+        match best {
+            Some((fit, after)) => {
+                self.restore(after);
+                Ok(fit)
+            }
+            None => Err(why.unwrap_or_default()),
+        }
     }
 
     /// See [`Command::ShowMedialAxis`](crate::Command::ShowMedialAxis).

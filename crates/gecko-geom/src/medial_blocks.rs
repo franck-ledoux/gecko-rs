@@ -1066,6 +1066,70 @@ impl MedialBlocks {
             good,
         })
     }
+
+    /// The same blocks once `layout` is theirs, fitted to the blocks next to
+    /// the surface: its points on those and on corners stay, and the others
+    /// are smoothed again round them.
+    pub fn fitted(self, patch: &Patch, layout: Layout) -> Result<MedialBlocks, BlocksError> {
+        let plane = Plane::of(patch)?;
+        let rings = Ring::all(patch, &plane, true);
+        let points: Vec<P> = layout.points.iter().map(|p| plane.flat(*p)).collect();
+        let (mut free, mut at) = (Vec::new(), Vec::new());
+        for (i, p) in points.iter().enumerate() {
+            let near = rings.iter().enumerate().map(|(r, ring)| {
+                let (off, s) = ring.nearest(*p);
+                (off, r, s)
+            });
+            let near = near.min_by(|a, b| a.0.total_cmp(&b.0));
+            match near.filter(|_| layout.on[i] != PointOn::Surface) {
+                None => {
+                    free.push(Free::Inside);
+                    at.push(0.0);
+                }
+                Some((_, r, s)) => {
+                    let stays =
+                        layout.fixed[i].is_some() || matches!(layout.on[i], PointOn::Corner(_));
+                    free.push(if stays {
+                        Free::Fixed(r)
+                    } else {
+                        Free::Along(r)
+                    });
+                    at.push(s);
+                }
+            }
+        }
+        let placing = Placing {
+            points,
+            at,
+            free,
+            quads: layout.quads.clone(),
+        };
+        let mut smoother = placing.clone();
+        smoother.smooth(&rings, 120);
+        let (was, now) = (placing.worst(&rings), smoother.worst(&rings));
+        let (placing, worst) = if now.share() >= was.share() {
+            (smoother, now)
+        } else {
+            (placing, was)
+        };
+        let mut laid = placing.layout(patch, &rings, &plane);
+        // Where a point is shared it is theirs, to the last place, and on
+        // what it was.
+        for i in 0..laid.points.len() {
+            if layout.fixed[i].is_some() || matches!(layout.on[i], PointOn::Corner(_)) {
+                laid.points[i] = layout.points[i];
+                laid.on[i] = layout.on[i].clone();
+            }
+        }
+        laid.sides = layout.sides;
+        laid.fixed = layout.fixed;
+        Ok(MedialBlocks {
+            layout: laid,
+            worst: worst.corner,
+            good: worst.good(),
+            ..self
+        })
+    }
 }
 
 /// The corners of the model turning in, each marked on the nearest point the
