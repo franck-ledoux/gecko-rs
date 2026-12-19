@@ -131,6 +131,16 @@ pub fn open(lua: &Lua, kernel: Rc<dyn Kernel>) -> mlua::Result<()> {
     command(lua, &gecko, &kernel, "hide_cross_field", |_, _| {
         Ok(json!({ "op": "show_cross_field" }))
     })?;
+    command(lua, &gecko, &kernel, "medial_axis_blocking", |lua, a| {
+        // `gecko.medial_axis_blocking(12)`, or with `{ size = 4 }`.
+        let o = options(lua, &a, 1)?;
+        only("medial_axis_blocking", &o, &["size", "tolerance"])?;
+        Ok(with(
+            json!({ "op": "medial_axis_blocking", "surface": at(lua, &a, 0)? }),
+            &o,
+            &["size", "tolerance"],
+        ))
+    })?;
     command(lua, &gecko, &kernel, "show_medial_axis", |lua, a| {
         // `gecko.show_medial_axis(12, { tolerance = 0.1, size = 2 })`.
         let o = options(lua, &a, 1)?;

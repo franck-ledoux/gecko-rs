@@ -579,3 +579,57 @@ fn the_medial_axis_is_shown_and_hidden_and_not_in_the_script() {
     let e = s.apply(show(Some(9))).unwrap_err();
     assert!(e.to_string().contains("no surface is tagged 9"), "{e}");
 }
+
+#[test]
+fn a_planar_surface_is_blocked_along_its_medial_axis_and_meshed() {
+    let mut s = loaded("frame_ring.msh");
+    let block = |size| Command::MedialAxisBlocking {
+        surface: 1,
+        size,
+        tolerance: None,
+    };
+    let out = s.apply(block(None)).unwrap_or_else(|e| panic!("{e}"));
+    assert!(out.message.contains("medial axis"), "{}", out.message);
+    assert!(s.script().contains("gecko.medial_axis_blocking(1)"));
+    let faces = json(s.faces_json()).as_array().unwrap().len();
+    s.apply(Command::Mesh { segments: 5 }).unwrap();
+    let q = json(s.quality_json_named("scaled_jacobian,quads"));
+    assert_eq!(q["inverted"], 0, "{q}");
+
+    // Not over blocks that are there, which it cannot be fitted to yet.
+    let e = s.apply(block(None)).unwrap_err();
+    assert!(e.to_string().contains("not fitted to them yet"), "{e}");
+    assert_eq!(json(s.faces_json()).as_array().unwrap().len(), faces);
+
+    s.apply(Command::Undo).unwrap();
+    assert_eq!(json(s.faces_json()).as_array().unwrap().len(), 0);
+    s.apply(block(Some(0.25))).unwrap();
+    assert!(s
+        .script()
+        .contains("gecko.medial_axis_blocking(1, { size = 0.25 })"));
+
+    let mut bent = loaded("frame_octant.msh");
+    let e = bent.apply(block(None)).unwrap_err();
+    assert!(e.to_string().contains("not planar"), "{e}");
+}
+
+/// A circle in few sides is meshed on the smooth curve they stand for, and
+/// what is between the two on the plane of the surface: put back on the
+/// sides, it would be behind the boundary.
+#[test]
+fn a_fine_mesh_of_a_coarse_planar_surface_is_not_folded() {
+    for name in ["medial_disk16.msh", "frame_ring.msh", "frame_disk.msh"] {
+        let mut s = loaded(name);
+        s.apply(Command::MedialAxisBlocking {
+            surface: 1,
+            size: None,
+            tolerance: None,
+        })
+        .unwrap();
+        for segments in [4, 10, 40] {
+            s.apply(Command::Mesh { segments }).unwrap();
+            let q = json(s.quality_json_named("scaled_jacobian,quads"));
+            assert_eq!(q["inverted"], 0, "{name} in {segments}: {q}");
+        }
+    }
+}

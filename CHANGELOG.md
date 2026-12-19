@@ -9,7 +9,17 @@ the day a tag was cut.
   `gecko.show_medial_axis(tag)` draws it simplified, cut into pieces and
   coloured by its medial angle, with where each piece goes on the
   boundary. With `quads`, it shows the quadrangles the axis gives,
-  meeting side to side. No block is made from it yet.
+  meeting side to side.
+
+- **A planar surface blocked along its medial axis.**
+  `gecko.medial_axis_blocking(tag)` cuts it into as few quadrangles as
+  will do, or with sides about a `size`, with a node on every corner the
+  boundary turns at. Not fitted to blocks already next to it yet.
+
+- **A fine mesh of a coarse planar surface is no longer folded at its
+  boundary.** Where a curve is in few sides, the points of the mesh
+  between a side and the smooth curve it stands for were put back on the
+  side, behind those on the boundary. They are kept on the plane.
 
 - **A script smoothing the mesh no longer freezes the page.** In the
   console, `gecko.smooth_mesh` ran in one go on the page's own thread: on

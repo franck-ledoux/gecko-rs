@@ -783,6 +783,17 @@ pub enum Command {
     FrameFieldBlocking {
         surface: i32,
     },
+    /// Block a planar surface of the geometry along its medial axis, each
+    /// quadrangle laid as a face: sides about `size` long, or as few
+    /// quadrangles as will do. `tolerance` is how far the boundary may be
+    /// moved to simplify the axis. See [`gecko_geom::medial_blocks`].
+    MedialAxisBlocking {
+        surface: i32,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        size: Option<f64>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        tolerance: Option<f64>,
+    },
     /// Show the cross field of a geometric surface — its crosses, its
     /// singularities, and the lines it would be blocked along — or, with
     /// none, show none. Not a change to the model: no step of undo,
@@ -5058,9 +5069,27 @@ impl Session {
                             + (1.0 - a) * b * from(e[11], c[3], g)?;
                         Some(volume.eval(u, v, w))
                     };
+                    let planes: BTreeMap<i32, _> = match geometry.as_deref() {
+                        Some(g) if g.exact().is_none() => g
+                            .surfaces()
+                            .iter()
+                            .filter_map(|s| Some((s.tag, g.plane_of(s.tag)?)))
+                            .collect(),
+                        _ => BTreeMap::new(),
+                    };
+                    let project = |on: On, p: [f64; 3]| match planes
+                        .get(&on.tag)
+                        .filter(|_| on.dim == gecko_geom::SURFACE)
+                    {
+                        Some((at, n)) => {
+                            let off: f64 = (0..3).map(|k| (p[k] - at[k]) * n[k]).sum();
+                            Some([0, 1, 2].map(|k| p[k] - off * n[k]))
+                        }
+                        None => model.and_then(|m| m.project(on.dim, on.tag, p)),
+                    };
                     blocking.mesh_along(
                         segments,
-                        |on, at| model.and_then(|m| m.project(on.dim, on.tag, at)),
+                        project,
                         |edge, t| curves.get(&edge).map(|(c, arc)| c.eval(arc.param(t))),
                         across,
                         through,
@@ -5116,6 +5145,11 @@ impl Session {
                 "showing and hiding are handled before this".to_string(),
             )),
             Command::FrameFieldBlocking { surface } => self.frame_field_blocking(surface),
+            Command::MedialAxisBlocking {
+                surface,
+                size,
+                tolerance,
+            } => self.medial_axis_blocking(surface, size, tolerance),
             Command::Mirror { plane, tolerance } => self.mirror(plane, tolerance),
             Command::Symmetrize { plane } => self.symmetrize(plane),
             Command::SymmetrizeMesh { plane } => self.symmetrize_mesh(plane),

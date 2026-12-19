@@ -54,17 +54,17 @@ fn plural(n: usize) -> &'static str {
 /// The blocks already laid along a surface's boundary: the nodes at the
 /// ends of their edges along its curves, and the pairs of those an edge
 /// joins, by their place in the first.
-struct Along {
+pub(crate) struct Along {
     nodes: Vec<CellId>,
     at: Vec<[f64; 3]>,
-    joined: Vec<(usize, usize, Vec<i32>)>,
+    pub(crate) joined: Vec<(usize, usize, Vec<i32>)>,
     /// The edge each of `joined` is.
     edge_of: Vec<CellId>,
     edges: HashSet<CellId>,
 }
 
 impl Session {
-    fn laid_along(&self, curves: &[i32]) -> Along {
+    pub(crate) fn laid_along(&self, curves: &[i32]) -> Along {
         let mut along = Along {
             nodes: Vec::new(),
             at: Vec::new(),
@@ -436,27 +436,15 @@ impl Session {
         }
     }
 
-    /// See [`Command::FrameFieldBlocking`](crate::Command::FrameFieldBlocking).
-    pub(crate) fn frame_field_blocking(&mut self, surface: i32) -> Result<Outcome, SessionError> {
-        // A surface merged into another is blocked as the whole of it.
-        let surface = self.composites.image(SURFACE, surface).1;
-        let geometry = self.geometry.as_deref().ok_or(SessionError::NoGeometry)?;
-        let field = self.cross_field_of(geometry, surface)?;
-        let (layout, along) = self.matched_layout(&field);
-        // Where the field cannot be fitted to the blocks next to it, the
-        // surface's own layout and theirs are cut to fit each other.
-        let (layout, along, cuts) = match layout {
-            Ok(layout) => (layout, along, None),
-            Err(why) if along.joined.is_empty() => return Err(SessionError::BadCommand(why)),
-            Err(why) => match self.fitted_by_cutting(&field) {
-                Ok((layout, along, own, theirs)) => (layout, along, Some((own, theirs))),
-                Err(also) => {
-                    return Err(SessionError::BadCommand(format!(
-                        "{why}; fitting it to the blocks next to it by cutting failed too: {also}"
-                    )))
-                }
-            },
-        };
+    /// Lay a layout as faces, on what its points and sides are on, joined to
+    /// the blocks already along it: how many nodes it has, how many of its
+    /// sides were there, and how many are along the boundary.
+    pub(crate) fn lay(
+        &mut self,
+        layout: &Layout,
+        along: &Along,
+    ) -> Result<(usize, usize, usize), SessionError> {
+        let surface = layout.surface;
         // The nodes already there: the blocks' along the boundary, and any
         // on a corner the layout has a point on.
         let mut on_corner: HashMap<i32, CellId> = HashMap::new();
@@ -543,6 +531,31 @@ impl Session {
                 }),
             )?;
         }
+        Ok((laid.nodes.len(), shared, along_curves))
+    }
+
+    /// See [`Command::FrameFieldBlocking`](crate::Command::FrameFieldBlocking).
+    pub(crate) fn frame_field_blocking(&mut self, surface: i32) -> Result<Outcome, SessionError> {
+        // A surface merged into another is blocked as the whole of it.
+        let surface = self.composites.image(SURFACE, surface).1;
+        let geometry = self.geometry.as_deref().ok_or(SessionError::NoGeometry)?;
+        let field = self.cross_field_of(geometry, surface)?;
+        let (layout, along) = self.matched_layout(&field);
+        // Where the field cannot be fitted to the blocks next to it, the
+        // surface's own layout and theirs are cut to fit each other.
+        let (layout, along, cuts) = match layout {
+            Ok(layout) => (layout, along, None),
+            Err(why) if along.joined.is_empty() => return Err(SessionError::BadCommand(why)),
+            Err(why) => match self.fitted_by_cutting(&field) {
+                Ok((layout, along, own, theirs)) => (layout, along, Some((own, theirs))),
+                Err(also) => {
+                    return Err(SessionError::BadCommand(format!(
+                        "{why}; fitting it to the blocks next to it by cutting failed too: {also}"
+                    )))
+                }
+            },
+        };
+        let (nodes, shared, along_curves) = self.lay(&layout, &along)?;
 
         let (threes, fives) = layout.singular;
         let n = layout.quads.len();
@@ -553,8 +566,8 @@ impl Session {
                  {threes} singularit{} of three and {fives} of five, {} line{} of the field, \
                  {along_curves} side{} along the boundary{}",
                 plural(n),
-                laid.nodes.len(),
-                plural(laid.nodes.len()),
+                nodes,
+                plural(nodes),
                 if threes == 1 { "y" } else { "ies" },
                 layout.lines,
                 plural(layout.lines),

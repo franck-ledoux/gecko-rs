@@ -30,6 +30,7 @@ pub mod frame;
 pub mod gcad;
 mod index;
 pub mod medial;
+pub mod medial_blocks;
 pub mod model;
 pub mod msh;
 pub mod quad;

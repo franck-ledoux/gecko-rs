@@ -1,6 +1,8 @@
 //! The medial axis of a planar surface, shown: see [`gecko_geom::medial`].
 
+use gecko_geom::frame::Patch;
 use gecko_geom::medial::{Kind, MedialAxis};
+use gecko_geom::medial_blocks::MedialBlocks;
 use gecko_geom::tmesh::TMesh;
 use gecko_geom::{Composites, SURFACE};
 
@@ -29,6 +31,63 @@ fn many(n: usize, one: &str, more: &str) -> String {
 }
 
 impl Session {
+    /// The surfaces a surface is made of: itself, or a composite's.
+    fn members_of(&self, surface: i32) -> Result<Vec<i32>, SessionError> {
+        if !Composites::is_composite(surface) {
+            return Ok(vec![surface]);
+        }
+        self.composites
+            .members(surface)
+            .map(|(_, members)| members.to_vec())
+            .ok_or_else(|| {
+                SessionError::BadCommand(format!("no composite surface is tagged {surface}"))
+            })
+    }
+
+    /// See [`Command::MedialAxisBlocking`](crate::Command::MedialAxisBlocking).
+    pub(crate) fn medial_axis_blocking(
+        &mut self,
+        surface: i32,
+        size: Option<f64>,
+        tolerance: Option<f64>,
+    ) -> Result<Outcome, SessionError> {
+        let surface = self.composites.image(SURFACE, surface).1;
+        let geometry = self.geometry.as_deref().ok_or(SessionError::NoGeometry)?;
+        let bad = |e: String| SessionError::BadCommand(e);
+        let patch = Patch::of_surfaces(geometry, surface, &self.members_of(surface)?)
+            .map_err(|e| bad(e.to_string()))?;
+        let along = self.laid_along(&patch.curves());
+        if !along.joined.is_empty() {
+            return Err(bad(format!(
+                "surface {surface} has blocks along its boundary already, and a blocking along \
+                 the medial axis is not fitted to them yet"
+            )));
+        }
+        let axis = MedialAxis::on(&patch, tolerance, None).map_err(|e| bad(e.to_string()))?;
+        let blocks = MedialBlocks::of(&patch, &axis, size).map_err(|e| bad(e.to_string()))?;
+        let (nodes, _, along_curves) = self.lay(&blocks.layout, &along)?;
+        let (threes, fives) = blocks.layout.singular;
+        let mut message = format!(
+            "surface {surface} blocked along its medial axis: {}, {}; {threes} inside with three \
+             round them and {fives} with five, {} along the boundary",
+            many(blocks.layout.quads.len(), "face", "faces"),
+            many(nodes, "node", "nodes"),
+            many(along_curves, "side", "sides"),
+        );
+        if !blocks.missed.is_empty() {
+            let tags: Vec<String> = blocks.missed.iter().map(i32::to_string).collect();
+            message += &format!("; no node on corner {}", tags.join(", "));
+        }
+        if !blocks.good {
+            message += "; some are badly shaped: try a size of its own";
+        }
+        Ok(Outcome {
+            script: None,
+            message,
+            view_changed: true,
+        })
+    }
+
     /// See [`Command::ShowMedialAxis`](crate::Command::ShowMedialAxis).
     pub(crate) fn show_medial_axis(
         &mut self,
@@ -47,18 +106,7 @@ impl Session {
             });
         };
         let geometry = self.geometry.as_deref().ok_or(SessionError::NoGeometry)?;
-        let members = if Composites::is_composite(surface) {
-            match self.composites.members(surface) {
-                Some((_, members)) => members.to_vec(),
-                None => {
-                    return Err(SessionError::BadCommand(format!(
-                        "no composite surface is tagged {surface}"
-                    )))
-                }
-            }
-        } else {
-            vec![surface]
-        };
+        let members = self.members_of(surface)?;
         let axis = MedialAxis::of(geometry, surface, &members, tolerance, size)
             .map_err(|e| SessionError::BadCommand(e.to_string()))?;
 

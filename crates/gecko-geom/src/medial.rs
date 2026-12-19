@@ -143,19 +143,19 @@ pub struct MedialAxis {
     pub ends_before: usize,
 }
 
-fn sub(a: P, b: P) -> P {
+pub(crate) fn sub(a: P, b: P) -> P {
     [a[0] - b[0], a[1] - b[1]]
 }
-fn dot(a: P, b: P) -> f64 {
+pub(crate) fn dot(a: P, b: P) -> f64 {
     a[0] * b[0] + a[1] * b[1]
 }
-fn det(a: P, b: P) -> f64 {
+pub(crate) fn det(a: P, b: P) -> f64 {
     a[0] * b[1] - a[1] * b[0]
 }
-fn dist(a: P, b: P) -> f64 {
+pub(crate) fn dist(a: P, b: P) -> f64 {
     dot(sub(a, b), sub(a, b)).sqrt()
 }
-fn between(a: P, b: P, s: f64) -> P {
+pub(crate) fn between(a: P, b: P, s: f64) -> P {
     [a[0] + s * (b[0] - a[0]), a[1] + s * (b[1] - a[1])]
 }
 fn off_segment(x: P, a: P, b: P) -> f64 {
@@ -169,16 +169,48 @@ fn off_segment(x: P, a: P, b: P) -> f64 {
     dist(x, between(a, b, s))
 }
 
+/// Which way a ring of straight sides comes to its node `k` and leaves it,
+/// had they been the curves they stand for: on a circle in six sides, each
+/// node turns by 60° and the circle by nothing. Each side is turned back by
+/// half of what it turns by at its other end, unless that is a corner.
+pub(crate) fn through(at: &[P], corner: &dyn Fn(usize) -> bool, k: usize) -> (P, P) {
+    let n = at.len();
+    let along = |k: usize| {
+        let d = sub(at[(k + 1) % n], at[k % n]);
+        let l = dot(d, d).sqrt();
+        [d[0] / l, d[1] / l]
+    };
+    // `d` turned as far from `next` as half way between the two is.
+    let back = |d: P, next: P| {
+        let half = [d[0] + next[0], d[1] + next[1]];
+        let l = dot(half, half).sqrt();
+        if l < 1e-9 {
+            return d;
+        }
+        let half = [half[0] / l, half[1] / l];
+        let c = 2.0 * dot(d, half);
+        [c * d[0] - half[0], c * d[1] - half[1]]
+    };
+    let (mut i, mut o) = (along(k + n - 1), along(k));
+    if !corner((k + n - 1) % n) {
+        i = back(i, along(k + n - 2));
+    }
+    if !corner((k + 1) % n) {
+        o = back(o, along(k + 1));
+    }
+    (i, o)
+}
+
 /// The plane a surface is in: a point, and two directions, the surface's
 /// normal a quarter turn left of the first from the second.
-struct Plane {
+pub(crate) struct Plane {
     at: [f64; 3],
     u: [f64; 3],
     v: [f64; 3],
 }
 
 impl Plane {
-    fn of(patch: &Patch) -> Result<Plane, MedialError> {
+    pub(crate) fn of(patch: &Patch) -> Result<Plane, MedialError> {
         let cross = |a: [f64; 3], b: [f64; 3]| {
             [
                 a[1] * b[2] - a[2] * b[1],
@@ -232,12 +264,12 @@ impl Plane {
         })
     }
 
-    fn flat(&self, p: [f64; 3]) -> P {
+    pub(crate) fn flat(&self, p: [f64; 3]) -> P {
         let d = [0, 1, 2].map(|k| p[k] - self.at[k]);
         [self.u, self.v].map(|e| d[0] * e[0] + d[1] * e[1] + d[2] * e[2])
     }
 
-    fn lift(&self, p: P) -> [f64; 3] {
+    pub(crate) fn lift(&self, p: P) -> [f64; 3] {
         [0, 1, 2].map(|k| self.at[k] + p[0] * self.u[k] + p[1] * self.v[k])
     }
 }
@@ -763,10 +795,14 @@ fn sampled(patch: &Patch, plane: &Plane) -> Result<Dual, MedialError> {
             .map(|k| {
                 // A corner of the model turning 45° or more round the
                 // surface.
-                let i = sub(at[k], at[(k + n - 1) % n]);
-                let o = sub(at[(k + 1) % n], at[k]);
-                let straight = std::f64::consts::FRAC_1_SQRT_2 * (dot(i, i) * dot(o, o)).sqrt();
-                patch.corner_of.contains_key(&ring[k]) && det(i, o) > 0.0 && dot(i, o) <= straight
+                let is = |k: usize| patch.corner_of.contains_key(&ring[k]);
+                if !is(k) {
+                    return false;
+                }
+                let (i, o) = through(&at, &is, k);
+                let turned = sub(at[k], at[(k + n - 1) % n]);
+                det(turned, sub(at[(k + 1) % n], at[k])) > 0.0
+                    && dot(i, o) <= std::f64::consts::FRAC_1_SQRT_2
             })
             .collect();
         for k in 0..n {

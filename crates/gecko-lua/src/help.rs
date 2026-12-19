@@ -70,6 +70,12 @@ pub const HELP: &[Help] = &[
         "user-guide/faces/#blocking-a-surface-along-its-cross-field",
     ),
     h(
+        "medial_axis_blocking",
+        "gecko.medial_axis_blocking(tag, { size = …, tolerance = … })",
+        "A planar surface of the geometry cut into quadrangles along its medial axis, each laid as a face: as few as will do, or with sides about the size given.",
+        "user-guide/faces/#blocking-a-planar-surface-along-its-medial-axis",
+    ),
+    h(
         "show_medial_axis",
         "gecko.show_medial_axis(tag, { tolerance = …, size = …, quads = … })",
         "Show the medial axis of a planar surface, simplified by moving its boundary by at most the tolerance and cut into pieces of about the size: green where quadrangles run along it, red along their diagonals, blue at corners, purple at rounded ends. With quads, the quadrangles it gives, with sides about so long.",

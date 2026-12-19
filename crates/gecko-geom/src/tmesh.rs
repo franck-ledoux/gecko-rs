@@ -77,6 +77,11 @@ pub struct TMesh {
     /// How many rings the boundary has.
     pub rings: usize,
     least: Vec<Least>,
+    /// What had better be so long too, if a strip can make it: see
+    /// [`TMesh::keep`].
+    better: Vec<Least>,
+    /// The points of the boundary told apart, in the order they were given.
+    marks: Vec<usize>,
 }
 
 /// The mesh the whole numbers give.
@@ -87,6 +92,8 @@ pub struct QuadMesh {
     pub quads: Vec<[usize; 4]>,
     /// The points in a corner of the boundary.
     pub corners: Vec<usize>,
+    /// The point each mark of the T-mesh came to: none if another has it.
+    pub marks: Vec<Option<usize>>,
 }
 
 /// The T-mesh being laid.
@@ -175,6 +182,8 @@ impl TMesh {
                 kinds: Vec::new(),
                 rings: axis.boundary.len(),
                 least: Vec::new(),
+                better: Vec::new(),
+                marks: Vec::new(),
             },
             by_ends: HashMap::new(),
             radial: HashMap::new(),
@@ -418,10 +427,45 @@ impl TMesh {
         to.mesh
     }
 
-    /// Each ring of the boundary at least three long, and each stretch of
-    /// it between two corners one.
-    fn keep_the_boundary(&mut self) {
-        let mut next = HashMap::new();
+    /// Tell these points of the boundary apart, each moved to a place: the
+    /// corners turning in, which the templates know nothing of. Each stretch
+    /// of boundary between two of them, or one and a corner turning out, is
+    /// made one long where it can be, and a ring with none of either four.
+    pub fn keep(&mut self, marks: &[(usize, V)]) {
+        for (p, at) in marks {
+            self.points[*p] = *at;
+            self.marks.push(*p);
+        }
+        let apart: BTreeSet<usize> = self.corners.iter().chain(&self.marks).copied().collect();
+        for mut ring in self.boundary() {
+            let Some(first) = ring.iter().position(|(p, _)| apart.contains(p)) else {
+                self.better.push(Least {
+                    edges: ring.into_iter().map(|(_, e)| e).collect(),
+                    by: 4,
+                    what: "a ring of the boundary",
+                });
+                continue;
+            };
+            ring.rotate_left(first);
+            let mut stretches: Vec<Vec<usize>> = Vec::new();
+            for (p, e) in ring {
+                if apart.contains(&p) {
+                    stretches.push(Vec::new());
+                }
+                stretches.last_mut().expect("starts at one").push(e);
+            }
+            self.better.extend(stretches.into_iter().map(|edges| Least {
+                edges,
+                by: 1,
+                what: "the boundary between two corners",
+            }));
+        }
+    }
+
+    /// The boundary, ring by ring, the surface on its left: each point of it
+    /// and the edge from there to the next.
+    pub fn boundary(&self) -> Vec<Vec<(usize, usize)>> {
+        let mut next = std::collections::BTreeMap::new();
         for f in &self.faces {
             for &(e, along) in f.iter().flatten() {
                 if self.edges[e].boundary {
@@ -431,38 +475,44 @@ impl TMesh {
                 }
             }
         }
-        let corners: BTreeSet<usize> = self.corners.iter().copied().collect();
-        let mut starts: Vec<usize> = self.corners.clone();
-        let mut rest: Vec<usize> = next.keys().copied().collect();
-        rest.sort_unstable();
-        starts.extend(rest);
-        let mut seen = BTreeSet::new();
-        for s in starts {
-            if seen.contains(&s) {
-                continue;
-            }
-            let (mut ring, mut stretch) = (Vec::new(), Vec::new());
-            let mut at = s;
-            while seen.insert(at) {
-                let Some(&(to, e)) = next.get(&at) else {
-                    break;
-                };
-                ring.push(e);
-                stretch.push(e);
+        let mut out = Vec::new();
+        while let Some((&start, _)) = next.first_key_value() {
+            let (mut ring, mut at) = (Vec::new(), start);
+            while let Some((to, e)) = next.remove(&at) {
+                ring.push((at, e));
                 at = to;
-                if corners.contains(&at) {
-                    self.least.push(Least {
-                        edges: std::mem::take(&mut stretch),
-                        by: 1,
-                        what: "the boundary between two corners",
-                    });
-                }
             }
+            out.push(ring);
+        }
+        out
+    }
+
+    /// Each ring of the boundary at least three long, and each stretch of
+    /// it between two corners one.
+    fn keep_the_boundary(&mut self) {
+        let corners: BTreeSet<usize> = self.corners.iter().copied().collect();
+        for mut ring in self.boundary() {
+            let first = ring.iter().position(|(p, _)| corners.contains(p));
+            ring.rotate_left(first.unwrap_or(0));
             self.least.push(Least {
-                edges: ring,
+                edges: ring.iter().map(|(_, e)| *e).collect(),
                 by: 3,
                 what: "a ring of the boundary",
             });
+            let mut stretches: Vec<Vec<usize>> = Vec::new();
+            for (p, e) in ring {
+                if corners.contains(&p) {
+                    stretches.push(Vec::new());
+                }
+                if let Some(s) = stretches.last_mut() {
+                    s.push(e);
+                }
+            }
+            self.least.extend(stretches.into_iter().map(|edges| Least {
+                edges,
+                by: 1,
+                what: "the boundary between two corners",
+            }));
         }
     }
 
@@ -487,6 +537,9 @@ impl TMesh {
                     });
                 }
             }
+        }
+        for c in self.least.len()..self.least.len() + self.better.len() {
+            while q.long(c) < q.least[c].by && q.lengthen(c) {}
         }
         q.improve();
         Ok(q.x)
@@ -518,7 +571,7 @@ impl TMesh {
                     tries += 1;
                     size *= 0.85;
                 }
-                done => return done.map(|m| (m, size)),
+                done => return done.map(|m| (m.without_doublets(), size)),
             }
         }
     }
@@ -654,10 +707,15 @@ impl TMesh {
         // Where several are one: in the corner, if one is, or at the one on
         // the boundary nearest the middle of those there, or in the middle.
         let corners: BTreeSet<usize> = self.corners.iter().copied().collect();
-        let rank = |i: usize| match (corners.contains(&i), boundary[i]) {
-            (true, _) => 2,
-            (_, true) => 1,
-            _ => 0,
+        let marks: BTreeSet<usize> = self.marks.iter().copied().collect();
+        let rank = |i: usize| {
+            if corners.contains(&i) {
+                3
+            } else if marks.contains(&i) {
+                2
+            } else {
+                usize::from(boundary[i])
+            }
         };
         let mut groups: HashMap<usize, (usize, usize, V)> = HashMap::new();
         for (i, p) in points.iter().enumerate() {
@@ -689,6 +747,7 @@ impl TMesh {
             on_boundary: Vec::new(),
             quads: Vec::new(),
             corners: Vec::new(),
+            marks: Vec::new(),
         };
         let mut number: HashMap<usize, usize> = HashMap::new();
         for q in quads {
@@ -699,13 +758,22 @@ impl TMesh {
                     let middle = sum.map(|x| x / n as f64);
                     out.points.push(nearest.get(&r).map_or(middle, |b| b.1));
                     out.on_boundary.push(rank > 0);
-                    if rank == 2 {
+                    if rank == 3 {
                         out.corners.push(out.points.len() - 1);
                     }
                     out.points.len() - 1
                 })
             }));
         }
+        let mut taken: BTreeSet<usize> = out.corners.iter().copied().collect();
+        out.marks = self
+            .marks
+            .iter()
+            .map(|m| {
+                let at = number.get(&root(&mut one, *m)).copied();
+                at.filter(|at| taken.insert(*at))
+            })
+            .collect();
         match out.flaw(self.rings, self.corners.len()) {
             None => Ok(out),
             Some(why) => Err(TMeshError::Broken {
@@ -717,6 +785,48 @@ impl TMesh {
 }
 
 impl QuadMesh {
+    /// With no point inside between two quadrangles only. They share two
+    /// sides in a row there, so one of them is flat or turned in wherever
+    /// the point is: they are made one. Two red pieces whose larger circles
+    /// are the same give one.
+    fn without_doublets(mut self) -> QuadMesh {
+        loop {
+            let mut round = vec![Vec::new(); self.points.len()];
+            for (q, quad) in self.quads.iter().enumerate() {
+                for p in quad {
+                    round[*p].push(q);
+                }
+            }
+            let found = (0..self.points.len()).find_map(|m| {
+                let [p, q] = round[m][..] else {
+                    return None;
+                };
+                if self.on_boundary[m] {
+                    return None;
+                }
+                let from = |q: usize| {
+                    let quad = self.quads[q];
+                    let k = quad.iter().position(|i| *i == m).expect("round it");
+                    [1, 2, 3].map(|d| quad[(k + d) % 4])
+                };
+                let ([a, far, b], [_, other, _]) = (from(p), from(q));
+                (far != other).then_some((m, p, q, [a, far, b, other]))
+            });
+            let Some((m, p, q, one)) = found else {
+                return self;
+            };
+            self.quads[p] = one;
+            self.quads.remove(q);
+            // The points after it are numbered one less.
+            self.points.remove(m);
+            self.on_boundary.remove(m);
+            let less = |i: &mut usize| *i -= usize::from(*i > m);
+            self.quads.iter_mut().flatten().for_each(less);
+            self.corners.iter_mut().for_each(less);
+            self.marks.iter_mut().flatten().for_each(less);
+        }
+    }
+
     /// What keeps it from being a mesh of a surface in one piece with so
     /// many rings and corners.
     fn flaw(&self, rings: usize, corners: usize) -> Option<String> {
@@ -799,6 +909,8 @@ struct Quantizing<'a> {
     on: Vec<Vec<(usize, usize)>>,
     /// What each edge must help to keep long.
     keeps: Vec<Vec<usize>>,
+    /// What must be kept long, then what had better be.
+    least: Vec<&'a Least>,
 }
 
 /// One more, or one less, across `edge` on the way into a face of it: the
@@ -839,7 +951,8 @@ impl<'a> Quantizing<'a> {
             }
         }
         let mut keeps = vec![Vec::new(); mesh.edges.len()];
-        for (c, l) in mesh.least.iter().enumerate() {
+        let least: Vec<&Least> = mesh.least.iter().chain(&mesh.better).collect();
+        for (c, l) in least.iter().enumerate() {
             for e in &l.edges {
                 keeps[*e].push(c);
             }
@@ -850,11 +963,12 @@ impl<'a> Quantizing<'a> {
             want,
             on,
             keeps,
+            least,
         }
     }
 
     fn long(&self, c: usize) -> i64 {
-        self.mesh.least[c].edges.iter().map(|e| self.x[*e]).sum()
+        self.least[c].edges.iter().map(|e| self.x[*e]).sum()
     }
 
     /// What one more or one less on an edge adds to the sum of the squares
@@ -873,7 +987,7 @@ impl<'a> Quantizing<'a> {
         self.x[e] > 0
             && self.keeps[e]
                 .iter()
-                .all(|c| self.long(*c) > self.mesh.least[*c].by)
+                .all(|c| self.long(*c) > self.least[*c].by)
     }
 
     /// The cheapest way on from `start` to the boundary, or round to the
@@ -990,7 +1104,7 @@ impl<'a> Quantizing<'a> {
         if better && gain > -1e-9 {
             return false;
         }
-        let met = |q: &Self, c: usize| q.long(c) >= q.mesh.least[c].by;
+        let met = |q: &Self, c: usize| q.long(c) >= q.least[c].by;
         let touched: BTreeSet<usize> = by
             .keys()
             .flat_map(|e| self.keeps[*e].iter().copied())
@@ -1011,7 +1125,7 @@ impl<'a> Quantizing<'a> {
     /// One more along what is too short, by the strip that costs least.
     fn lengthen(&mut self, c: usize) -> bool {
         let before = self.long(c);
-        let mut strips: Vec<(f64, Vec<(usize, bool)>)> = self.mesh.least[c]
+        let mut strips: Vec<(f64, Vec<(usize, bool)>)> = self.least[c]
             .edges
             .iter()
             .filter_map(|e| self.strip(*e, true, true))

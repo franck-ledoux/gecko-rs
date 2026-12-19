@@ -268,6 +268,9 @@ fn any_square_to(n: V) -> V {
 // ---------------------------------------------------------------------------
 // The surface, as triangles of its own.
 
+/// How many straight sides a boundary side is in where its curve bends.
+const BENDS: usize = 4;
+
 /// One surface of a faceted model, with its own numbering of nodes and
 /// what the field and the lines need to know of it.
 pub struct Patch {
@@ -288,7 +291,10 @@ pub struct Patch {
     /// surface on their left.
     pub(crate) loops: Vec<Vec<usize>>,
     /// The curve each boundary side runs along, by its two nodes in order.
-    curve_of: HashMap<(usize, usize), i32>,
+    pub(crate) curve_of: HashMap<(usize, usize), i32>,
+    /// What is between the two nodes of a boundary side on the smooth curve
+    /// the side stands for, in order; nothing for a side that is straight.
+    pub(crate) bends: HashMap<(usize, usize), Vec<V>>,
     /// The geometric corners, by node.
     pub(crate) corner_of: HashMap<usize, i32>,
     /// Those of them a curve off the surface meets: where another surface's
@@ -709,9 +715,30 @@ impl Patch {
                 }
             }
         }
-        Patch::build(
+        let mut patch = Patch::build(
             surface, nodes, global, triangles, curve_of, corners, leaving,
-        )
+        )?;
+        for ring in &patch.loops {
+            for k in 0..ring.len() {
+                let side = (ring[k], ring[(k + 1) % ring.len()]);
+                let Some(curve) = patch.curve_of.get(&side) else {
+                    continue;
+                };
+                let ends = [patch.global[side.0], patch.global[side.1]];
+                let (a, b) = (patch.nodes[side.0], patch.nodes[side.1]);
+                let on = |i: usize| i as f64 / BENDS as f64;
+                let points: Vec<V> = (1..BENDS)
+                    .map(|i| geometry.curve_point(*curve, ends, on(i)))
+                    .collect();
+                let off = |(i, p): (usize, &V)| {
+                    dist(*p, [0, 1, 2].map(|k| a[k] + (b[k] - a[k]) * on(i + 1)))
+                };
+                if points.iter().enumerate().map(off).fold(0.0, f64::max) > 1e-6 * dist(a, b) {
+                    patch.bends.insert(side, points);
+                }
+            }
+        }
+        Ok(patch)
     }
 
     /// The patch of `triangles` on `nodes`: `curve_of` the curve each pair
@@ -838,8 +865,8 @@ impl Patch {
             frames,
             node_frames,
             loops,
-
             curve_of,
+            bends: HashMap::new(),
             corner_of,
             junctions,
             leaving,

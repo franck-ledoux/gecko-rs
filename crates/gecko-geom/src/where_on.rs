@@ -289,6 +289,41 @@ impl Geometry {
         }
     }
 
+    /// The plane surface `tag` is in, if it is: a point of it and its
+    /// normal. [`project`](Self::project) puts what is between a side of
+    /// its boundary and the smooth curve that side stands for back on the
+    /// side, behind the points of a mesh that are on the curve; on the plane
+    /// it stays where it is.
+    pub fn plane_of(&self, tag: i32) -> Option<([f64; 3], [f64; 3])> {
+        let surface = self.surfaces().iter().find(|s| s.tag == tag)?;
+        let less = |a: [f64; 3], b: [f64; 3]| [0, 1, 2].map(|k| a[k] - b[k]);
+        let dot = |a: [f64; 3], b: [f64; 3]| a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+        let at = self.nodes()[*surface.triangles.first()?.first()? as usize];
+        let mut n = [0.0; 3];
+        for t in &surface.triangles {
+            let [a, b, c] = t.map(|i| self.nodes()[i as usize]);
+            let (u, v) = (less(b, a), less(c, a));
+            for (k, x) in n.iter_mut().enumerate() {
+                let (i, j) = ((k + 1) % 3, (k + 2) % 3);
+                *x += u[i] * v[j] - u[j] * v[i];
+            }
+        }
+        // Twice its area long, so the square of its span.
+        let long = dot(n, n).sqrt();
+        if long <= 0.0 {
+            return None;
+        }
+        let n = n.map(|x| x / long);
+        let off = |i: &u32| dot(less(self.nodes()[*i as usize], at), n).abs();
+        let flat = surface
+            .triangles
+            .iter()
+            .flatten()
+            .map(off)
+            .fold(0.0, f64::max);
+        (flat <= 1e-6 * long.sqrt()).then_some((at, n))
+    }
+
     /// How far `p` is from an entity.
     pub fn distance(&self, dim: u8, tag: i32, p: [f64; 3]) -> Option<f64> {
         self.project(dim, tag, p).map(|q| apart(p, q))

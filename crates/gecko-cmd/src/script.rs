@@ -67,6 +67,24 @@ pub fn line(command: &Command) -> String {
         Command::FrameFieldBlocking { surface } => {
             format!("gecko.frame_field_blocking({surface})")
         }
+        Command::MedialAxisBlocking {
+            surface,
+            size,
+            tolerance,
+        } => {
+            let options: Vec<String> = [("size", size), ("tolerance", tolerance)]
+                .into_iter()
+                .filter_map(|(name, x)| x.map(|x| format!("{name} = {x}")))
+                .collect();
+            if options.is_empty() {
+                format!("gecko.medial_axis_blocking({surface})")
+            } else {
+                format!(
+                    "gecko.medial_axis_blocking({surface}, {{ {} }})",
+                    options.join(", ")
+                )
+            }
+        }
         Command::RemoveFace { face } => format!("gecko.remove_face({face})"),
         Command::RemoveFaces { faces } => format!("gecko.remove_faces({})", numbers(faces)),
         Command::Smooth {

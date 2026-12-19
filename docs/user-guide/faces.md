@@ -369,9 +369,8 @@ the [console](scripting.md), and `gecko.hide_medial_axis()` stops.
 ![Of a thin triangle.](img/medial-sharp.png){ width="49%" }
 ![Of a rounded shape: three rounded ends.](img/medial-round.png){ width="49%" }
 
-It is **only shown**: no block is made from it yet. It is a first step
-towards blocking a planar surface along its medial axis, and showing it
-changes nothing — it is not a step of undo, and not in the script.
+Showing it changes nothing: it is not a step of undo, and not in the script.
+[Blocking along it](#blocking-a-planar-surface-along-its-medial-axis) is.
 
 It is cut into pieces, joined to the boundary by the grey lines, and each
 piece is coloured by the angle its two touching points are seen at from it:
@@ -414,12 +413,53 @@ boundary is kept, however long the sides asked for; where the quadrangles
 could not be that long, they are made shorter and the message says what
 they are.
 
-They are not placed well yet: they have not been smoothed, a long side cuts
-across the curve it stands for, and a corner turning in may have no point on
-it.
+They are shown as they first come, to see what the axis gives: not smoothed,
+a long side cutting across the curve it stands for, and a corner turning in
+with no point on it, maybe. The blocking puts all that right.
 
 A surface further off its mean plane than 0.01% of its length is refused,
 and one whose boundary touches or crosses itself; both are said.
+
+## Blocking a planar surface along its medial axis
+
+`gecko.medial_axis_blocking(tag)` cuts a surface lying in a plane into
+quadrangles along its medial axis, and lays each as a face, from the
+[console](scripting.md):
+
+```lua
+gecko.medial_axis_blocking(1)                  -- as few as will do
+gecko.medial_axis_blocking(1, { size = 4 })    -- with sides about so long
+```
+
+![Of an L.](img/medial-blocks-ell.png){ width="49%" }
+![Of a ring.](img/medial-blocks-ring.png){ width="49%" }
+
+![Of a thin triangle.](img/medial-blocks-sharp.png){ width="49%" }
+![Of a rounded shape.](img/medial-blocks-round.png){ width="49%" }
+
+The boundary is kept as it is in the model: a node on every corner it turns
+at by 45° or more, the others along its curves, every side of a block along
+the boundary on the curve or the curves it stands for. Inside, the nodes are
+smoothed so that the corners of the blocks are as square as they can be.
+
+With no size, the longest sides are tried first, then shorter ones until no
+block is folded or too badly shaped and no side stands for more than about a
+third of a circle. Lines of blocks that serve nothing are then taken out.
+`tolerance` is that of the [axis](#the-medial-axis-of-a-planar-surface).
+
+**Beside the [cross field](#blocking-a-surface-along-its-cross-field).** It
+is for planar surfaces only, and needs no triangulation finer than the
+boundary: the axis comes from the boundary alone. On a surface with many
+holes it gives more blocks than a blocking made by hand would have.
+
+- **One surface at a time.** A surface with blocks along its boundary
+  already is refused: its own are not fitted to them yet.
+- **A cusp has flat cells.** Where two curves meet with no angle between
+  them, or nearly, the cells in the tip are flat whatever the blocks, and a
+  fine mesh may turn a few over there. Look at the
+  [quality](meshing.md) of the mesh.
+- **Small features stay.** A hole has at least four blocks round it,
+  however small, and what is close to it has blocks as thin.
 
 ## Taking one away
 
